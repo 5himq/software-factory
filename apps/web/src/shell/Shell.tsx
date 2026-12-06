@@ -201,6 +201,21 @@ const SearchIcon = () => (
   </svg>
 );
 
+const MenuIcon = () => (
+  <svg
+    viewBox="0 0 16 16"
+    width="16"
+    height="16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <path d="M2.5 4h11M2.5 8h11M2.5 12h11" />
+  </svg>
+);
+
 const Sun = () => (
   <svg
     viewBox="0 0 24 24"
@@ -247,6 +262,7 @@ function pageTitleOf(path: string, nav: ReturnType<typeof navItems>): string {
 export function Shell() {
   const { theme, toggleTheme, scope, setScope } = usePrefs();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const me = useMe();
   const viewer = useViewer();
   const node = useNode();
@@ -258,16 +274,24 @@ export function Shell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const navigate = useNavigate();
 
+  // Close the mobile navigation drawer when navigating to another page.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close whenever the pathname changes
+  useEffect(() => {
+    setNavOpen(false);
+  }, [path]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((o) => !o);
+      } else if (e.key === "Escape" && navOpen) {
+        setNavOpen(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [navOpen]);
 
   const counts = useMemo(
     () => ({
@@ -295,19 +319,43 @@ export function Shell() {
         <a className="sf-skip" href="#main">
           Skip to content
         </a>
-        <nav className="sf-nav" aria-label="Main">
+        {navOpen && (
+          <button
+            type="button"
+            className="sf-nav-backdrop"
+            aria-label="Close navigation"
+            onClick={() => setNavOpen(false)}
+          />
+        )}
+        <nav
+          id="sf-sidebar"
+          className="sf-nav"
+          aria-label="Main"
+          data-open={navOpen ? "true" : undefined}
+        >
           <div className="sf-nav__team">
             <span className="sf-nav__logo" aria-hidden="true">
               ◆
             </span>
             Factory
             <DataSourceBadge />
+            <button
+              type="button"
+              className="sf-nav__close"
+              aria-label="Close navigation"
+              onClick={() => setNavOpen(false)}
+            >
+              ×
+            </button>
           </div>
 
           <button
             type="button"
             className="sf-nav__search"
-            onClick={() => setPaletteOpen(true)}
+            onClick={() => {
+              setNavOpen(false);
+              setPaletteOpen(true);
+            }}
             aria-label="Search or run a command"
           >
             <SearchIcon />
@@ -329,6 +377,7 @@ export function Shell() {
                     to={n.to}
                     className="sf-nav__link"
                     aria-current={isActive(n.to) ? "page" : undefined}
+                    onClick={() => setNavOpen(false)}
                   >
                     <span className="sf-nav__label">
                       <NavIcon to={n.to} />
@@ -352,6 +401,16 @@ export function Shell() {
         <div className="sf-main">
           <header className="sf-top">
             <div className="sf-top__left">
+              <button
+                type="button"
+                className="sf-menu-btn"
+                aria-label={navOpen ? "Close navigation" : "Open navigation"}
+                aria-expanded={navOpen}
+                aria-controls="sf-sidebar"
+                onClick={() => setNavOpen((o) => !o)}
+              >
+                <MenuIcon />
+              </button>
               <span className="sf-top__title">{title}</span>
               <SegmentedControl<Scope>
                 aria-label="Whose items"
@@ -365,6 +424,14 @@ export function Shell() {
               />
             </div>
             <div className="sf-top__right">
+              <button
+                type="button"
+                className="sf-top__search-btn"
+                aria-label="Search or run a command"
+                onClick={() => setPaletteOpen(true)}
+              >
+                <SearchIcon />
+              </button>
               <RunningPill />
               {canCreateWork && path !== "/work-items/new" && (
                 <Link to="/work-items/new" className="sf-top__new">

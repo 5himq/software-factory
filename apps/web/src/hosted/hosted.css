@@ -313,3 +313,26 @@
   padding-top: 12px;
   border-top: 1px solid var(--sf-border);
 }
+
+@media (max-width: 560px) {
+  .sf-hosted-entry {
+    padding: 14px;
+  }
+  .sf-hosted-entry__steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sf-hosted-entry__steps li {
+    text-align: left;
+    padding: 6px 10px;
+  }
+  .sf-hosted-scope {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .sf-hosted-scope dd {
+    margin-bottom: 6px;
+  }
+  .sf-hosted-runner-setup {
+    padding: 12px;
+  }
+}
