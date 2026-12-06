@@ -1,6 +1,6 @@
 /**
- * App shell: nav, Team/Mine switch, running-now pill, ⌘K command menu and the theme toggle.
- * Composed from affectUI's SegmentedControl, RunningNow, CommandMenu, IconButton, Kbd and Toaster.
+ * App shell: clean sidebar with embedded ⌘K search and minimal icons, calm top bar with page
+ * title, Team/Mine switch, running-now pill, quick "+ New work item" CTA, and theme toggle.
  *
  * Phase 2, in team mode only: the Team and Nodes entries, who you are signed in as with your
  * roles, and on a read replica the banner saying how stale it is (ADR-0015, ADR-0013). Solo mode
@@ -27,16 +27,17 @@ import {
   useRuns,
   useViewer,
 } from "@/data/react";
+import { canStartHostedWork } from "@/hosted/client";
 import { useHosted } from "@/hosted/context";
 import { OnboardingBanner } from "@/hosted/OnboardingBanner";
 import { WorkspaceSwitcher } from "@/hosted/WorkspaceSwitcher";
-import { replicaBanner, type Viewer } from "@/model/access";
+import { mayCreateWork, replicaBanner, type Viewer } from "@/model/access";
 import type { Scope } from "@/model/inbox";
 import { filterScope } from "@/model/inbox";
 import { isFinal } from "@/model/states";
 import { usePrefs } from "@/theme/prefs";
 import { CommandPalette } from "./CommandPalette";
-import { navItems } from "./nav.ts";
+import { type NavPath, navItems } from "./nav.ts";
 import { RunningPill } from "./RunningPill";
 
 export { type NavPath, navItems } from "./nav.ts";
@@ -58,22 +59,147 @@ function DataSourceBadge() {
     return (
       <Tooltip content={demoReason ? `Demo data: ${demoReason}` : "Demo data"} side="right">
         <Badge tone="warning" className="sf-nav__env" tabIndex={0} data-source="fixtures">
-          demo data
+          demo
         </Badge>
       </Tooltip>
     );
   const s = connection === "live" ? "pass" : connection === "offline" ? "fail" : "running";
   return (
-    <span className="sf-nav__env sf-muted" data-source="api">
-      {hosted ? "hosted" : node && node.role !== "solo" ? node.role : "local"}
-      {serverVersion ? ` · v${serverVersion}` : ""}
-      {client.capabilities.agents ? "" : " · verify-only"} ·{" "}
-      <span className="sf-s" data-s={s}>
-        {CONNECTION_LABEL[connection]}
+    <Tooltip
+      content={`${hosted ? "Hosted" : node && node.role !== "solo" ? node.role : "Local"}${serverVersion ? ` · v${serverVersion}` : ""}${client.capabilities.agents ? "" : " · verify-only"} · ${CONNECTION_LABEL[connection]}`}
+      side="right"
+    >
+      <span className="sf-nav__env sf-muted" data-source="api">
+        <span className="sf-nav__dot sf-s" data-s={s} aria-hidden="true" />
+        <span className="sf-s" data-s={s}>
+          {CONNECTION_LABEL[connection]}
+        </span>
       </span>
-    </span>
+    </Tooltip>
   );
 }
+
+function NavIcon({ to }: { to: NavPath }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="sf-nav__icon"
+      aria-hidden="true"
+    >
+      {navIconPaths(to)}
+    </svg>
+  );
+}
+
+function navIconPaths(to: NavPath) {
+  switch (to) {
+    case "/":
+      return (
+        <>
+          <path d="M2.5 8.5h3l1.3 2h2.4l1.3-2h3" />
+          <rect x="2.5" y="3" width="11" height="10" rx="2" />
+        </>
+      );
+    case "/runs":
+      return (
+        <>
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M6.7 5.7L10.3 8l-3.6 2.3V5.7z" />
+        </>
+      );
+    case "/work-items":
+      return <path d="M4 4h8M4 8h8M4 12h5" />;
+    case "/workflows":
+      return (
+        <>
+          <circle cx="4" cy="4" r="1.5" />
+          <circle cx="12" cy="4" r="1.5" />
+          <circle cx="8" cy="12" r="1.5" />
+          <path d="M5.5 4h5M4.8 5.3L7.2 10.7M11.2 5.3L8.8 10.7" />
+        </>
+      );
+    case "/review":
+      return <path d="M3 8.2L6.2 11.4L13 4.6" />;
+    case "/insights":
+      return <path d="M3 12.5V8.5M8 12.5V4M13 12.5V6.5" />;
+    case "/context":
+      return <path d="M3.5 3.5h9v9h-9zM6 6.5h4M6 9.5h2.5" />;
+    case "/setup":
+      return (
+        <>
+          <path d="M3 4.5h10M3 8h10M3 11.5h10" />
+          <circle cx="5.5" cy="4.5" r="1.2" fill="currentColor" />
+          <circle cx="10.5" cy="8" r="1.2" fill="currentColor" />
+          <circle cx="7" cy="11.5" r="1.2" fill="currentColor" />
+        </>
+      );
+    case "/runners":
+      return (
+        <>
+          <rect x="2.5" y="3" width="11" height="7.5" rx="1.5" />
+          <path d="M5.5 13h5M8 10.5V13" />
+        </>
+      );
+    case "/connections":
+      return (
+        <path d="M6.5 9.5l3-3M5 7L3.5 8.5a2.1 2.1 0 0 0 3 3L8 10M11 9l1.5-1.5a2.1 2.1 0 0 0-3-3L8 6" />
+      );
+    case "/notifications":
+      return (
+        <path d="M4.5 10.5h7l-.9-1.4V6.8a2.6 2.6 0 1 0-5.2 0v2.3l-.9 1.4zM6.8 12.5a1.3 1.3 0 0 0 2.4 0" />
+      );
+    case "/team":
+      return (
+        <>
+          <circle cx="6" cy="5.5" r="2" />
+          <path d="M2.5 12.5c0-2 1.5-3 3.5-3s3.5 1 3.5 3" />
+          <circle cx="11" cy="6" r="1.5" />
+          <path d="M10.5 9.5c1.5.2 2.8 1.1 2.8 3" />
+        </>
+      );
+    case "/policy":
+      return (
+        <path d="M8 2.5l4.5 1.8v3.5c0 2.9-1.9 4.8-4.5 5.7-2.6-.9-4.5-2.8-4.5-5.7V4.3L8 2.5z" />
+      );
+    case "/budgets":
+      return (
+        <>
+          <circle cx="8" cy="8" r="5.5" />
+          <path d="M8 4.8v6.4M9.6 6.2c-.3-.6-1-.9-1.7-.9-1 0-1.6.5-1.6 1.2s.7 1 1.7 1.3c1 .3 1.7.6 1.7 1.4 0 .8-.7 1.3-1.8 1.3-.8 0-1.4-.3-1.8-.9" />
+        </>
+      );
+    case "/nodes":
+      return (
+        <>
+          <rect x="2.5" y="3" width="11" height="4" rx="1" />
+          <rect x="2.5" y="9" width="11" height="4" rx="1" />
+        </>
+      );
+  }
+}
+
+const SearchIcon = () => (
+  <svg
+    viewBox="0 0 16 16"
+    width="14"
+    height="14"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <circle cx="7" cy="7" r="4.5" />
+    <path d="M10.5 10.5L13.5 13.5" />
+  </svg>
+);
 
 const Sun = () => (
   <svg
@@ -106,11 +232,24 @@ const Moon = () => (
   </svg>
 );
 
+function pageTitleOf(path: string, nav: ReturnType<typeof navItems>): string {
+  if (path === "/work-items/new") return "New work item";
+  if (path.startsWith("/runs/") && path.endsWith("/plan")) return "Plan review";
+  if (path.startsWith("/runs/")) return "Run";
+  if (path.startsWith("/context/")) return "Context";
+  if (path.startsWith("/findings/")) return "Findings";
+  const match = nav.find((n) =>
+    n.to === "/" ? path === "/" : path === n.to || path.startsWith(`${n.to}/`),
+  );
+  return match?.label ?? "Factory";
+}
+
 export function Shell() {
   const { theme, toggleTheme, scope, setScope } = usePrefs();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const me = useMe();
   const viewer = useViewer();
+  const node = useNode();
   const { client } = useFactory();
   const hosted = useHosted();
   const nav = navItems(client.capabilities, viewer, hosted !== null);
@@ -142,89 +281,122 @@ export function Shell() {
   const isActive = (to: string) =>
     to === "/" ? path === "/" : path === to || path.startsWith(`${to}/`);
 
+  const canCreateWork =
+    client.capabilities.workItems &&
+    mayCreateWork(viewer, node) &&
+    (!hosted || canStartHostedWork(hosted.workspace.role));
+
+  const title = pageTitleOf(path, nav);
+
   return (
-    <div className="sf-shell">
-      <a className="sf-skip" href="#main">
-        Skip to content
-      </a>
-      <nav className="sf-nav" aria-label="Main">
-        <div className="sf-nav__team">
-          <span className="sf-nav__logo" aria-hidden="true">
-            ◆
-          </span>
-          Factory
-          <DataSourceBadge />
-        </div>
-        <ul>
-          {nav.map((n, i) => (
-            <li
-              key={n.to}
-              className={n.section && nav[i - 1]?.section !== n.section ? "sf-nav__sep" : undefined}
-            >
-              <Link
-                to={n.to}
-                className="sf-nav__link"
-                aria-current={isActive(n.to) ? "page" : undefined}
-              >
-                <span>{n.label}</span>
-                {n.count && counts[n.count] !== undefined && (
-                  <span className="sf-nav__count">{counts[n.count]}</span>
-                )}
-              </Link>
-            </li>
-          ))}
-        </ul>
-        {hosted ? <WorkspaceSwitcher /> : <SignedIn viewer={viewer} />}
-        <ActingAs />
-      </nav>
-      <div className="sf-main">
-        <header className="sf-top">
-          <SegmentedControl<Scope>
-            aria-label="Whose items"
-            size="sm"
-            value={scope}
-            onChange={setScope}
-            options={[
-              { value: "team", label: "Team" },
-              { value: "mine", label: "Mine" },
-            ]}
-          />
-          <div className="sf-top__right">
-            <RunningPill />
-            <Tooltip content="Commands" shortcut="⌘K" side="bottom">
-              <button
-                type="button"
-                className="sf-cmdk-trigger"
-                onClick={() => setPaletteOpen(true)}
-              >
-                Search or run a command <Kbd keys={["mod", "K"]} />
-              </button>
-            </Tooltip>
-            <IconButton
-              variant="ghost"
-              size="sm"
-              icon={theme === "dark" ? <Sun /> : <Moon />}
-              label={theme === "dark" ? "Switch to light" : "Switch to dark"}
-              onClick={toggleTheme}
-            />
+    <div className="sf-app">
+      {hosted && <OnboardingBanner />}
+      <div className="sf-shell">
+        <a className="sf-skip" href="#main">
+          Skip to content
+        </a>
+        <nav className="sf-nav" aria-label="Main">
+          <div className="sf-nav__team">
+            <span className="sf-nav__logo" aria-hidden="true">
+              ◆
+            </span>
+            Factory
+            <DataSourceBadge />
           </div>
-        </header>
-        <ReplicaBanner />
-        {hosted && <OnboardingBanner />}
-        <main id="main" className="sf-content" tabIndex={-1}>
-          <Outlet />
-        </main>
+
+          <button
+            type="button"
+            className="sf-nav__search"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Search or run a command"
+          >
+            <SearchIcon />
+            <span>Search</span>
+            <Kbd keys={["mod", "K"]} />
+          </button>
+
+          <ul className="sf-nav__list">
+            {nav.map((n, i) => {
+              const count = n.count ? counts[n.count] : undefined;
+              return (
+                <li
+                  key={n.to}
+                  className={
+                    n.section && nav[i - 1]?.section !== n.section ? "sf-nav__sep" : undefined
+                  }
+                >
+                  <Link
+                    to={n.to}
+                    className="sf-nav__link"
+                    aria-current={isActive(n.to) ? "page" : undefined}
+                  >
+                    <span className="sf-nav__label">
+                      <NavIcon to={n.to} />
+                      <span>{n.label}</span>
+                    </span>
+                    {count !== undefined && count > 0 && (
+                      <span className="sf-nav__count">{count}</span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="sf-nav__foot">
+            {hosted ? <WorkspaceSwitcher /> : <SignedIn viewer={viewer} />}
+            <ActingAs />
+          </div>
+        </nav>
+
+        <div className="sf-main">
+          <header className="sf-top">
+            <div className="sf-top__left">
+              <span className="sf-top__title">{title}</span>
+              <SegmentedControl<Scope>
+                aria-label="Whose items"
+                size="sm"
+                value={scope}
+                onChange={setScope}
+                options={[
+                  { value: "team", label: "Team" },
+                  { value: "mine", label: "Mine" },
+                ]}
+              />
+            </div>
+            <div className="sf-top__right">
+              <RunningPill />
+              {canCreateWork && path !== "/work-items/new" && (
+                <Link to="/work-items/new" className="sf-top__new">
+                  + New task
+                </Link>
+              )}
+              <IconButton
+                variant="ghost"
+                size="sm"
+                icon={theme === "dark" ? <Sun /> : <Moon />}
+                label={theme === "dark" ? "Switch to light" : "Switch to dark"}
+                onClick={toggleTheme}
+              />
+            </div>
+          </header>
+          <ReplicaBanner />
+          <main id="main" className="sf-content" tabIndex={-1}>
+            <Outlet />
+          </main>
+        </div>
+
+        {paletteOpen && (
+          <CommandPalette
+            onClose={() => setPaletteOpen(false)}
+            navigate={(to) => {
+              setPaletteOpen(false);
+              navigate({ to });
+            }}
+          />
+        )}
+        <Toaster position="bottom-right" />
       </div>
-      {paletteOpen && (
-        <CommandPalette
-          onClose={() => setPaletteOpen(false)}
-          navigate={(to) => {
-            setPaletteOpen(false);
-            navigate({ to });
-          }}
-        />
-      )}
-      <Toaster position="bottom-right" />
     </div>
   );
 }

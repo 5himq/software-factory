@@ -14,6 +14,8 @@ import { EstimateView } from "@/components/agent/EstimateView";
 import { OverBudget } from "@/components/agent/OverBudget";
 import { ReadinessHeadline } from "@/components/agent/Readiness";
 import { ReasonInput } from "@/components/agent/ReasonInput";
+import { RootCauseCard } from "@/components/agent/RootCauseCard";
+import { RunDetailsRail } from "@/components/agent/RunDetailsRail";
 import { SpawnedChildren, SpawnedFrom, withStates } from "@/components/agent/Spawned";
 import { Hash, Section } from "@/components/bits";
 import { ConnectHere } from "@/components/team/ConnectHere";
@@ -35,6 +37,7 @@ import {
   useViewer,
 } from "@/data/react";
 import { relative } from "@/lib/format";
+import { mayCreateWork } from "@/model/access";
 import { currentEvidence } from "@/model/approval";
 import { mayConnect, neededScope } from "@/model/connections";
 import {
@@ -47,6 +50,7 @@ import {
   mayWithdraw,
   openApprovalOf,
 } from "@/model/decisions";
+import { diagnoseRun } from "@/model/failure";
 import {
   blockedActions,
   connectionHelp,
@@ -162,340 +166,356 @@ export function AgentDecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: Ru
   const dependsOn =
     run.blocked?.reason === "waiting_on_dependency" ? run.blocked.dependsOn : undefined;
   const waitingOn = dependsOn ? runs.data?.find((r) => r.workItem.id === dependsOn) : undefined;
+  const diagnosis = diagnoseRun(run, caps.actions, {
+    canCreateWork: client.capabilities.workItems && mayCreateWork(viewer, node),
+    canConnect: Boolean(connectHere),
+  });
 
   return (
-    <div className="sf-stack sf-agentdecision">
-      {run.parentRunId && <SpawnedFrom parentRunId={run.parentRunId} waitingOn={waitingOn} />}
-      {run.readiness && <ReadinessHeadline readiness={run.readiness} />}
+    <div className="sf-run-overview">
+      <div className="sf-stack sf-agentdecision sf-run-overview__main">
+        {run.parentRunId && <SpawnedFrom parentRunId={run.parentRunId} waitingOn={waitingOn} />}
+        {diagnosis && <RootCauseCard diagnosis={diagnosis} onInspectTab={onTab} />}
+        {run.readiness && <ReadinessHeadline readiness={run.readiness} />}
 
-      {approval && plan && (
-        <Section title="A plan is waiting for review">
-          <p>
-            The agent wrote a plan and stopped. Nothing is implemented until someone approves it.
-          </p>
-          <div className="sf-row-actions">
-            <Link to="/runs/$runId/plan" params={{ runId: run.id }} className="sf-linkbutton">
-              Review the plan
-            </Link>
-          </div>
-          {!approvalAvailability(approval, caps).enabled && (
-            <p className="sf-s" data-s="waiting" role="note">
-              You can't decide this:{" "}
-              {(approvalAvailability(approval, caps) as { reason: string }).reason}
+        {approval && plan && (
+          <Section title="A plan is waiting for review">
+            <p>
+              The agent wrote a plan and stopped. Nothing is implemented until someone approves it.
             </p>
-          )}
-        </Section>
-      )}
-
-      {approval && !plan && (
-        <Section title="You are approving">
-          {artifact && (
-            <div className="sf-bind">
-              <dl>
-                {artifact.pr && (
-                  <>
-                    <dt>PR</dt>
-                    <dd>
-                      {artifact.pr.url ? (
-                        <a href={artifact.pr.url} target="_blank" rel="noreferrer">
-                          #{artifact.pr.number}
-                        </a>
-                      ) : (
-                        `#${artifact.pr.number}`
-                      )}{" "}
-                      <code>@ {artifact.pr.headSha.slice(0, 7)}</code>
-                    </dd>
-                  </>
-                )}
-                <dt>artifact</dt>
-                <dd>
-                  <Hash value={artifact.hash} />{" "}
-                  <span className="sf-muted">
-                    {artifact.type} · version {artifact.version}
-                  </span>
-                </dd>
-                {artifact.base && (
-                  <>
-                    <dt>base</dt>
-                    <dd>
-                      <code>
-                        {artifact.base.ref} @ {artifact.base.sha.slice(0, 7)}
-                      </code>
-                    </dd>
-                  </>
-                )}
-              </dl>
+            <div className="sf-row-actions">
+              <Link to="/runs/$runId/plan" params={{ runId: run.id }} className="sf-linkbutton">
+                Review the plan
+              </Link>
             </div>
-          )}
-          <DecisionControls
-            key={approval.approvalId}
-            availability={approvalAvailability(approval, caps)}
-            rules={approval.rules}
-            canWithdraw={mayWithdraw(approval, caps)}
-            subject="this exact version"
-            bindsTo={approval.bindsTo}
-            busy={busy}
-            onDecide={decide}
-          />
-        </Section>
-      )}
-
-      {run.state === "awaiting_input" && run.question && (
-        <Section title="The agent asked a question">
-          <AnswerForm
-            question={run.question}
-            busy={busy}
-            asked={run.question.ownerId ? name(run.question.ownerId) : undefined}
-            // The person asked, or the factory's owner on anyone's run (the engine's rule)
-            availability={mayAnswer(run.question, { id: me.id, ownerId: client.ownerId }, caps)}
-            onAnswer={(text) =>
-              act(
-                { kind: "answer", text, questionId: run.question?.questionId },
-                "Answer sent; the agent continues",
-              )
-            }
-          />
-        </Section>
-      )}
-
-      {run.state === "blocked" && run.blocked && (
-        <Section title={`Blocked: ${BLOCKED[run.blocked.reason].label}`}>
-          <BlockedActions
-            reason={run.blocked.reason}
-            label={BLOCKED[run.blocked.reason].label}
-            detail={run.blocked.detail}
-            actions={blockedActions(run, caps.actions, gates)}
-            {...(noRetryReason(run) ? { noRetry: noRetryReason(run) } : {})}
-            {...(caps.why?.act ? { none: caps.why.act } : {})}
-            {...(connectionHelp(run) ? { connect: connectionHelp(run) } : {})}
-            busy={busy}
-            onAction={(id) => {
-              if (id === "retry") {
-                // outcome_unknown: the key shown on this block, or nothing (ADR-0018)
-                const retry = retryActionOf(run);
-                if (!retry) return;
-                return act(
-                  retry,
-                  run.blocked?.reason === "outcome_unknown"
-                    ? "Checking first, then retrying under the same key"
-                    : run.blocked?.reason === "needs_connection"
-                      ? "Checking the connections again"
-                      : "Queued to try again",
-                );
-              }
-              if (id === "guide") return setAsk(ASK.guide);
-              if (id === "waive") return onTab("gates");
-              return setAsk(ASK.cancel);
-            }}
-          />
-          {connectHere ? (
-            <ConnectHere server={connectHere} scope={connectScope} solo={viewer.mode === "solo"} />
-          ) : null}
-          {run.blocked.reason === "budget_exceeded" && run.blocked.budget && (
-            <OverBudget
-              block={run.blocked.budget}
-              sentence={run.blocked.detail === run.blocked.reason}
-              viewer={viewer}
-              node={node}
-              now={now}
-              busy={busy}
-              groups={groups}
-              onStart={async (reason) => {
-                setBusy(true);
-                const r = await client.act(run.id, { kind: "retry", overBudget: { reason } });
-                setBusy(false);
-                if (r.ok)
-                  toast.success("Started over budget", {
-                    description: "Recorded with your reason",
-                  });
-                else toast.error("Not started", { description: r.error });
-                return r.ok;
-              }}
-            />
-          )}
-        </Section>
-      )}
-
-      {merged && (
-        <Section title={reverted ? "Merged, then reverted" : "Merged"}>
-          <p data-merge-state={reverted ? "reverted" : "merged"}>
-            {run.artifact?.pr ? `PR #${run.artifact.pr.number}` : "The change"} was merged
-            {run.resolution?.by ? ` by ${run.resolution.by}` : ""}{" "}
-            {relative(run.resolution?.at ?? 0, now)}.
-            {reverted && (
-              <>
-                {" "}
-                It was reverted{reverted.by ? ` by ${reverted.by}` : ""}{" "}
-                {relative(reverted.at, now)}.
-              </>
+            {!approvalAvailability(approval, caps).enabled && (
+              <p className="sf-s" data-s="waiting" role="note">
+                You can't decide this:{" "}
+                {(approvalAvailability(approval, caps) as { reason: string }).reason}
+              </p>
             )}
-          </p>
-          {run.revert ? (
-            <p
-              className="sf-s"
-              data-s={run.revert.state === "failed" ? "fail" : "waiting"}
-              data-revert={run.revert.state}
-            >
-              {run.revert.state === "opened" ? (
-                <>
-                  A revert pull request is open
-                  {run.revert.url && (
+          </Section>
+        )}
+
+        {approval && !plan && (
+          <Section title="You are approving">
+            {artifact && (
+              <div className="sf-bind">
+                <dl>
+                  {artifact.pr && (
                     <>
-                      :{" "}
-                      <a href={run.revert.url} target="_blank" rel="noreferrer">
-                        {run.revert.url.replace(/^https?:\/\//, "")}
-                      </a>
+                      <dt>PR</dt>
+                      <dd>
+                        {artifact.pr.url ? (
+                          <a href={artifact.pr.url} target="_blank" rel="noreferrer">
+                            #{artifact.pr.number}
+                          </a>
+                        ) : (
+                          `#${artifact.pr.number}`
+                        )}{" "}
+                        <code>@ {artifact.pr.headSha.slice(0, 7)}</code>
+                      </dd>
                     </>
                   )}
+                  <dt>artifact</dt>
+                  <dd>
+                    <Hash value={artifact.hash} />{" "}
+                    <span className="sf-muted">
+                      {artifact.type} · version {artifact.version}
+                    </span>
+                  </dd>
+                  {artifact.base && (
+                    <>
+                      <dt>base</dt>
+                      <dd>
+                        <code>
+                          {artifact.base.ref} @ {artifact.base.sha.slice(0, 7)}
+                        </code>
+                      </dd>
+                    </>
+                  )}
+                </dl>
+              </div>
+            )}
+            <DecisionControls
+              key={approval.approvalId}
+              availability={approvalAvailability(approval, caps)}
+              rules={approval.rules}
+              canWithdraw={mayWithdraw(approval, caps)}
+              subject="this exact version"
+              bindsTo={approval.bindsTo}
+              busy={busy}
+              onDecide={decide}
+            />
+          </Section>
+        )}
+
+        {run.state === "awaiting_input" && run.question && (
+          <Section title="The agent asked a question">
+            <AnswerForm
+              question={run.question}
+              busy={busy}
+              asked={run.question.ownerId ? name(run.question.ownerId) : undefined}
+              // The person asked, or the factory's owner on anyone's run (the engine's rule)
+              availability={mayAnswer(run.question, { id: me.id, ownerId: client.ownerId }, caps)}
+              onAnswer={(text) =>
+                act(
+                  { kind: "answer", text, questionId: run.question?.questionId },
+                  "Answer sent; the agent continues",
+                )
+              }
+            />
+          </Section>
+        )}
+
+        {run.state === "blocked" && run.blocked && (
+          <Section title={`Blocked: ${BLOCKED[run.blocked.reason].label}`}>
+            <BlockedActions
+              reason={run.blocked.reason}
+              label={BLOCKED[run.blocked.reason].label}
+              detail={run.blocked.detail}
+              actions={blockedActions(run, caps.actions, gates)}
+              {...(noRetryReason(run) ? { noRetry: noRetryReason(run) } : {})}
+              {...(caps.why?.act ? { none: caps.why.act } : {})}
+              {...(connectionHelp(run) ? { connect: connectionHelp(run) } : {})}
+              busy={busy}
+              onAction={(id) => {
+                if (id === "retry") {
+                  // outcome_unknown: the key shown on this block, or nothing (ADR-0018)
+                  const retry = retryActionOf(run);
+                  if (!retry) return;
+                  return act(
+                    retry,
+                    run.blocked?.reason === "outcome_unknown"
+                      ? "Checking first, then retrying under the same key"
+                      : run.blocked?.reason === "needs_connection"
+                        ? "Checking the connections again"
+                        : "Queued to try again",
+                  );
+                }
+                if (id === "guide") return setAsk(ASK.guide);
+                if (id === "waive") return onTab("gates");
+                return setAsk(ASK.cancel);
+              }}
+            />
+            {connectHere ? (
+              <ConnectHere
+                server={connectHere}
+                scope={connectScope}
+                solo={viewer.mode === "solo"}
+              />
+            ) : null}
+            {run.blocked.reason === "budget_exceeded" && run.blocked.budget && (
+              <OverBudget
+                block={run.blocked.budget}
+                sentence={run.blocked.detail === run.blocked.reason}
+                viewer={viewer}
+                node={node}
+                now={now}
+                busy={busy}
+                groups={groups}
+                onStart={async (reason) => {
+                  setBusy(true);
+                  const r = await client.act(run.id, { kind: "retry", overBudget: { reason } });
+                  setBusy(false);
+                  if (r.ok)
+                    toast.success("Started over budget", {
+                      description: "Recorded with your reason",
+                    });
+                  else toast.error("Not started", { description: r.error });
+                  return r.ok;
+                }}
+              />
+            )}
+          </Section>
+        )}
+
+        {merged && (
+          <Section title={reverted ? "Merged, then reverted" : "Merged"}>
+            <p data-merge-state={reverted ? "reverted" : "merged"}>
+              {run.artifact?.pr ? `PR #${run.artifact.pr.number}` : "The change"} was merged
+              {run.resolution?.by ? ` by ${run.resolution.by}` : ""}{" "}
+              {relative(run.resolution?.at ?? 0, now)}.
+              {reverted && (
+                <>
+                  {" "}
+                  It was reverted{reverted.by ? ` by ${reverted.by}` : ""}{" "}
+                  {relative(reverted.at, now)}.
                 </>
-              ) : run.revert.state === "failed" ? (
-                `The revert failed: ${run.revert.error ?? "no reason given"}`
-              ) : (
-                "A revert was asked for; the bot is opening the pull request"
               )}
             </p>
-          ) : (
-            !reverted &&
-            caps.actions.has("revert") && (
-              <div className="sf-row-actions">
-                <Button variant="destructive" disabled={busy} onClick={() => setAsk(ASK.revert)}>
-                  Revert
-                </Button>
-              </div>
-            )
-          )}
-        </Section>
-      )}
+            {run.revert ? (
+              <p
+                className="sf-s"
+                data-s={run.revert.state === "failed" ? "fail" : "waiting"}
+                data-revert={run.revert.state}
+              >
+                {run.revert.state === "opened" ? (
+                  <>
+                    A revert pull request is open
+                    {run.revert.url && (
+                      <>
+                        :{" "}
+                        <a href={run.revert.url} target="_blank" rel="noreferrer">
+                          {run.revert.url.replace(/^https?:\/\//, "")}
+                        </a>
+                      </>
+                    )}
+                  </>
+                ) : run.revert.state === "failed" ? (
+                  `The revert failed: ${run.revert.error ?? "no reason given"}`
+                ) : (
+                  "A revert was asked for; the bot is opening the pull request"
+                )}
+              </p>
+            ) : (
+              !reverted &&
+              caps.actions.has("revert") && (
+                <div className="sf-row-actions">
+                  <Button variant="destructive" disabled={busy} onClick={() => setAsk(ASK.revert)}>
+                    Revert
+                  </Button>
+                </div>
+              )
+            )}
+          </Section>
+        )}
 
-      {!approval && !run.question && run.state !== "blocked" && !merged && (
-        <Section title={isFinal(run.state) ? "This run has ended" : "Nothing needs you right now"}>
-          <p className="sf-muted">
-            {/* The header says what the Wave 8 states mean; here, only what comes next */}
-            {phase?.headline ?? run.statusDetail ?? "The run is moving on its own."}
-          </p>
-        </Section>
-      )}
-
-      {spawned.length > 0 && <SpawnedChildren runs={spawned} />}
-
-      {gates.length > 0 && (
-        <Section
-          title="Verified evidence"
-          aside={
-            <button type="button" className="sf-linkish" onClick={() => onTab("gates")}>
-              All gate evidence
-            </button>
-          }
-        >
-          <ul className="sf-plain sf-gatelist">
-            {gates.map((g) => (
-              <li key={g.gate}>
-                <span className="sf-s" data-s={semanticOfGate(g.result, g.enforcement)}>
-                  {g.result.replace("_", " ")}
-                </span>{" "}
-                <code>{g.gate}</code> <span className="sf-muted">{g.summary}</span>
-              </li>
-            ))}
-          </ul>
-          {run.claims.length > 0 && (
+        {!approval && !run.question && run.state !== "blocked" && !merged && !diagnosis && (
+          <Section
+            title={isFinal(run.state) ? "This run has ended" : "Nothing needs you right now"}
+          >
             <p className="sf-muted">
-              The agent says (not verified): {run.claims.map((c) => c.text).join(" ")}
+              {/* The header says what the Wave 8 states mean; here, only what comes next */}
+              {phase?.headline ??
+                run.statusDetail ??
+                (isFinal(run.state) ? "This run has finished." : "The run is moving on its own.")}
             </p>
-          )}
-        </Section>
-      )}
+          </Section>
+        )}
 
-      {run.request && (
-        <Section title="The request">
-          <p>
-            <strong>{run.request.title}</strong>
-          </p>
-          {run.request.body && <p className="sf-request__body">{run.request.body}</p>}
-          <p className="sf-muted">
-            {run.request.source.url ? (
-              <a href={run.request.source.url} target="_blank" rel="noreferrer">
-                {run.request.source.externalId ?? run.request.source.type}
-              </a>
-            ) : (
-              (run.request.source.externalId ?? run.request.source.type)
-            )}{" "}
-            · requested by {name(run.request.requester.id)}
-            {run.request.class && ` · triaged as ${run.request.class}`}
-          </p>
-        </Section>
-      )}
+        {spawned.length > 0 && <SpawnedChildren runs={spawned} />}
 
-      {(run.artifactViews?.length ?? 0) > 0 && (
-        <Section title="What the run produced">
-          <ul className="sf-plain sf-artifacts">
-            {run.artifactViews?.map((a) => (
-              <li key={`${a.name}:${a.hash}`} data-artifact-type={a.type}>
-                <code>{a.name}</code> <span className="sf-muted">{a.type}</span>{" "}
-                <Hash value={a.hash} />{" "}
-                <span className="sf-muted">
-                  {a.stage.id}
-                  {a.stage.attempt > 1 ? ` (attempt ${a.stage.attempt})` : ""}
-                  {a.supersededBy ? " · replaced by a newer version" : ""}
-                </span>{" "}
-                {a.type === "text/spec" && (
-                  <Link to="/runs/$runId/plan" params={{ runId: run.id }}>
-                    Read the plan
-                  </Link>
-                )}
-                {a.pullRequest && (
-                  <a href={a.pullRequest.url} target="_blank" rel="noreferrer">
-                    PR #{a.pullRequest.number}
-                  </a>
-                )}
-                {a.type === "factory/triage" && <TriageSummary hash={a.hash} />}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+        {gates.length > 0 && (
+          <Section
+            title="Verified evidence"
+            aside={
+              <button type="button" className="sf-linkish" onClick={() => onTab("gates")}>
+                All gate evidence
+              </button>
+            }
+          >
+            <ul className="sf-plain sf-gatelist">
+              {gates.map((g) => (
+                <li key={g.gate}>
+                  <span className="sf-s" data-s={semanticOfGate(g.result, g.enforcement)}>
+                    {g.result.replace("_", " ")}
+                  </span>{" "}
+                  <code>{g.gate}</code> <span className="sf-muted">{g.summary}</span>
+                </li>
+              ))}
+            </ul>
+            {run.claims.length > 0 && (
+              <p className="sf-muted">
+                The agent says (not verified): {run.claims.map((c) => c.text).join(" ")}
+              </p>
+            )}
+          </Section>
+        )}
 
-      {run.estimate && (
-        <Section title="Estimate and spend">
-          <EstimateView estimate={run.estimate} spentUsd={run.costUsd} />
-        </Section>
-      )}
+        {run.request && (
+          <Section title="The request">
+            <p>
+              <strong>{run.request.title}</strong>
+            </p>
+            {run.request.body && <p className="sf-request__body">{run.request.body}</p>}
+            <p className="sf-muted">
+              {run.request.source.url ? (
+                <a href={run.request.source.url} target="_blank" rel="noreferrer">
+                  {run.request.source.externalId ?? run.request.source.type}
+                </a>
+              ) : (
+                (run.request.source.externalId ?? run.request.source.type)
+              )}{" "}
+              · requested by {name(run.request.requester.id)}
+              {run.request.class && ` · triaged as ${run.request.class}`}
+            </p>
+          </Section>
+        )}
 
-      {working && caps.actions.has("cancel") && (
-        <div className="sf-row-actions">
-          {run.state === "running" &&
-            caps.actions.has("guide") &&
-            // An attempt running now takes guidance into its session (ADR-0020): on the Sandbox tab
-            (runningAttempts(run).length > 0 ? (
-              <Button variant="ghost" onClick={() => onTab("sandbox")} data-guide-live>
-                Join and guide it live
-              </Button>
-            ) : (
-              <Button variant="ghost" disabled={busy} onClick={() => setAsk(ASK.guide)}>
-                Guide the agent
-              </Button>
-            ))}
-          <Button variant="ghost" disabled={busy} onClick={() => setAsk(ASK.cancel)}>
-            Cancel the run
-          </Button>
-        </div>
-      )}
+        {(run.artifactViews?.length ?? 0) > 0 && (
+          <Section title="What the run produced">
+            <ul className="sf-plain sf-artifacts">
+              {run.artifactViews?.map((a) => (
+                <li key={`${a.name}:${a.hash}`} data-artifact-type={a.type}>
+                  <code>{a.name}</code> <span className="sf-muted">{a.type}</span>{" "}
+                  <Hash value={a.hash} />{" "}
+                  <span className="sf-muted">
+                    {a.stage.id}
+                    {a.stage.attempt > 1 ? ` (attempt ${a.stage.attempt})` : ""}
+                    {a.supersededBy ? " · replaced by a newer version" : ""}
+                  </span>{" "}
+                  {a.type === "text/spec" && (
+                    <Link to="/runs/$runId/plan" params={{ runId: run.id }}>
+                      Read the plan
+                    </Link>
+                  )}
+                  {a.pullRequest && (
+                    <a href={a.pullRequest.url} target="_blank" rel="noreferrer">
+                      PR #{a.pullRequest.number}
+                    </a>
+                  )}
+                  {a.type === "factory/triage" && <TriageSummary hash={a.hash} />}
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
 
-      {ask && (
-        <AskDialog
-          ask={ask}
-          busy={busy}
-          onClose={() => setAsk(null)}
-          onSend={(text) => {
-            if (ask.kind === "guide") return act({ kind: "guide", text }, "Guidance sent");
-            if (ask.kind === "revert")
-              return act({ kind: "revert", reason: text }, "Revert asked for");
-            return act(
-              text ? { kind: "cancel", reason: text } : { kind: "cancel" },
-              "Run canceled",
-            );
-          }}
-        />
-      )}
+        {run.estimate && (
+          <Section title="Estimate and spend">
+            <EstimateView estimate={run.estimate} spentUsd={run.costUsd} />
+          </Section>
+        )}
+
+        {working && caps.actions.has("cancel") && (
+          <div className="sf-row-actions">
+            {run.state === "running" &&
+              caps.actions.has("guide") &&
+              // An attempt running now takes guidance into its session (ADR-0020): on the Sandbox tab
+              (runningAttempts(run).length > 0 ? (
+                <Button variant="ghost" onClick={() => onTab("sandbox")} data-guide-live>
+                  Join and guide it live
+                </Button>
+              ) : (
+                <Button variant="ghost" disabled={busy} onClick={() => setAsk(ASK.guide)}>
+                  Guide the agent
+                </Button>
+              ))}
+            <Button variant="ghost" disabled={busy} onClick={() => setAsk(ASK.cancel)}>
+              Cancel the run
+            </Button>
+          </div>
+        )}
+
+        {ask && (
+          <AskDialog
+            ask={ask}
+            busy={busy}
+            onClose={() => setAsk(null)}
+            onSend={(text) => {
+              if (ask.kind === "guide") return act({ kind: "guide", text }, "Guidance sent");
+              if (ask.kind === "revert")
+                return act({ kind: "revert", reason: text }, "Revert asked for");
+              return act(
+                text ? { kind: "cancel", reason: text } : { kind: "cancel" },
+                "Run canceled",
+              );
+            }}
+          />
+        )}
+      </div>
+      <RunDetailsRail run={run} people={people} now={now} onOpenLimits={() => onTab("sandbox")} />
     </div>
   );
 }

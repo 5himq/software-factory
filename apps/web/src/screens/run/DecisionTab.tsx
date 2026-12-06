@@ -4,15 +4,16 @@
  * risk tier, through model/approval.ts.
  */
 import { useEffect, useState } from "react";
-import { DiffView, GateRow, Hash, Section } from "@/components/bits";
-import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
-import { Kbd } from "@/components/ui/kbd";
-import { TextArea } from "@/components/ui/text-area";
-import { toast } from "@/components/ui/toaster";
-import { NOT_AVAILABLE } from "@/data/client";
-import { useCaps, useDiffViewed, useFactory, useMe, usePeople } from "@/data/react";
-import { plural } from "@/lib/format";
+import { RootCauseCard } from "../../components/agent/RootCauseCard.tsx";
+import { DiffView, GateRow, Hash, Section } from "../../components/bits.tsx";
+import { Button } from "../../components/ui/button.tsx";
+import { Dialog } from "../../components/ui/dialog.tsx";
+import { Kbd } from "../../components/ui/kbd.tsx";
+import { TextArea } from "../../components/ui/text-area.tsx";
+import { toast } from "../../components/ui/toaster.tsx";
+import { NOT_AVAILABLE } from "../../data/client.ts";
+import { useCaps, useDiffViewed, useFactory, useMe, usePeople } from "../../data/react.tsx";
+import { plural } from "../../lib/format.ts";
 import {
   bindingOf,
   checkApproval,
@@ -23,9 +24,10 @@ import {
   hardBlockers,
   latestDecisions,
   quorumStatus,
-} from "@/model/approval";
-import { short } from "@/model/events";
-import type { Decision, RunDetail } from "@/model/types";
+} from "../../model/approval.ts";
+import { short } from "../../model/events.ts";
+import { diagnoseRun } from "../../model/failure.ts";
+import type { Decision, RunDetail } from "../../model/types.ts";
 import type { RunTab } from "./tabs.ts";
 
 const DECIDED: Record<Decision, string> = {
@@ -41,6 +43,7 @@ export function DecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: RunTab)
   const people = usePeople();
   const { client } = useFactory();
   const caps = useCaps(run.requesterId);
+  const diagnosis = diagnoseRun(run, caps.actions);
   const viewed = useDiffViewed(run.id);
   const [modal, setModal] = useState<Modal>(null);
   const [reason, setReason] = useState("");
@@ -150,6 +153,11 @@ export function DecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: RunTab)
     <div className="sf-decision">
       <div className="sf-decision__grid">
         <div className="sf-col">
+          {diagnosis && (
+            <div className="sf-decision-diagnosis">
+              <RootCauseCard diagnosis={diagnosis} onInspectTab={onTab} />
+            </div>
+          )}
           {artifact ? (
             <Section title="You are approving">
               <div className="sf-bind">
@@ -341,6 +349,11 @@ export function DecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: RunTab)
 
       {waiting && artifact && (
         <div className="sf-acts">
+          {canDecide && hard.length === 0 && diffMissing && (
+            <p className="sf-approval-next" aria-live="polite">
+              Next: View the diff of this version to unlock approval
+            </p>
+          )}
           <Button variant="primary" onClick={startApprove} disabled={!canStart}>
             {friction.requireReason ? "Approve…" : "Approve"} <Kbd>A</Kbd>
           </Button>
@@ -373,11 +386,7 @@ export function DecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: RunTab)
               <span className="sf-s" data-s="blocked">
                 {hard[0]?.message}
               </span>
-            ) : diffMissing ? (
-              <span className="sf-s" data-s="waiting">
-                Open the diff of this version first
-              </span>
-            ) : q && q.need > 1 ? (
+            ) : !diffMissing && q && q.need > 1 ? (
               <span>
                 needs {q.need} of {run.policy?.groupLabel}:{" "}
                 {q.have > 0 ? `${q.have} approved, ` : ""}you + {Math.max(0, q.need - q.have - 1)}{" "}

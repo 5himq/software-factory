@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { TextField } from "@/components/ui/text-field";
+import { Button } from "../components/ui/button.tsx";
+import { Card, CardContent, CardHeader } from "../components/ui/card.tsx";
+import { TextField } from "../components/ui/text-field.tsx";
 import {
   type HostedClient,
   type HostedUser,
@@ -9,6 +9,7 @@ import {
   workspaceSlug,
 } from "./client.ts";
 import { useHostedAction } from "./context.tsx";
+import { HostedEntry } from "./HostedAuthScreen.tsx";
 
 export default function CreateWorkspaceScreen({
   client,
@@ -31,14 +32,11 @@ export default function CreateWorkspaceScreen({
   const [slug, setSlug] = useState<string>();
   const action = useHostedAction();
   return (
-    <main className="sf-page sf-hosted-entry">
+    <HostedEntry>
       <Card className="sf-card">
         <CardHeader>
           <h1 className="ui-crd__title">Create a workspace</h1>
-          <p className="ui-crd__desc">
-            Hosted Postgres uses row-level security to isolate workspace data. KMS protects each
-            tenant's credentials.
-          </p>
+          <p className="ui-crd__desc">Give your team a place to run and review agent work.</p>
         </CardHeader>
         <CardContent>
           <p className="sf-muted">Signed in as {user.email}</p>
@@ -107,12 +105,12 @@ export default function CreateWorkspaceScreen({
                 Create workspace
               </Button>
               {onCancel ? (
-                <Button variant="secondary" onClick={onCancel} disabled={action.busy}>
+                <Button variant="ghost" onClick={onCancel} disabled={action.busy}>
                   Cancel
                 </Button>
               ) : (
                 <Button
-                  variant="secondary"
+                  variant="ghost"
                   onClick={() => void action.run(onSignOut)}
                   disabled={action.busy}
                 >
@@ -123,6 +121,6 @@ export default function CreateWorkspaceScreen({
           </form>
         </CardContent>
       </Card>
-    </main>
+    </HostedEntry>
   );
 }

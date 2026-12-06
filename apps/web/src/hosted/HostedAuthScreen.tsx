@@ -1,10 +1,31 @@
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { TextField } from "@/components/ui/text-field";
+import { type ReactNode, useState } from "react";
+import { Button } from "../components/ui/button.tsx";
+import { Card, CardContent, CardHeader } from "../components/ui/card.tsx";
+import { SegmentedControl } from "../components/ui/segmented-control.tsx";
+import { TextField } from "../components/ui/text-field.tsx";
 import type { HostedClient, HostedSessionResponse } from "./client.ts";
 import { useHostedAction } from "./context.tsx";
+
+const setupSteps = ["Create workspace", "Connect model & repo", "Run first task"];
+
+export function HostedEntry({ children }: { children: ReactNode }) {
+  return (
+    <main className="sf-page sf-hosted-entry">
+      <header className="sf-hosted-entry__brand">
+        <span aria-hidden="true">◆</span> Factory
+      </header>
+      {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops list semantics with list-style: none. */}
+      <ol className="sf-hosted-entry__steps" aria-label="Setup steps" role="list">
+        {setupSteps.map((step, index) => (
+          <li key={step} aria-current={index === 0 ? "step" : undefined}>
+            <span aria-hidden="true">{index + 1}.</span> {step}
+          </li>
+        ))}
+      </ol>
+      {children}
+    </main>
+  );
+}
 
 export default function HostedAuthScreen({
   client,
@@ -20,11 +41,13 @@ export default function HostedAuthScreen({
   const action = useHostedAction();
   const registering = mode === "register";
   return (
-    <main className="sf-page sf-hosted-entry">
+    <HostedEntry>
       <Card className="sf-card">
         <CardHeader>
-          <h1 className="ui-crd__title">Factory</h1>
-          <p className="ui-crd__desc">Sign in to your hosted workspace.</p>
+          <h1 className="ui-crd__title">
+            {registering ? "Create an account" : "Sign in to Factory"}
+          </h1>
+          <p className="ui-crd__desc">Set up a workspace or open one you already use.</p>
         </CardHeader>
         <CardContent>
           <SegmentedControl
@@ -97,9 +120,10 @@ export default function HostedAuthScreen({
             </Button>
           </form>
           {providers.length > 0 && (
-            <section className="sf-form" aria-label="Single sign-on">
+            <section className="sf-hosted-entry__sso" aria-label="Single sign-on">
+              <p>Or use single sign-on</p>
               {providers.map((provider) => (
-                <a key={provider.id} className="sf-link" href={provider.startUrl}>
+                <a key={provider.id} className="sf-linkbutton" href={provider.startUrl}>
                   Continue with {provider.label}
                 </a>
               ))}
@@ -107,6 +131,6 @@ export default function HostedAuthScreen({
           )}
         </CardContent>
       </Card>
-    </main>
+    </HostedEntry>
   );
 }

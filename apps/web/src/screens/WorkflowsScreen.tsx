@@ -3,23 +3,21 @@
  * (GET workflows). Edited in the repository's `.factory/` directory, never here.
  */
 import { Link } from "@tanstack/react-router";
-import { WorkflowView } from "@/components/agent/WorkflowView";
-import { EmptyState } from "@/components/ui/empty-state";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useFactory, useWorkflows } from "@/data/react";
+import { WorkflowView } from "../components/agent/WorkflowView.tsx";
+import { EmptyState } from "../components/ui/empty-state.tsx";
+import { Skeleton } from "../components/ui/skeleton.tsx";
+import { useFactory, useNode, useViewer, useWorkflows } from "../data/react.tsx";
+import { plural } from "../lib/format.ts";
+import { mayCreateWork } from "../model/access.ts";
 
 export function WorkflowsScreen() {
   const flows = useWorkflows();
-  const { client } = useFactory();
   return (
     <div className="sf-page">
       <header className="sf-page__head">
         <h1>Workflows</h1>
-        {client.operatorRequest && <Link to="/operator">Workflow operations</Link>}
-        <span className="sf-muted">
-          What the factory runs. Read-only: change them in <code>.factory/workflows</code>
-        </span>
       </header>
+      <WorkflowsSummary count={flows.data?.length} />
       {flows.error && !flows.data ? (
         <EmptyState title="Couldn't load the workflows" text={flows.error} tall />
       ) : flows.loading ? (
@@ -35,6 +33,38 @@ export function WorkflowsScreen() {
           {(flows.data ?? []).map((w) => (
             <WorkflowView key={`${w.name}@${w.version}`} workflow={w} />
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function WorkflowsSummary({ count }: { count: number | undefined }) {
+  const { client } = useFactory();
+  const viewer = useViewer();
+  const node = useNode();
+  const canCreate = client.capabilities.workItems && mayCreateWork(viewer, node);
+
+  return (
+    <div className="sf-ready-hero">
+      <div className="sf-ready-hero__body">
+        {count !== undefined && (
+          <div className="sf-ready-hero__eyebrow">
+            <h2>{plural(count, "workflow")} configured</h2>
+          </div>
+        )}
+        <p className="sf-muted sf-ready-hero__desc">
+          Edit workflow definitions in <code>.factory/workflows</code>.
+        </p>
+      </div>
+      {(canCreate || client.operatorRequest) && (
+        <div className="sf-runs__controls">
+          {canCreate && (
+            <Link to="/work-items/new" className="sf-linkbutton">
+              New work item →
+            </Link>
+          )}
+          {client.operatorRequest && <Link to="/operator">Workflow operations</Link>}
         </div>
       )}
     </div>

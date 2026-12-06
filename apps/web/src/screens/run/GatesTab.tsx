@@ -1,27 +1,27 @@
 /**
- * Gates: the evidence card first (where and when the gates ran, the bundle hash, the counts and the
+ * Gates: the triage summary and evidence card (where and when the gates ran, the bundle hash, the counts and the
  * card-level evidence), then one evidence block per gate on the current version with its findings,
  * flaky and cached flags, the command that reproduces it and links to its evidence. Re-run and (for
  * soft gates only) a recorded waiver, when the client can do them. Results on earlier versions are
  * kept but marked as not counting.
  */
 import { useState } from "react";
-import { ReadinessHeadline } from "@/components/agent/Readiness";
-import { ReasonInput } from "@/components/agent/ReasonInput";
-import { Hash, Section, StateBadge } from "@/components/bits";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { CodeBlock } from "@/components/ui/code-block";
-import { Dialog } from "@/components/ui/dialog";
-import { toast } from "@/components/ui/toaster";
-import { useCaps, useFactory, useMe } from "@/data/react";
-import { plural } from "@/lib/format";
-import { currentEvidence } from "@/model/approval";
-import { reasonCheck } from "@/model/decisions";
-import { short } from "@/model/events";
-import { semanticOfGate } from "@/model/states";
-import type { EvidenceLink, GateEvidence, GateFinding, RunDetail } from "@/model/types";
+import { ReadinessHeadline } from "../../components/agent/Readiness.tsx";
+import { ReasonInput } from "../../components/agent/ReasonInput.tsx";
+import { Hash, Section, StateBadge } from "../../components/bits.tsx";
+import { Badge } from "../../components/ui/badge.tsx";
+import { Button } from "../../components/ui/button.tsx";
+import { Card, CardContent, CardHeader } from "../../components/ui/card.tsx";
+import { CodeBlock } from "../../components/ui/code-block.tsx";
+import { Dialog } from "../../components/ui/dialog.tsx";
+import { toast } from "../../components/ui/toaster.tsx";
+import { useCaps, useFactory, useMe } from "../../data/react.tsx";
+import { plural } from "../../lib/format.ts";
+import { currentEvidence } from "../../model/approval.ts";
+import { reasonCheck } from "../../model/decisions.ts";
+import { short } from "../../model/events.ts";
+import { semanticOfGate } from "../../model/states.ts";
+import type { EvidenceLink, GateEvidence, GateFinding, RunDetail } from "../../model/types.ts";
 
 /** A plain-language label for a gate kind, including `builtin.<name>`. */
 export function kindLabel(kind: GateEvidence["kind"]): string {
@@ -51,6 +51,23 @@ const ENDED: ReadonlySet<string> = new Set([
 
 /** A result for people: "not_run" reads "not run". */
 export const resultLabel = (result: GateEvidence["result"]): string => result.replace(/_/g, " ");
+
+const isFailing = (gate: GateEvidence) => gate.result === "fail" || gate.result === "error";
+const isAdvisoryFinding = (gate: GateEvidence) =>
+  gate.enforcement === "advisory" && (gate.findings?.length ?? 0) > 0;
+
+function triageRank(gate: GateEvidence): number {
+  if (isFailing(gate)) return 0;
+  if (gate.result === "inconclusive") return 1;
+  if (isAdvisoryFinding(gate)) return 2;
+  if (gate.result === "running" || gate.result === "pending") return 3;
+  return 4;
+}
+
+/** Put the most urgent results first, keeping the original order within each group. */
+export function sortGatesForTriage(gates: readonly GateEvidence[]): GateEvidence[] {
+  return [...gates].sort((a, b) => triageRank(a) - triageRank(b));
+}
 
 const TIER: Record<GateEvidence["enforcement"], string> = {
   shadow: "shadow: recorded only",
@@ -199,9 +216,18 @@ export function GatesTab({ run }: { run: RunDetail }) {
   const me = useMe();
   const caps = useCaps(run.requesterId);
   const [waiving, setWaiving] = useState<GateEvidence | null>(null);
+  const [attentionOnly, setAttentionOnly] = useState(false);
   const hash = run.artifact?.hash;
   if (!hash) return <p className="sf-muted">No artifact, so no gates yet.</p>;
-  const current = currentEvidence(run.evidence, hash);
+  const current = sortGatesForTriage(currentEvidence(run.evidence, hash));
+  const failing = current.filter(isFailing).length;
+  const passed = current.filter((e) => e.result === "pass").length;
+  const inconclusive = current.filter((e) => e.result === "inconclusive").length;
+  const showTriage = failing > 0 || inconclusive > 0;
+  const visible =
+    showTriage && attentionOnly
+      ? current.filter((e) => isFailing(e) || e.result === "inconclusive" || isAdvisoryFinding(e))
+      : current;
   const older = run.evidence.filter((e) => e.artifactHash !== hash);
   // A verify-only run that ended (its PR was merged or closed) has nothing left to re-verify.
   const ended = run.verifyOnly === true && ENDED.has(run.state);
@@ -221,12 +247,41 @@ export function GatesTab({ run }: { run: RunDetail }) {
 
   return (
     <div className="sf-gates">
+      {showTriage && (
+        <div className="sf-gate-triage">
+          <p className="sf-muted">
+            <strong className="sf-gate-triage__failing">{failing} failing</strong> · {passed} passed
+            {inconclusive > 0 && ` · ${inconclusive} inconclusive`}
+          </p>
+          <fieldset className="sf-gate-triage__filters">
+            <legend className="sf-sr">Filter gates</legend>
+            <Button
+              className="sf-gate-triage__pill"
+              size="sm"
+              variant={attentionOnly ? "ghost" : "secondary"}
+              aria-pressed={!attentionOnly}
+              onClick={() => setAttentionOnly(false)}
+            >
+              All
+            </Button>
+            <Button
+              className="sf-gate-triage__pill"
+              size="sm"
+              variant={attentionOnly ? "secondary" : "ghost"}
+              aria-pressed={attentionOnly}
+              onClick={() => setAttentionOnly(true)}
+            >
+              Needs attention
+            </Button>
+          </fieldset>
+        </div>
+      )}
       {run.readiness && <ReadinessHeadline readiness={run.readiness} />}
       {showCard && <EvidenceCardSummary run={run} current={current} />}
       <div className="sf-gates__intro">
         <p className="sf-muted">
-          Results for version {run.artifact?.version} (<code>{short(hash)}</code>), cheapest first.
-          Gates run in a fresh verifier sandbox, never in the agent's box.
+          Results for version {run.artifact?.version} (<code>{short(hash)}</code>). Gates run in a
+          fresh verifier sandbox, never in the agent's box.
         </p>
         {canRerun && run.verifyOnly && (
           <Button size="sm" variant="secondary" onClick={() => rerun()}>
@@ -235,17 +290,19 @@ export function GatesTab({ run }: { run: RunDetail }) {
         )}
       </div>
       <div className="sf-gates__grid">
-        {current.map((e) => {
+        {visible.map((e) => {
           const s = semanticOfGate(e.result, e.enforcement);
-          const canWaive =
-            canWaiveAtAll &&
-            e.enforcement === "soft_mandatory" &&
-            (e.result === "fail" || e.result === "error");
-          const failing =
-            e.result === "fail" || e.result === "error" || e.result === "inconclusive";
-          const showRerun = canRerun && (failing || e.flaky === true);
+          const failed = isFailing(e);
+          const canWaive = canWaiveAtAll && e.enforcement === "soft_mandatory" && failed;
+          const showRerun = canRerun && (failed || e.result === "inconclusive" || e.flaky === true);
           return (
-            <Card key={e.gate} as="article" data-gate={e.gate}>
+            <Card
+              key={e.gate}
+              as="article"
+              className="sf-gate-result"
+              data-gate={e.gate}
+              data-gate-attention={failed || undefined}
+            >
               <CardHeader
                 title={<code>{e.gate}</code>}
                 description={`${kindLabel(e.kind)} · ${TIER[e.enforcement]}`}
@@ -311,7 +368,7 @@ export function GatesTab({ run }: { run: RunDetail }) {
                   <div className="sf-row-actions">
                     {showRerun && (
                       <Button size="sm" variant="secondary" onClick={() => rerun(e.gate)}>
-                        Re-run
+                        Re-run gate
                       </Button>
                     )}
                     {canWaive && (
@@ -326,7 +383,7 @@ export function GatesTab({ run }: { run: RunDetail }) {
                         }
                         onClick={() => setWaiving(e)}
                       >
-                        Waive…
+                        Waive gate…
                       </Button>
                     )}
                   </div>

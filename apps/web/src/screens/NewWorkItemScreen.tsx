@@ -4,18 +4,19 @@
  */
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { WorkItemForm } from "@/components/agent/WorkItemForm";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
-import { toast } from "@/components/ui/toaster";
-import { useFactory, useNode, useViewer, useWorkflows } from "@/data/react";
+import { WorkItemForm } from "../components/agent/WorkItemForm.tsx";
+import { SetupChecklist } from "../components/SetupChecklist.tsx";
+import { Badge } from "../components/ui/badge.tsx";
+import { Button } from "../components/ui/button.tsx";
+import { EmptyState } from "../components/ui/empty-state.tsx";
+import { toast } from "../components/ui/toaster.tsx";
+import { useFactory, useNode, useViewer, useWorkflows } from "../data/react.tsx";
 import {
   canStartHostedWork,
   type HostedSessionResponse,
   type ModelKeyView,
   missingSetupSteps,
-} from "@/hosted/client";
+} from "../hosted/client.ts";
 import {
   modelProviders,
   readModelKeys,
@@ -23,8 +24,9 @@ import {
   useHosted,
   useHostedWorkspace,
   useWorkspaceQuery,
-} from "@/hosted/context";
-import { isReplica, mayCreateWork, replicaText, roleNeeded } from "@/model/access";
+} from "../hosted/context.tsx";
+import { isReplica, mayCreateWork, replicaText, roleNeeded } from "../model/access.ts";
+import { computeSetupProgress } from "../model/setup.ts";
 import {
   canSubmit,
   EMPTY_DRAFT,
@@ -32,7 +34,7 @@ import {
   requestKey,
   requestOf,
   type WorkItemDraft,
-} from "@/model/work-item";
+} from "../model/work-item.ts";
 
 /**
  * Team mode: starting work needs the requester role, and a read replica starts nothing; both are
@@ -65,28 +67,25 @@ export function NewWorkItemScreen() {
 
 function HostedWorkItemForm() {
   const { client, workspace, executorMode } = useHostedWorkspace();
+  const navigate = useNavigate();
   const keys = useWorkspaceQuery(client, workspace.id, readModelKeys);
   const repos = useWorkspaceQuery(client, workspace.id, readRepos);
   const onlineRunnerCount = workspace.onlineRunnerCount ?? 0;
-  const missing = missingSetupSteps({
+  const counts = {
     modelKeyCount: keys.data?.length ?? workspace.modelKeyCount,
     repoCount: repos.data?.length ?? workspace.repoCount,
     onlineRunnerCount,
-  });
-  const setupMessage = missing.includes("model key")
-    ? `Add a model credential or connect a local runner${missing.includes("repository") ? ", and connect a repository" : ""}.`
-    : "Connect a repository before starting a run.";
+  };
+  const missing = missingSetupSteps(counts);
   if (missing.length > 0) {
     return (
       <div className="sf-page sf-page--narrow">
         <h1>New work item</h1>
-        <EmptyState
+        <SetupChecklist
+          progress={computeSetupProgress(counts)}
           title="Finish workspace setup"
-          text={setupMessage}
-          action={
-            <Link className="sf-linkbutton" to="/setup">
-              Open workspace setup
-            </Link>
+          onSelectSection={(section) =>
+            void navigate({ to: "/setup", hash: section === "runner" ? "local-runner" : undefined })
           }
         />
       </div>
@@ -203,25 +202,24 @@ function NewWorkItemForm({
         An agent triages the work, plans it when needed, and implements the change. Verification
         gates check the result before you approve it for merging.
       </p>
-      {execution && (
-        <div className="sf-hosted-actions">
-          <Badge tone={execution === "local_runner" ? "success" : "info"}>
-            {executionLabels[execution]}
-          </Badge>
+      {(execution || modelKey) && (
+        <section className="sf-form__estimate" aria-label="Run configuration">
+          <div className="sf-hosted-actions">
+            {execution && (
+              <Badge tone={execution === "local_runner" ? "success" : "info"}>
+                {executionLabels[execution]}
+              </Badge>
+            )}
+            {modelKey && (
+              <Badge tone="info">
+                BYO · {modelKey.label || modelProviders[modelKey.provider]} · {modelKey.maskedKey}
+              </Badge>
+            )}
+          </div>
           {execution === "local_runner" && (
-            <span className="sf-muted">
-              Uses a signed-in Claude / Codex CLI or a workspace key.
-            </span>
+            <p className="sf-muted">Uses a signed-in Claude / Codex CLI or a workspace key.</p>
           )}
-        </div>
-      )}
-      {modelKey && (
-        <div className="sf-hosted-actions">
-          <span className="sf-muted">Model credential</span>
-          <Badge tone="info">
-            BYO · {modelKey.label || modelProviders[modelKey.provider]} · {modelKey.maskedKey}
-          </Badge>
-        </div>
+        </section>
       )}
       <WorkItemForm
         draft={draft}

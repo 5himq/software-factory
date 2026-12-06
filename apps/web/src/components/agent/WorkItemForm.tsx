@@ -56,6 +56,7 @@ export function WorkItemForm({
         if (submit.enabled && !busy) onSubmit();
       }}
     >
+      <h2 className="sf-checklist__label">1. Describe the work</h2>
       <TextField
         label="What do you want done?"
         hint="One line, as you'd title an issue"
@@ -115,39 +116,42 @@ export function WorkItemForm({
         </label>
       )}
 
-      <section className="sf-form__estimate" aria-live="polite" data-estimate={shown.status}>
-        <h2 className="sf-h">Expected cost</h2>
-        {shown.status === "none" && (
-          <p className="sf-muted">
-            {estimate.status === "none"
-              ? "See what this is expected to cost before it starts."
-              : "You changed the request, so the estimate above no longer applies. Ask again."}
-          </p>
-        )}
-        {shown.status === "loading" && <p className="sf-muted">Estimating…</p>}
-        {shown.status === "ready" && <EstimateView estimate={shown.estimate} />}
-        {shown.status === "failed" && (
-          <p className="sf-s" data-s="waiting">
-            No estimate: {shown.error}. You can still start the run; its budget limits what it
-            spends.
-          </p>
-        )}
+      <section className="sf-form__estimate" data-estimate={shown.status}>
+        <h2 className="sf-checklist__label">2. Review estimate &amp; start</h2>
+        <div className="sf-sec" aria-live="polite">
+          {shown.status === "none" && estimate.status !== "none" && (
+            <p className="sf-muted">
+              You changed the request, so the estimate above no longer applies. Ask again.
+            </p>
+          )}
+          {shown.status === "loading" && <p className="sf-muted">Estimating…</p>}
+          {shown.status === "ready" && <EstimateView estimate={shown.estimate} />}
+          {shown.status === "failed" && (
+            <p className="sf-s" data-s="waiting">
+              No estimate: {shown.error}. You can still start the run; its budget limits what it
+              spends.
+            </p>
+          )}
+          {!submit.enabled && <p className="sf-muted">{submit.reason}</p>}
+        </div>
+        <div className="sf-row-actions">
+          <Button
+            type="button"
+            variant={submit.enabled ? "secondary" : "primary"}
+            disabled={!estimable.enabled || shown.status === "loading" || busy}
+            onClick={onEstimate}
+          >
+            {shown.status === "none" ? "See the estimate" : "Estimate again"}
+          </Button>
+          <Button
+            type="submit"
+            variant={submit.enabled ? "primary" : "secondary"}
+            disabled={!submit.enabled || busy}
+          >
+            Start the run
+          </Button>
+        </div>
       </section>
-
-      <div className="sf-row-actions">
-        <Button
-          type="button"
-          variant={shown.status === "ready" || shown.status === "failed" ? "secondary" : "primary"}
-          disabled={!estimable.enabled || shown.status === "loading" || busy}
-          onClick={onEstimate}
-        >
-          {shown.status === "none" ? "See the estimate" : "Estimate again"}
-        </Button>
-        <Button type="submit" variant="primary" disabled={!submit.enabled || busy}>
-          Start the run
-        </Button>
-        {!submit.enabled && <span className="sf-muted sf-form__why">{submit.reason}</span>}
-      </div>
     </form>
   );
 }

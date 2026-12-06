@@ -8,6 +8,7 @@ import { FindingsReportRow } from "@/components/agent/FindingsReport";
 import { ReasonInput } from "@/components/agent/ReasonInput";
 import { RetryEffectBody, RetryEffectFooter } from "@/components/agent/RetryEffect";
 import { GateSummary, RiskBadge, RunStateBadge, StageRail } from "@/components/bits";
+import { SetupChecklist } from "@/components/SetupChecklist";
 import { ConnectDialog } from "@/components/team/ConnectDialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -25,11 +26,16 @@ import {
   useFindingsReports,
   useInbox,
   useMe,
+  useNode,
   useNow,
   usePeople,
   useRuns,
+  useViewer,
 } from "@/data/react";
+import { canStartHostedWork } from "@/hosted/client";
+import { useHosted } from "@/hosted/context";
 import { minutes, money, plural, relative } from "@/lib/format";
+import { mayCreateWork } from "@/model/access";
 import { frictionFor } from "@/model/approval";
 import { checkBulkApprove } from "@/model/bulk";
 import {
@@ -40,6 +46,7 @@ import {
   rowDecisionInput,
   webChannelRestriction,
 } from "@/model/decisions";
+import { isFailedTerminalRun } from "@/model/failure";
 import { newestReport, showsReport } from "@/model/findings";
 import {
   filterScope,
@@ -52,6 +59,7 @@ import {
   triageOrder,
 } from "@/model/inbox";
 import { type EffectKey, effectKeyOf, phaseOf } from "@/model/phase";
+import { computeSetupProgress } from "@/model/setup";
 import { BLOCKED } from "@/model/states";
 import type { InboxItem, Principal, RunSummary, SemanticState } from "@/model/types";
 import { usePrefs } from "@/theme/prefs";
@@ -92,11 +100,15 @@ export function InboxScreen() {
   const report = newestReport(reports.data ?? []);
   const runs = useRuns();
   const me = useMe();
+  const viewer = useViewer();
+  const node = useNode();
+  const hosted = useHosted();
   const people = usePeople();
   const { scope } = usePrefs();
   const navigate = useNavigate();
   const now = useNow(1000);
   const connection = useConnection();
+  const [hideSetup, setHideSetup] = useState(false);
 
   const { client } = useFactory();
   const items = useMemo(
@@ -118,6 +130,29 @@ export function InboxScreen() {
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [runs.data, scope, me.id, client.ownerId],
   );
+  // Recently failed runs so failures never vanish silently from the operator's view
+  const recentFailures = useMemo(
+    () =>
+      (runs.data ?? [])
+        .filter((r) => isFailedTerminalRun(r))
+        .filter(
+          (r) =>
+            scope === "team" ||
+            me.id === client.ownerId ||
+            r.requesterId === me.id ||
+            r.startedById === me.id,
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, 5),
+    [runs.data, scope, me.id, client.ownerId],
+  );
+  const setupProgress = hosted
+    ? computeSetupProgress(hosted.workspace, { hasRuns: (runs.data?.length ?? 0) > 0 })
+    : null;
+  const canStartWork =
+    client.capabilities.workItems &&
+    mayCreateWork(viewer, node) &&
+    (!hosted || canStartHostedWork(hosted.workspace.role));
   const groups = useMemo(() => groupInbox(items), [items]);
   const order = useMemo(() => triageOrder(groups), [groups]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -338,6 +373,16 @@ export function InboxScreen() {
         </span>
       </header>
 
+      {setupProgress && !setupProgress.ready && !hideSetup && (
+        <SetupChecklist
+          progress={setupProgress}
+          onSelectSection={() => navigate({ to: "/setup" })}
+          onStartTask={() => navigate({ to: "/work-items/new" })}
+          onHide={() => setHideSetup(true)}
+          canStartWork={canStartWork}
+        />
+      )}
+
       {report && showsReport(report, scope) && <FindingsReportRow item={report} now={now} />}
 
       {selected.size > 0 && (
@@ -368,10 +413,21 @@ export function InboxScreen() {
           title="Nothing needs you"
           text={
             scope === "mine"
-              ? "Switch to Team to see what others are deciding."
-              : "Every run is moving on its own."
+              ? "Switch to Team to see what others are deciding, or start a new work item."
+              : "Every run is moving on its own. Start a new work item or check active runs."
           }
-          tall={watching.length === 0}
+          action={
+            canStartWork ? (
+              <Link to="/work-items/new" className="sf-linkbutton">
+                New work item →
+              </Link>
+            ) : (
+              <Link to="/runs" className="sf-linkbutton">
+                View all runs →
+              </Link>
+            )
+          }
+          tall={watching.length === 0 && recentFailures.length === 0}
         />
       ) : (
         groups.map((g) => (
@@ -434,6 +490,7 @@ export function InboxScreen() {
       )}
 
       {watching.length > 0 && <Watching runs={watching} now={now} />}
+      {recentFailures.length > 0 && <RecentFailures runs={recentFailures} now={now} />}
 
       <footer className="sf-keys">
         <span>
@@ -1007,6 +1064,47 @@ function Watching({ runs, now }: { runs: RunSummary[]; now: number }) {
             </li>
           );
         })}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * Recently failed or rolled-back runs so failures never disappear silently into the Finished column.
+ */
+function RecentFailures({ runs, now }: { runs: RunSummary[]; now: number }) {
+  return (
+    <section className="sf-inbox__section sf-inbox__failures" aria-labelledby="sec-failures">
+      <h2 id="sec-failures" className="sf-h sf-inbox__sechead">
+        Failed runs · {runs.length}
+      </h2>
+      <ul className="sf-inbox__list">
+        {runs.map((r) => (
+          <li key={r.id} className="sf-row sf-row--failure" data-failed-row={r.id}>
+            <span className="sf-row__icon sf-s" data-s="fail" aria-hidden="true">
+              ✕
+            </span>
+            <div className="sf-row__body">
+              <Link to="/runs/$runId" params={{ runId: r.id }} className="sf-row__title">
+                {r.title}
+              </Link>
+              <div className="sf-row__meta">
+                <code>
+                  {r.template.name} v{r.template.version}
+                </code>
+                <RunStateBadge state={r.state} />
+                {r.statusDetail && <span>{r.statusDetail}</span>}
+                <GateSummary gates={r.gates} />
+                <span className="sf-muted">{relative(r.updatedAt, now)}</span>
+              </div>
+            </div>
+            <div className="sf-row__actions">
+              <Link to="/runs/$runId" params={{ runId: r.id }} className="sf-link">
+                Inspect failure →
+              </Link>
+            </div>
+          </li>
+        ))}
       </ul>
     </section>
   );

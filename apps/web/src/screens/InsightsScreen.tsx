@@ -28,6 +28,34 @@ import {
 
 const round = (n: number | null) => (n === null ? "—" : `${Math.round(n)}%`);
 
+export function topInsightAction(view: InsightsView) {
+  const reverts = view.current.outcomes.reverted;
+  if (reverts > 0) {
+    return {
+      kind: "reverts" as const,
+      title: `${plural(reverts, "revert")} this week`,
+      detail: "Review the affected runs to see why the changes were reverted.",
+    };
+  }
+  const failure = view.span.topFingerprints.find((item) => item.count > 1);
+  if (failure) {
+    return {
+      kind: "fingerprint" as const,
+      title: "Recurring failure",
+      detail: `${failure.fingerprint} appeared ${plural(failure.count, "time")} in ${failure.gate}.`,
+    };
+  }
+  const flaky = view.span.flakyTests[0];
+  if (flaky) {
+    return {
+      kind: "flaky" as const,
+      title: "Flaky tests",
+      detail: `${flaky.test ?? flaky.gate} failed and passed on a rerun in ${plural(flaky.runs, "run")}.`,
+    };
+  }
+  return null;
+}
+
 export function InsightsScreen() {
   const { client } = useFactory();
   const viewer = useViewer();
@@ -74,7 +102,11 @@ export function InsightsScreen() {
               ? "A run counts for a group when the group owned its repository as the run finished. Pick another group, or Everyone."
               : "A run gets a ledger entry once its first gate pass completes or it ends. Verify a pull request and come back."
           }
-          action={<Link to="/runs">See the runs</Link>}
+          action={
+            <Link to="/runs" className="sf-linkbutton">
+              See the runs
+            </Link>
+          }
           tall
         />
       </div>
@@ -103,6 +135,7 @@ export function InsightsBody({
   picker: React.ReactNode;
 }) {
   const { windows, weekly, span, current } = view;
+  const focus = topInsightAction(view);
   const labels = windows.map((w) => w.label);
   const cpa = series(weekly, (k) => k.costPerAcceptedUsd);
   const auto = series(weekly, (k) => k.autonomyPercent);
@@ -149,6 +182,20 @@ export function InsightsBody({
         </span>
       </header>
       {picker}
+      {focus && (
+        <section
+          className="sf-ops-strip sf-ops-strip--attention"
+          aria-label="What to investigate next"
+        >
+          <div className="sf-ops-copy">
+            <h2 className="sf-ops-title">{focus.title}</h2>
+            <p className="sf-ops-detail sf-muted">{focus.detail}</p>
+          </div>
+          <a href="/runs" className="sf-linkbutton">
+            View runs
+          </a>
+        </section>
+      )}
       <div className="sf-stats">
         <StatCard
           label="Cost per accepted outcome"

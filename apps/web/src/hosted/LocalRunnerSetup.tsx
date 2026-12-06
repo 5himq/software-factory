@@ -1,9 +1,9 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { Badge, type BadgeTone } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { TextField } from "@/components/ui/text-field";
-import { toast } from "@/components/ui/toaster";
+import { Badge, type BadgeTone } from "../components/ui/badge.tsx";
+import { Button } from "../components/ui/button.tsx";
+import { Card, CardContent, CardHeader } from "../components/ui/card.tsx";
+import { TextField } from "../components/ui/text-field.tsx";
+import { toast } from "../components/ui/toaster.tsx";
 import { canStartHostedWork, type HostedClient, type LocalRunnerView } from "./client.ts";
 import { useHostedAction, useHostedWorkspace, useWorkspaceQuery } from "./context.tsx";
 
@@ -79,18 +79,20 @@ export function LocalRunnerSetup() {
       <CardHeader
         title="Step 3 · Local runner"
         titleAs="h2"
-        action={
-          <Badge tone={onlineCount > 0 ? "success" : "info"} role="status">
-            {onlineCount > 0 ? `${onlineCount} online` : "Recommended for real repos"}
-          </Badge>
-        }
+        action={onlineCount > 0 ? <Badge tone="success">{onlineCount} online</Badge> : undefined}
       />
       <CardContent>
-        <p className="sf-muted">
-          Run real Claude Code / Codex tasks and Docker verification gates on your own Mac or Linux
-          machine. The runner connects outbound over HTTPS to this server. No port forwarding or
-          Tailscale required.
-        </p>
+        {onlineCount > 0 ? (
+          <p className="sf-hosted-runner-ready" role="status">
+            <strong>Local runner online</strong> — tasks run directly on your machine with real
+            Docker gates.
+          </p>
+        ) : (
+          <p className="sf-muted">
+            Run Claude Code or Codex tasks and Docker gates on your Mac or Linux machine. The runner
+            connects over outbound HTTPS.
+          </p>
+        )}
         {!runners && loading && <p role="status">Loading local runners…</p>}
         {runners?.length === 0 && <p className="sf-muted">No local runners registered yet.</p>}
         {hasRunners && (
@@ -164,31 +166,7 @@ export function LocalRunnerSetup() {
         )}
         {setup && (
           <div className="sf-hosted-runner-setup">
-            <h3>One-time setup</h3>
-            <div className="sf-hosted-actions">
-              <Badge tone="warning" className="sf-hosted-runner-warning">
-                Copy this command now — the token is shown only once.
-              </Badge>
-              {setupRunner && (
-                <Badge tone={statusTone[setupRunner.status]}>{setupRunner.status}</Badge>
-              )}
-            </div>
-            <TextField label="1. Install prerequisites" value={prerequisites} readOnly copyable />
-            <p className="sf-muted">
-              Requires Bun ≥ 1.4.5. Skip the clone if you already have the repo. For Claude Pro or
-              Max, sign in with <code>claude auth login</code>. For ChatGPT Plus or Pro, use{" "}
-              <code>codex login</code>.
-            </p>
-            <TextField label="2. Start local runner" value={setup.command} readOnly copyable />
-            <p className="sf-muted">
-              Set <code>--repo-dir</code> to the path to your project and leave the runner running
-              to accept work.
-            </p>
-            <TextField label="Quick test" value={`${setup.command} --dry-run`} readOnly copyable />
-            <p className="sf-muted">
-              To test connectivity, run the quick test and check for an online status after about
-              five seconds. Stop it with Ctrl+C, then use the start command before submitting work.
-            </p>
+            <RunnerSetupCommands command={setup.command} status={setupRunner?.status} />
             <div className="sf-hosted-actions">
               {refresh}
               <Button variant="ghost" onClick={() => setSetup(undefined)}>
@@ -199,5 +177,94 @@ export function LocalRunnerSetup() {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+export function RunnerSetupCommands({
+  command,
+  status,
+}: {
+  command: string;
+  status?: LocalRunnerView["status"];
+}) {
+  const checkedIn = status === "online";
+  const steps = [
+    {
+      title: "Prerequisites",
+      command: prerequisites,
+      hint: (
+        <>
+          Requires Bun ≥ 1.4.5. If you already have this repo, open it and run{" "}
+          <code>bun install</code>. Sign in with <code>claude auth login</code> or{" "}
+          <code>codex login</code> to use your subscription.
+        </>
+      ),
+    },
+    {
+      title: "Quick connectivity test",
+      command: `${command} --dry-run`,
+      hint: (
+        <>
+          Set <code>--repo-dir</code> to your project path. Wait for check-in, then stop the test
+          with Ctrl+C.
+        </>
+      ),
+    },
+    {
+      title: "Start runner",
+      command,
+      hint: (
+        <>
+          Use the same <code>--repo-dir</code> path and leave the runner running to accept work.
+        </>
+      ),
+    },
+  ];
+  return (
+    <>
+      <h3>Set up your runner</h3>
+      <p className="sf-hosted-runner-warning">
+        Copy the start command now. The token is shown only once.
+      </p>
+      {/* biome-ignore lint/a11y/noRedundantRoles: Safari drops list semantics with list-style: none. */}
+      <ol className="sf-hosted-runner-commands" aria-label="Terminal commands" role="list">
+        {steps.map((step, index) => (
+          <li key={step.title}>
+            <div className="sf-cmdbox">
+              <div className="sf-cmdbox__bar">
+                <strong>
+                  {index + 1}. {step.title}
+                </strong>
+                <button
+                  type="button"
+                  className="sf-cmdbox__copy"
+                  aria-label={`Copy ${step.title.toLowerCase()} command`}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(step.command);
+                      toast.success("Copied command");
+                    } catch {
+                      toast.error("Couldn't copy command", {
+                        description: "Select and copy the command manually.",
+                      });
+                    }
+                  }}
+                >
+                  Copy
+                </button>
+              </div>
+              <pre className="sf-cmdbox__code">
+                <code>{step.command}</code>
+              </pre>
+            </div>
+            <p className="sf-muted">{step.hint}</p>
+          </li>
+        ))}
+      </ol>
+      <p className="sf-hosted-runner-status" data-online={checkedIn} role="status">
+        <span aria-hidden="true" />
+        {checkedIn ? "Runner checked in" : "Waiting for runner check-in…"}
+      </p>
+    </>
   );
 }

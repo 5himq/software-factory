@@ -2,11 +2,14 @@
  * Review queue (thin): spot audits of auto-approved runs, in affectUI's ReviewCenter. An audit
  * decision here doesn't change the run (it already merged); it feeds promotion and demotion.
  */
-import { ReviewCenter, type ReviewItem } from "@/components/ui/review-center";
-import { toast } from "@/components/ui/toaster";
-import { useNow } from "@/data/react";
+import { useState } from "react";
+import { ReviewCenter, type ReviewItem } from "../components/ui/review-center.tsx";
+import { toast } from "../components/ui/toaster.tsx";
+import { useNow } from "../data/react.tsx";
+import { plural } from "../lib/format.ts";
 
 const H = 3_600_000;
+const REVIEWED = 11;
 
 function items(now: number): ReviewItem[] {
   return [
@@ -84,27 +87,56 @@ function items(now: number): ReviewItem[] {
 
 export function ReviewQueueScreen() {
   const now = useNow(60_000);
+  const [decided, setDecided] = useState<string[]>([]);
+  const queue = items(now);
+  const pending = queue.filter((item) => !decided.includes(item.id));
   return (
     <div className="sf-page">
       <header className="sf-page__head">
         <h1>Review queue</h1>
-        <span className="sf-muted">
-          Spot audits of auto-approved runs and LLM-judge calibration
-        </span>
       </header>
+      <div className="sf-ops-strip">
+        <ul className="sf-ops-counts" aria-label="Review queue counts">
+          <li>
+            {plural(
+              pending.filter((item) => item.type?.startsWith("Spot audit")).length,
+              "spot audit",
+            )}
+          </li>
+          <li>
+            {plural(
+              pending.filter((item) => item.type === "Judge calibration").length,
+              "judge calibration",
+            )}
+          </li>
+          <li>
+            {plural(
+              pending.filter((item) => item.type === "Shadow comparison").length,
+              "shadow comparison",
+            )}
+          </li>
+          <li>{REVIEWED + decided.length} reviewed</li>
+        </ul>
+        <p className="sf-ops-detail sf-muted">
+          Spot audits don't change already-merged runs — agreeing counts toward promoting low-risk
+          tasks to auto mode; disagreeing demotes or recalibrates the judge.
+        </p>
+      </div>
       <ReviewCenter
         title="Audits"
-        items={items(now)}
-        reviewed={11}
+        items={queue}
+        reviewed={REVIEWED}
         reasons={["Should have asked", "Wrong change", "Judge wrong", "Other"]}
-        onDecide={(item, result) =>
+        onUndo={(item) => setDecided((ids) => ids.filter((id) => id !== item.id))}
+        onDecide={(item, result) => {
+          setDecided((ids) => [...ids, item.id]);
           toast(result.decision === "approved" ? "Agreed" : "Disagreed", {
             description:
               result.decision === "approved"
                 ? `${item.title}: counts toward promotion`
                 : `${item.title}: counts toward demotion`,
-          })
-        }
+          });
+        }}
       />
     </div>
   );

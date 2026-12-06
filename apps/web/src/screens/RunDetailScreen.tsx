@@ -1,23 +1,42 @@
 /**
- * Run detail (docs/architecture-plan.md §5.10 item 4): a header with the stage rail, then tabs.
+ * Run detail (docs/architecture-plan.md §5.10 item 4): a calm header with back link, stage rail,
+ * prominent failure/block recovery hero when needed, then tabs.
  * Decision, Gates, Timeline and Trace are complete; Artifact, Approvals and Sandbox are thinner.
  * perf.optimize runs get a Fanout tab with the live search. Verify-only runs (a PR checked by the
  * gates, no agent, no approval) open on Gates, and the tabs that don't apply say so.
  */
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
+import { RetryEffectBody, RetryEffectFooter } from "@/components/agent/RetryEffect";
+import { RunFailureHero } from "@/components/agent/RunFailureHero";
 import { RunPhaseNote } from "@/components/agent/RunPhase";
 import { RiskBadge, RunStateBadge, StageRail } from "@/components/bits";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Loading, Skeleton } from "@/components/ui/skeleton";
-import { useCaps, useMe, useNow, usePeople, useRun } from "@/data/react";
+import { TextArea } from "@/components/ui/text-area";
+import { toast } from "@/components/ui/toaster";
+import {
+  useCaps,
+  useFactory,
+  useMe,
+  useNode,
+  useNow,
+  usePeople,
+  useRun,
+  useViewer,
+} from "@/data/react";
 import { minutes, money, relative } from "@/lib/format";
+import { mayCreateWork } from "@/model/access";
 import { currentEvidence, quorumStatus } from "@/model/approval";
+import { mayConnect, neededScope } from "@/model/connections";
 import { approvalAvailability, openApprovalOf, quorumOf } from "@/model/decisions";
+import { diagnoseRun, type FailureAction } from "@/model/failure";
 import { limitsLine } from "@/model/limits";
-import { phaseOf } from "@/model/phase";
+import { effectKeyOf, phaseOf, retryActionOf } from "@/model/phase";
 import type { RunDetail } from "@/model/types";
 import { AgentDecisionTab } from "./run/AgentDecisionTab.tsx";
 import { DecisionTab } from "./run/DecisionTab.tsx";
@@ -64,15 +83,23 @@ export const NOT_FOR_VERIFY_ONLY: Partial<Record<RunTab, string>> = {
     "There are no agent steps to trace: no tokens and no model cost. Gate durations are on the Gates tab.",
 };
 
+type HeroModal = "guide" | "cancel" | "retry_effect" | null;
+
 export function RunDetailScreen() {
   const { runId } = useParams({ from: "/runs/$runId" });
   const search = useSearch({ from: "/runs/$runId" });
   const navigate = useNavigate();
+  const { client } = useFactory();
   const { data: run, loading, error } = useRun(runId);
   const people = usePeople();
   const me = useMe();
+  const viewer = useViewer();
+  const node = useNode();
   const caps = useCaps(run?.requesterId);
   const now = useNow(30_000);
+  const [heroModal, setHeroModal] = useState<HeroModal>(null);
+  const [heroText, setHeroText] = useState("");
+  const [heroBusy, setHeroBusy] = useState(false);
 
   if (loading) {
     return (
@@ -137,6 +164,54 @@ export function RunDetailScreen() {
 
   const phase = phaseOf(run);
   const limits = limitsLine(run);
+  const canConnect = mayConnect(viewer, node, "own") || mayConnect(viewer, node, "team");
+  const canCreateWork = client.capabilities.workItems && mayCreateWork(viewer, node);
+  const diagnosis = diagnoseRun(run, caps.actions, { canCreateWork, canConnect });
+
+  const handleHeroAction = async (action: FailureAction) => {
+    if (action.id === "gates") return setTab("gates");
+    if (action.id === "trace") return setTab("trace");
+    if (action.id === "sandbox") return setTab("sandbox");
+    if (action.id === "waive") return setTab("gates");
+    if (action.id === "new_run") return navigate({ to: "/work-items/new" });
+    if (action.id === "connect" && run.blocked?.connection) {
+      const scope = neededScope(run.blocked);
+      return navigate({
+        to: "/connections",
+        search: {
+          connect: run.blocked.connection,
+          ...(scope ? { scope } : {}),
+        },
+      });
+    }
+    if (action.id === "guide") {
+      setHeroText("");
+      return setHeroModal("guide");
+    }
+    if (action.id === "cancel") {
+      setHeroText("");
+      return setHeroModal("cancel");
+    }
+    if (action.id === "retry") {
+      if (run.blocked?.reason === "outcome_unknown") {
+        return setHeroModal("retry_effect");
+      }
+      const retry = retryActionOf(run);
+      if (!retry) return;
+      setHeroBusy(true);
+      const r = await client.act(run.id, retry);
+      setHeroBusy(false);
+      if (r.ok) {
+        toast.success(
+          run.blocked?.reason === "needs_connection"
+            ? "Checking the connections again"
+            : "Queued to try again",
+        );
+      } else {
+        toast.error("Not done", { description: r.error });
+      }
+    }
+  };
 
   const tabs = verifyOnly ? VERIFY_ONLY_TABS : RUN_TABS.filter((t) => t !== "fanout" || run.fanout);
   const options = tabs.map((t) => ({
@@ -150,33 +225,32 @@ export function RunDetailScreen() {
           : t.charAt(0).toUpperCase() + t.slice(1),
   }));
 
+  const effectKey = heroModal === "retry_effect" ? effectKeyOf(run) : undefined;
+
   return (
     <div className="sf-page sf-run">
       <nav className="sf-crumbs" aria-label="Breadcrumb">
-        <Link to="/runs">Runs</Link> <span aria-hidden="true">/</span> <code>{run.id}</code>
+        <Link to="/runs">← All runs</Link> <span aria-hidden="true">/</span> <code>{run.id}</code>
       </nav>
       <header className="sf-run__head">
-        <h1>{run.title}</h1>
-        <div className="sf-run__meta">
-          <code>
-            run {run.id} · {run.template.name} v{run.template.version}
-          </code>
-          <RiskBadge risk={run.risk} long />
+        <div className="sf-run__title-row">
+          <h1>{run.title}</h1>
           <RunStateBadge state={run.state} phase={phase} />
-          {run.blocked && (
-            <code className="sf-s" data-s="blocked">
-              {run.blocked.reason}
-            </code>
-          )}
-          {waitingOn && <span>{waitingOn}</span>}
-          {verifyOnly ? (
+          <RiskBadge risk={run.risk} long />
+          {verifyOnly && (
             <Badge tone="info" data-verify-only>
               verify-only
             </Badge>
-          ) : (
-            <span>autonomy: {run.autonomy}</span>
           )}
+        </div>
+        <div className="sf-run__meta">
+          <code>
+            {run.template.name} v{run.template.version}
+          </code>
+          {waitingOn && <span>· {waitingOn}</span>}
+          {!verifyOnly && <span>· autonomy: {run.autonomy}</span>}
           <span className="sf-mono">
+            ·{" "}
             {verifyOnly
               ? `${money(run.costUsd)} · ${minutes(run.wallMinutes)} wall`
               : `${money(run.costUsd)} · ${minutes(run.agentMinutes)} agent / ${minutes(run.wallMinutes)} wall`}
@@ -192,19 +266,24 @@ export function RunDetailScreen() {
               title="Spend against this run's limits"
               onClick={() => setTab("sandbox")}
             >
-              limits: {limits.text}
+              · limits: {limits.text}
             </button>
           )}
           <span className="sf-muted">
+            ·{" "}
             {verifyOnly
               ? `${run.artifact?.label ?? run.workItem.ref}${run.artifact?.repo ? ` · ${run.artifact.repo}` : ""}`
               : `requested by ${people.get(run.requesterId)?.name ?? run.requesterId} · ${run.workItem.ref}`}
           </span>
         </div>
         {verifyOnly && <ForgeStatus run={run} />}
-        {phase && <RunPhaseNote phase={phase} now={now} />}
+        {phase && !diagnosis && <RunPhaseNote phase={phase} now={now} />}
         <StageRail stages={run.stages} labeled />
       </header>
+
+      {diagnosis && (
+        <RunFailureHero diagnosis={diagnosis} busy={heroBusy} onAction={handleHeroAction} />
+      )}
 
       <SegmentedControl<RunTab>
         kind="tabs"
@@ -225,6 +304,118 @@ export function RunDetailScreen() {
           <TabBody tab={tab} run={run} onTab={setTab} />
         </Suspense>
       </div>
+
+      {heroModal === "guide" && (
+        <Dialog
+          open
+          onOpenChange={(o) => !o && setHeroModal(null)}
+          title="Guide the agent"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setHeroModal(null)}>
+                Back
+              </Button>
+              <Button
+                variant="primary"
+                disabled={heroBusy || heroText.trim().length === 0}
+                onClick={async () => {
+                  setHeroBusy(true);
+                  const r = await client.act(run.id, { kind: "guide", text: heroText.trim() });
+                  setHeroBusy(false);
+                  if (r.ok) {
+                    toast.success("Guidance sent: one more attempt");
+                    setHeroModal(null);
+                  } else toast.error("Not done", { description: r.error });
+                }}
+              >
+                Send guidance
+              </Button>
+            </>
+          }
+        >
+          <TextArea
+            label="What should it do differently?"
+            hint="Goes to the agent as one more attempt. It doesn't use up a gate retry."
+            value={heroText}
+            onChange={(e) => setHeroText(e.target.value)}
+            minRows={3}
+            data-autofocus
+          />
+        </Dialog>
+      )}
+
+      {heroModal === "cancel" && (
+        <Dialog
+          open
+          onOpenChange={(o) => !o && setHeroModal(null)}
+          title="Cancel this run"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setHeroModal(null)}>
+                Back
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={heroBusy}
+                onClick={async () => {
+                  setHeroBusy(true);
+                  const r = await client.act(
+                    run.id,
+                    heroText.trim()
+                      ? { kind: "cancel", reason: heroText.trim() }
+                      : { kind: "cancel" },
+                  );
+                  setHeroBusy(false);
+                  if (r.ok) {
+                    toast.success("Run canceled");
+                    setHeroModal(null);
+                  } else toast.error("Not done", { description: r.error });
+                }}
+              >
+                Cancel the run
+              </Button>
+            </>
+          }
+        >
+          <TextArea
+            label="Why? (optional)"
+            hint="The run ends. Its branch and evidence stay."
+            value={heroText}
+            onChange={(e) => setHeroText(e.target.value)}
+            minRows={3}
+            data-autofocus
+          />
+        </Dialog>
+      )}
+
+      {heroModal === "retry_effect" && effectKey && (
+        <Dialog
+          open
+          onOpenChange={(o) => !o && setHeroModal(null)}
+          title="Check, then retry"
+          description={run.title}
+          footer={
+            <RetryEffectFooter
+              effect={effectKey}
+              onClose={() => setHeroModal(null)}
+              onSend={async (key) => {
+                if (heroBusy) return;
+                setHeroBusy(true);
+                const r = await client.act(run.id, { kind: "retry", effect: key });
+                setHeroBusy(false);
+                if (r.ok) {
+                  toast.success("Checking first, then retrying", {
+                    description: `Under the same key: ${key}`,
+                  });
+                  setHeroModal(null);
+                } else toast.error("Not retried", { description: r.error });
+              }}
+            />
+          }
+        >
+          <RetryEffectBody effect={effectKey} />
+        </Dialog>
+      )}
     </div>
   );
 }

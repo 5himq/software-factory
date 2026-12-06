@@ -148,10 +148,6 @@ export function ConnectionsScreen({
   const list = live ?? loaded;
   const solo = viewer.mode !== "team";
   const [open, setOpen] = useState<string | undefined>(initial);
-  /** The run's need holds only for the server its link opened; any other is the person's pick */
-  const [needFor, setNeedFor] = useState<{ server: string; scope: Scope } | undefined>(
-    initial && need ? { server: initial, scope: need } : undefined,
-  );
   const [busy, setBusy] = useState(false);
   const canAny = mayConnect(viewer, node, "own") || mayConnect(viewer, node, "team");
   const rows = list.data ? serverRows(list.data) : undefined;
@@ -166,6 +162,12 @@ export function ConnectionsScreen({
             : "MCP servers agents may use. The factory holds the grants; agents never see a token."}
         </span>
       </header>
+      {initial && (
+        <p className="sf-connection-callout">
+          A run is waiting on <strong>{initial}</strong>. Connect it below — the factory re-checks
+          automatically and resumes the run.
+        </p>
+      )}
       {node?.role === "replica" ? <p className="sf-muted">{replicaText(node)}</p> : null}
       {!canAny && node?.role !== "replica" ? (
         <p className="sf-muted">{whyNotConnect("own")}: you can see what is connected.</p>
@@ -180,44 +182,51 @@ export function ConnectionsScreen({
         <NoServers solo={solo} />
       ) : (
         <ul className="sf-cards">
-          {rows.map((row) => (
-            <li key={row.name} data-server={row.name}>
-              <Card>
-                <CardHeader
-                  title={<code>{row.name}</code>}
-                  description={row.resource}
-                  titleAs="h2"
-                  action={<Grants row={row} solo={solo} />}
-                />
-                <CardContent>
-                  {row.scopes.length > 0 ? (
-                    <p className="sf-muted">Asks for: {row.scopes.join(", ")}</p>
-                  ) : null}
-                  {solo ? (
-                    <p className="sf-muted" data-runs-use="solo">
-                      {SOLO_RUNS_USE}
-                    </p>
-                  ) : row.grant ? (
-                    <p className="sf-muted" data-runs-use={row.grant}>
-                      {RUNS_USE[row.grant]}
-                    </p>
-                  ) : null}
-                  {canAny ? (
-                    <Button
-                      size="sm"
-                      variant={row.own || row.team ? "secondary" : "primary"}
-                      onClick={() => {
-                        setNeedFor(undefined);
-                        setOpen(row.name);
-                      }}
-                    >
-                      {row.own || row.team ? "Connect again" : `Connect ${row.name}`}
-                    </Button>
-                  ) : null}
-                </CardContent>
-              </Card>
-            </li>
-          ))}
+          {rows.map((row) => {
+            const connected = Boolean(row.own || row.team);
+            const scope = row.name === initial ? need : undefined;
+            const needsAttention = !connected || (!solo && scope !== undefined && !row[scope]);
+            return (
+              <li
+                key={row.name}
+                className="sf-connection-row"
+                data-server={row.name}
+                data-connection-attention={needsAttention || undefined}
+              >
+                <Card className="sf-connection-card">
+                  <CardHeader
+                    title={<code>{row.name}</code>}
+                    description={row.resource}
+                    titleAs="h2"
+                    action={<Grants row={row} solo={solo} />}
+                  />
+                  <CardContent>
+                    {row.scopes.length > 0 ? (
+                      <p className="sf-muted">Asks for: {row.scopes.join(", ")}</p>
+                    ) : null}
+                    {solo ? (
+                      <p className="sf-muted" data-runs-use="solo">
+                        {SOLO_RUNS_USE}
+                      </p>
+                    ) : row.grant ? (
+                      <p className="sf-muted" data-runs-use={row.grant}>
+                        {RUNS_USE[row.grant]}
+                      </p>
+                    ) : null}
+                    {canAny ? (
+                      <Button
+                        size="sm"
+                        variant={needsAttention ? "primary" : "secondary"}
+                        onClick={() => setOpen(row.name)}
+                      >
+                        {needsAttention ? `Connect ${row.name}` : "Connect again"}
+                      </Button>
+                    ) : null}
+                  </CardContent>
+                </Card>
+              </li>
+            );
+          })}
         </ul>
       )}
       {open !== undefined && list.error !== NO_MCP && (
@@ -226,7 +235,6 @@ export function ConnectionsScreen({
           onOpenChange={(o) => {
             if (!o) {
               setOpen(undefined);
-              setNeedFor(undefined);
               list.reload();
             }
           }}
@@ -237,7 +245,7 @@ export function ConnectionsScreen({
         >
           <ConnectFlowWith
             server={open}
-            scope={needFor?.server === open ? needFor.scope : undefined}
+            scope={initial === open ? need : undefined}
             connections={list.data}
             onListChanged={list.reload}
             onBusy={setBusy}

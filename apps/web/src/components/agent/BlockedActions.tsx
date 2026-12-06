@@ -4,7 +4,18 @@
  * cancel, never "Try again": the engine refuses a retry there and the button could only fail.
  */
 import type { BlockedAction, BlockedActionId } from "../../model/phase.ts";
+import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
+import { toast } from "../ui/toaster.tsx";
+
+async function copyCommand(command: string) {
+  try {
+    await navigator.clipboard.writeText(command);
+    toast.success("Copied command");
+  } catch {
+    toast.error("Select the command to copy it manually");
+  }
+}
 
 export function BlockedActions({
   reason,
@@ -33,29 +44,40 @@ export function BlockedActions({
   onAction: (id: BlockedActionId) => void;
 }) {
   return (
-    <div className="sf-blocked" data-blocked-reason={reason}>
-      <p className="sf-blocked__line">
-        <span className="sf-s" data-s="blocked">
+    <section
+      className="sf-blocked sf-recovery"
+      aria-label="Run recovery"
+      data-blocked-reason={reason}
+    >
+      <header className="sf-recovery__header">
+        <Badge tone="danger" size="sm">
           {label}
-        </span>{" "}
-        {detail}
-      </p>
+        </Badge>
+        <p className="sf-recovery__text">{detail}</p>
+      </header>
       {connect && (
-        <p className="sf-blocked__line" data-connect={connect.command}>
-          Run <code>{connect.command}</code>. {connect.text}
-        </p>
+        <div className="sf-recovery__connect" data-connect={connect.command}>
+          <div className="sf-recovery__command">
+            <code>{connect.command}</code>
+            <Button size="sm" variant="secondary" onClick={() => copyCommand(connect.command)}>
+              Copy command
+            </Button>
+          </div>
+          <p className="sf-recovery__text sf-muted">{connect.text}</p>
+        </div>
       )}
       {noRetry && (
-        <p className="sf-blocked__line sf-muted" data-no-retry>
+        <p className="sf-recovery__text sf-muted" data-no-retry>
           {noRetry}
         </p>
       )}
       {actions.length > 0 ? (
         <>
-          <div className="sf-row-actions">
+          <div className="sf-recovery__actions">
             {actions.map((a, i) => (
               <Button
                 key={a.id}
+                size="sm"
                 variant={i === 0 ? "primary" : a.id === "cancel" ? "ghost" : "secondary"}
                 disabled={busy}
                 title={a.hint}
@@ -66,17 +88,18 @@ export function BlockedActions({
               </Button>
             ))}
           </div>
-          <ul className="sf-plain sf-muted sf-blocked__hints">
+          <dl className="sf-recovery__hints">
             {actions.map((a) => (
-              <li key={a.id}>
-                <strong>{a.label}:</strong> {a.hint}
-              </li>
+              <div className="sf-recovery__hint" key={a.id}>
+                <dt>{a.label}</dt>
+                <dd className="sf-recovery__text sf-muted">{a.hint}</dd>
+              </div>
             ))}
-          </ul>
+          </dl>
         </>
       ) : (
-        <p className="sf-muted">{none}</p>
+        <p className="sf-recovery__text sf-muted">{none}</p>
       )}
-    </div>
+    </section>
   );
 }

@@ -18,11 +18,14 @@ import { NOT_AVAILABLE } from "@/data/client";
 import { useCaps, useFactory, useMe, useNow, useRuns } from "@/data/react";
 import { minutes, money, plural, relative } from "@/lib/format";
 import { checkBulkApprove } from "@/model/bulk";
+import { isAttentionRun } from "@/model/failure";
 import { phaseOf, retryable, runStateLabel } from "@/model/phase";
-import { BOARD_COLUMNS, boardColumnOf, semanticOfRun } from "@/model/states";
+import { BOARD_COLUMNS, boardColumnOf, isFinal, semanticOfRun } from "@/model/states";
 import type { RunSummary, SemanticState } from "@/model/types";
 import { usePrefs } from "@/theme/prefs";
 import { RUNS_COLUMNS } from "./runs-columns.ts";
+
+type RunFilter = "all" | "attention" | "active" | "finished";
 
 const STATE_TAG: Record<SemanticState, TagTone> = {
   pass: "green",
@@ -47,13 +50,36 @@ export function RunsScreen() {
   const me = useMe();
   const { scope } = usePrefs();
   const now = useNow(30_000);
-  const list = useMemo(
+  const [filter, setFilter] = useState<RunFilter>("all");
+  const allScoped = useMemo(
     () =>
       (runs.data ?? [])
         .filter((r) => scope === "team" || involves(r, me.id))
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [runs.data, scope, me.id],
   );
+  const attention = useMemo(() => allScoped.filter(isAttentionRun), [allScoped]);
+  const activeCount = useMemo(
+    () => allScoped.filter((r) => !isFinal(r.state) && r.state !== "blocked").length,
+    [allScoped],
+  );
+  const finishedCount = useMemo(
+    () => allScoped.filter((r) => isFinal(r.state)).length,
+    [allScoped],
+  );
+  const list = useMemo(() => {
+    switch (filter) {
+      case "attention":
+        return attention;
+      case "active":
+        return allScoped.filter((r) => !isFinal(r.state) && r.state !== "blocked");
+      case "finished":
+        return allScoped.filter((r) => isFinal(r.state));
+      default:
+        return allScoped;
+    }
+  }, [allScoped, attention, filter]);
+  const latestAttention = attention[0];
 
   return (
     <div className="sf-page">
@@ -63,19 +89,77 @@ export function RunsScreen() {
           {plural(list.length, "run")} ·{" "}
           {scope === "team" ? "team" : "ones you requested or approve"}
         </span>
-        <SegmentedControl<"board" | "table">
-          size="sm"
-          aria-label="Layout"
-          value={view}
-          onChange={(v) =>
-            navigate({ to: "/runs", search: v === "table" ? { view: "table" } : {} })
-          }
-          options={[
-            { value: "board", label: "Board" },
-            { value: "table", label: "Table" },
-          ]}
-        />
+        <div className="sf-runs__controls">
+          <fieldset className="sf-filter-pills">
+            <legend className="sf-sr">Filter runs</legend>
+            {(
+              [
+                { id: "all", label: "All", count: allScoped.length },
+                { id: "attention", label: "Needs attention", count: attention.length },
+                { id: "active", label: "Active", count: activeCount },
+                { id: "finished", label: "Finished", count: finishedCount },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className="sf-filter-pill"
+                aria-pressed={filter === opt.id}
+                data-tone={opt.id === "attention" && opt.count > 0 ? "danger" : undefined}
+                onClick={() => setFilter(opt.id)}
+              >
+                {opt.label}
+                <span className="sf-filter-pill__count">{opt.count}</span>
+              </button>
+            ))}
+          </fieldset>
+          <SegmentedControl<"board" | "table">
+            size="sm"
+            aria-label="Layout"
+            value={view}
+            onChange={(v) =>
+              navigate({ to: "/runs", search: v === "table" ? { view: "table" } : {} })
+            }
+            options={[
+              { value: "board", label: "Board" },
+              { value: "table", label: "Table" },
+            ]}
+          />
+        </div>
       </header>
+      {latestAttention && filter !== "finished" && (
+        <section className="sf-attention-strip" aria-label="Runs needing attention">
+          <span className="sf-attention-strip__dot" aria-hidden="true" />
+          <div className="sf-attention-strip__body">
+            <strong>
+              {plural(attention.length, "run")} {attention.length === 1 ? "needs" : "need"}{" "}
+              attention
+            </strong>
+            <span className="sf-muted">
+              Latest: {latestAttention.title}
+              {latestAttention.blocked
+                ? ` — ${latestAttention.blocked.detail}`
+                : latestAttention.statusDetail
+                  ? ` — ${latestAttention.statusDetail}`
+                  : ""}
+            </span>
+          </div>
+          <div className="sf-attention-strip__actions">
+            {attention.length > 1 && filter !== "attention" && (
+              <button type="button" className="sf-link" onClick={() => setFilter("attention")}>
+                Show all {attention.length}
+              </button>
+            )}
+            <Link
+              to="/runs/$runId"
+              params={{ runId: latestAttention.id }}
+              className="sf-linkbutton sf-linkbutton--sm"
+            >
+              Inspect run →
+            </Link>
+          </div>
+        </section>
+      )}
       {runs.error && !runs.data ? (
         <EmptyState title="Couldn't load the runs" text={runs.error} />
       ) : runs.loading ? (

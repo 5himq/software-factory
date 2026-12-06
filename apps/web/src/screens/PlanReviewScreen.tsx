@@ -5,22 +5,23 @@
  *
  * Written for people who don't read diffs: nothing is implemented until the plan is approved.
  */
-import type { PlanComment } from "@agentrail/contracts";
+import type { ArtifactView, PlanComment } from "@agentrail/contracts";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { DecisionControls } from "@/components/agent/DecisionControls";
-import { LineComments } from "@/components/agent/LineComments";
-import { PlanDiff } from "@/components/agent/PlanDiff";
-import { PlanDocument } from "@/components/agent/PlanDocument";
-import { PlanHistory } from "@/components/agent/PlanHistory";
-import { Hash, RiskBadge, RunStateBadge, Section } from "@/components/bits";
-import { EmptyState } from "@/components/ui/empty-state";
-import { SegmentedControl } from "@/components/ui/segmented-control";
-import { Skeleton } from "@/components/ui/skeleton";
-import { toast } from "@/components/ui/toaster";
-import { useBlob, useCaps, useFactory, useNow, useRun } from "@/data/react";
-import { relative } from "@/lib/format";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { DecisionControls } from "../components/agent/DecisionControls.tsx";
+import { LineComments } from "../components/agent/LineComments.tsx";
+import { PlanDiff } from "../components/agent/PlanDiff.tsx";
+import { PlanDocument } from "../components/agent/PlanDocument.tsx";
+import { PlanHistory } from "../components/agent/PlanHistory.tsx";
+import { Hash, RiskBadge, RunStateBadge, Section } from "../components/bits.tsx";
+import { EmptyState } from "../components/ui/empty-state.tsx";
+import { SegmentedControl } from "../components/ui/segmented-control.tsx";
+import { Skeleton } from "../components/ui/skeleton.tsx";
+import { toast } from "../components/ui/toaster.tsx";
+import { useBlob, useCaps, useFactory, useNow, useRun } from "../data/react.tsx";
+import { relative } from "../lib/format.ts";
 import {
+  type Availability,
   approvalAvailability,
   approvalOfPlan,
   type DecisionDraft,
@@ -31,9 +32,10 @@ import {
   planVersions,
   putComment,
   removeComment,
-} from "@/model/decisions";
-import { addedLines, diffLines } from "@/model/line-diff";
-import { parseMarkdown } from "@/model/markdown";
+} from "../model/decisions.ts";
+import { addedLines, diffLines } from "../model/line-diff.ts";
+import { parseMarkdown } from "../model/markdown.ts";
+import type { RunDetail } from "../model/types.ts";
 
 type View = "plan" | "changes";
 
@@ -155,37 +157,16 @@ export function PlanReviewScreen() {
   };
 
   return (
-    <div className="sf-page sf-planreview">
-      <nav className="sf-crumbs" aria-label="Breadcrumb">
-        <Link to="/runs">Runs</Link> <span aria-hidden="true">/</span>{" "}
-        <Link to="/runs/$runId" params={{ runId: run.id }}>
-          <code>{run.id}</code>
-        </Link>{" "}
-        <span aria-hidden="true">/</span> Plan
-      </nav>
-      <header className="sf-run__head">
-        <h1>Plan: {run.title}</h1>
-        <div className="sf-run__meta">
-          <span>
-            version {version} of {versions.all.length}
-          </span>
-          <Hash value={plan.hash} />
-          <RiskBadge risk={run.risk} long />
-          <RunStateBadge state={run.state} />
-          <span className="sf-muted">
-            written by the agent {relative(Date.parse(plan.createdAt), now)}
-            {run.request
-              ? ` · requested by ${run.request.requester.displayName ?? run.request.requester.id}`
-              : ""}
-          </span>
-        </div>
-        <p className="sf-muted">
-          {waiting
-            ? "Nothing is implemented until this plan is approved. Comment on any line; your comments go to the agent when you request changes."
-            : "This plan isn't waiting for a decision."}
-        </p>
-      </header>
-
+    <PlanReviewLayout
+      run={run}
+      plan={plan}
+      version={version}
+      versionCount={versions.all.length}
+      waiting={waiting}
+      availability={availability}
+      draftCount={comments.length}
+      now={now}
+    >
       {asked.length > 0 && (
         <Section title={`What was asked for on version ${version - 1}`}>
           {asked.map((f) => (
@@ -273,6 +254,96 @@ export function PlanReviewScreen() {
           <PlanHistory history={history} current={plan.hash} />
         </Section>
       )}
+    </PlanReviewLayout>
+  );
+}
+
+export function PlanReviewLayout({
+  run,
+  plan,
+  version,
+  versionCount,
+  waiting,
+  availability,
+  draftCount,
+  now,
+  children,
+}: {
+  run: Pick<RunDetail, "id" | "title" | "risk" | "state" | "request" | "requesterId">;
+  plan: Pick<ArtifactView, "hash" | "createdAt">;
+  version: number;
+  versionCount: number;
+  waiting: boolean;
+  availability: Availability;
+  draftCount: number;
+  now: number;
+  children: ReactNode;
+}) {
+  const runParams = { runId: run.id };
+  const requester = run.request?.requester;
+  return (
+    <div className="sf-page sf-planreview">
+      <nav className="sf-crumbs" aria-label="Breadcrumb">
+        <Link to="/runs/$runId" params={runParams}>
+          ← Back to run
+        </Link>
+      </nav>
+      <header className="sf-run__head">
+        <div className="sf-run__title-row">
+          <h1>Plan: {run.title}</h1>
+          <RiskBadge risk={run.risk} long />
+        </div>
+        <p className="sf-muted">Written by the agent {relative(Date.parse(plan.createdAt), now)}</p>
+      </header>
+
+      {waiting ? (
+        <p className="sf-ready sf-s" data-s="waiting">
+          {availability.enabled
+            ? "Nothing is implemented until this plan is approved. Select the + beside a line to comment before requesting changes."
+            : availability.reason}
+        </p>
+      ) : (
+        <p className="sf-muted">This plan isn't waiting for a decision.</p>
+      )}
+
+      <div className="sf-run-overview">
+        <div className="sf-run-overview__main sf-stack">{children}</div>
+
+        <aside className="sf-railcard" aria-label="Plan details">
+          <h2 className="sf-railcard__title">Plan details</h2>
+          <dl className="sf-railcard__list">
+            <div className="sf-railcard__row">
+              <dt>Version</dt>
+              <dd>
+                {version} of {versionCount}
+              </dd>
+            </div>
+            <div className="sf-railcard__row">
+              <dt>Plan hash</dt>
+              <dd>
+                <Hash value={plan.hash} />
+              </dd>
+            </div>
+            <div className="sf-railcard__row">
+              <dt>Run status</dt>
+              <dd>
+                <RunStateBadge state={run.state} />
+              </dd>
+            </div>
+            <div className="sf-railcard__row">
+              <dt>Requested by</dt>
+              <dd>{requester?.displayName ?? requester?.id ?? run.requesterId}</dd>
+            </div>
+            <div className="sf-railcard__row">
+              <dt>Draft line comments</dt>
+              <dd>{draftCount}</dd>
+            </div>
+          </dl>
+          <Link to="/runs/$runId" params={runParams}>
+            Open run →
+          </Link>
+        </aside>
+      </div>
     </div>
   );
 }

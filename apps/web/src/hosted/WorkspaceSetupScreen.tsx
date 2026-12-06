@@ -1,17 +1,19 @@
-import { Link } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type CliCommandTab, SetupChecklist } from "@/components/SetupChecklist";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { TextField } from "@/components/ui/text-field";
 import { toast } from "@/components/ui/toaster";
+import { useRuns } from "@/data/react";
+import { computeSetupProgress, type SetupSectionId } from "@/model/setup";
 import { NotAvailableYet } from "@/screens/Gated";
 import {
   canStartHostedWork,
   type HostedClient,
   type ModelKeyInput,
-  missingSetupSteps,
   type RepoInput,
   type WorkspaceRole,
 } from "./client.ts";
@@ -26,6 +28,11 @@ import {
 } from "./context.tsx";
 import { LocalRunnerSetup } from "./LocalRunnerSetup.tsx";
 
+const CLI_TABS: readonly CliCommandTab[] = [
+  { id: "claude", label: "Claude Code", command: "claude auth login && claude setup-token" },
+  { id: "codex", label: "Codex", command: "codex login" },
+];
+
 export default function WorkspaceSetupScreen() {
   const hosted = useHosted();
   if (!hosted)
@@ -35,24 +42,134 @@ export default function WorkspaceSetupScreen() {
         text="Workspace setup is available on a hosted factory."
       />
     );
+  return <HostedSetupContent />;
+}
+
+function HostedSetupContent() {
+  const { workspace } = useHostedWorkspace();
+  const runs = useRuns();
+  const navigate = useNavigate();
+  const progress = computeSetupProgress(workspace, {
+    hasRuns: (runs.data?.length ?? 0) > 0,
+  });
+  const canStart = canStartHostedWork(workspace.role);
+
+  const [section, setSection] = useState<SetupSectionId>(() => {
+    if (typeof window !== "undefined" && window.location.hash === "#local-runner") {
+      return "runner";
+    }
+    return progress.nextSection;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onHash = () => {
+      if (window.location.hash === "#local-runner") setSection("runner");
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const hasCredentials = workspace.modelKeyCount > 0 || (workspace.onlineRunnerCount ?? 0) > 0;
+  const hasRepos = workspace.repoCount > 0;
+  const hasRunner = (workspace.onlineRunnerCount ?? 0) > 0;
+
+  const tabs: Array<{
+    id: SetupSectionId;
+    label: string;
+    state: "done" | "required" | "optional";
+  }> = [
+    { id: "credentials", label: "Model access", state: hasCredentials ? "done" : "required" },
+    { id: "repository", label: "Repositories", state: hasRepos ? "done" : "required" },
+    { id: "runner", label: "Local runner", state: hasRunner ? "done" : "optional" },
+    { id: "team", label: "Team & workspace", state: "optional" },
+  ];
+
   return (
-    <div className="sf-page sf-page--narrow sf-hosted-setup">
+    <div className="sf-page sf-page--setup sf-hosted-setup">
       <header className="sf-page__head">
-        <h1>Workspace setup</h1>
-        <p className="sf-muted">{hosted.workspace.name}</p>
-      </header>
-      <ModelKeys />
-      <ConnectedRepos />
-      <LocalRunnerSetup key={hosted.workspace.id} />
-      <Members />
-      {canStartHostedWork(hosted.workspace.role) &&
-        missingSetupSteps(hosted.workspace).length === 0 && (
-          <div className="sf-hosted-actions">
-            <Link className="sf-linkbutton" to="/work-items/new">
-              Run your first task →
-            </Link>
-          </div>
+        <div>
+          <h1>Workspace setup</h1>
+          <p className="sf-muted">{workspace.name}</p>
+        </div>
+        {canStart && progress.ready && (
+          <Link className="sf-linkbutton" to="/work-items/new">
+            New work item →
+          </Link>
         )}
+      </header>
+
+      {progress.ready ? (
+        <section className="sf-ready-hero" aria-label="Workspace ready">
+          <div className="sf-ready-hero__body">
+            <div className="sf-ready-hero__eyebrow">
+              <span className="sf-ready-hero__check" aria-hidden="true">
+                ✓
+              </span>
+              <h2>Workspace is ready</h2>
+            </div>
+            <p className="sf-ready-hero__desc sf-muted">
+              Model access and repository are connected. Start a work item to watch an agent plan,
+              implement, and verify a pull request.
+            </p>
+          </div>
+          {canStart && (
+            <div className="sf-ready-hero__actions">
+              <Link className="sf-linkbutton" to="/work-items/new">
+                Run your first task →
+              </Link>
+            </div>
+          )}
+        </section>
+      ) : (
+        <SetupChecklist
+          progress={progress}
+          onSelectSection={(next) => setSection(next)}
+          onStartTask={() => navigate({ to: "/work-items/new" })}
+          cliTabs={CLI_TABS}
+          canStartWork={canStart}
+        />
+      )}
+
+      <nav className="sf-setup-tabs" aria-label="Setup sections">
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className="sf-setup-tabs__btn"
+            aria-current={section === tab.id ? "page" : undefined}
+            onClick={() => setSection(tab.id)}
+          >
+            <span className="sf-setup-tabs__dot" data-state={tab.state} aria-hidden="true">
+              {tab.state === "done" ? "✓" : ""}
+            </span>
+            <span>{tab.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      <div className="sf-setup-stage">
+        {section === "credentials" && (
+          <ModelKeys
+            onSwitchToRunner={() => setSection("runner")}
+            onContinue={!hasRepos ? () => setSection("repository") : undefined}
+          />
+        )}
+        {section === "repository" && (
+          <ConnectedRepos
+            onContinue={
+              !hasCredentials
+                ? () => setSection("credentials")
+                : canStart
+                  ? () => navigate({ to: "/work-items/new" })
+                  : undefined
+            }
+            continueLabel={!hasCredentials ? "Next: Add model access →" : "Start your first task →"}
+          />
+        )}
+        {section === "runner" && <LocalRunnerSetup key={workspace.id} />}
+        {section === "team" && <Members />}
+      </div>
     </div>
   );
 }
@@ -73,7 +190,13 @@ function Section({
       <CardHeader
         title={`Step ${step} · ${title}`}
         titleAs="h2"
-        action={<Badge tone={status === "Done ✓" ? "success" : "neutral"}>{status}</Badge>}
+        action={
+          <Badge
+            tone={status === "Done ✓" ? "success" : status === "Required" ? "warning" : "neutral"}
+          >
+            {status}
+          </Badge>
+        }
       />
       <CardContent>{children}</CardContent>
     </Card>
@@ -139,14 +262,22 @@ const subscriptionPlaceholders = {
   gemini: "Gemini token",
 };
 
-function CredentialHelp({ provider, authKind }: Pick<ModelKeyInput, "provider" | "authKind">) {
+function CredentialHelp({
+  provider,
+  authKind,
+  onSwitchToRunner,
+}: Pick<ModelKeyInput, "provider" | "authKind"> & { onSwitchToRunner: () => void }) {
   const { href, consoleName, prefix } = apiKeyDetails[provider];
   const consoleLink = (
     <a href={href} target="_blank" rel="noopener noreferrer">
       {consoleName}
     </a>
   );
-  const runnerLink = <a href="#local-runner">Local runner in Step 3</a>;
+  const runnerLink = (
+    <button type="button" className="sf-linkish" onClick={onSwitchToRunner}>
+      Local runner in Step 3
+    </button>
+  );
   if (authKind === "api_key") {
     return (
       <p>
@@ -170,7 +301,7 @@ function CredentialHelp({ provider, authKind }: Pick<ModelKeyInput, "provider" |
             Paste the token below and click <strong>Save subscription token</strong>.
           </li>
         </ol>
-        <p>Connect a {runnerLink} to use the signed-in Claude CLI on your machine directly.</p>
+        <p>Or connect a {runnerLink} to use the signed-in Claude CLI on your machine directly.</p>
       </>
     );
   }
@@ -190,7 +321,13 @@ function CredentialHelp({ provider, authKind }: Pick<ModelKeyInput, "provider" |
   );
 }
 
-function ModelKeys() {
+function ModelKeys({
+  onSwitchToRunner,
+  onContinue,
+}: {
+  onSwitchToRunner: () => void;
+  onContinue?: () => void;
+}) {
   const { client, workspace, updateCount } = useHostedWorkspace();
   const { id } = workspace;
   const query = useWorkspaceQuery(client, id, readModelKeys);
@@ -201,6 +338,7 @@ function ModelKeys() {
   const [authKind, setAuthKind] = useState<ModelKeyInput["authKind"]>("subscription");
   const [provider, setProvider] = useState<ModelKeyInput["provider"]>("anthropic");
   const isSubscription = authKind === "subscription";
+  const isDone = Boolean(keys?.length || (workspace.onlineRunnerCount ?? 0) > 0);
 
   const add = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -227,11 +365,7 @@ function ModelKeys() {
   };
 
   return (
-    <Section
-      title="Model keys & subscriptions"
-      step={1}
-      status={keys?.length || (workspace.onlineRunnerCount ?? 0) > 0 ? "Done ✓" : "Required"}
-    >
+    <Section title="Model keys & subscriptions" step={1} status={isDone ? "Done ✓" : "Required"}>
       {keys ? (
         <>
           {keys.length === 0 && (
@@ -297,6 +431,13 @@ function ModelKeys() {
               ))}
             </ul>
           )}
+          {isDone && onContinue && (
+            <div className="sf-setup-next">
+              <Button variant="primary" size="sm" onClick={onContinue}>
+                Next: Connect a repository →
+              </Button>
+            </div>
+          )}
           {canManage && (
             <form className="sf-form" onSubmit={add}>
               <SegmentedControl
@@ -323,7 +464,11 @@ function ModelKeys() {
                 </select>
               </label>
               <div className="sf-hosted-setup-help sf-muted">
-                <CredentialHelp provider={provider} authKind={authKind} />
+                <CredentialHelp
+                  provider={provider}
+                  authKind={authKind}
+                  onSwitchToRunner={onSwitchToRunner}
+                />
                 <p>Credentials are KMS-sealed at rest. Platform markup is $0.</p>
               </div>
               <TextField name="label" label="Label" disabled={action.busy} optional />
@@ -361,7 +506,13 @@ function ModelKeys() {
 const forges = { github: "GitHub", gitlab: "GitLab", bitbucket: "Bitbucket" };
 const authModes = { pat: "Personal access token (PAT)", github_app: "GitHub App", oauth: "OAuth" };
 
-function ConnectedRepos() {
+function ConnectedRepos({
+  onContinue,
+  continueLabel,
+}: {
+  onContinue?: () => void;
+  continueLabel?: string;
+}) {
   const { client, workspace, updateCount } = useHostedWorkspace();
   const { id } = workspace;
   const query = useWorkspaceQuery(client, id, readRepos);
@@ -469,6 +620,13 @@ function ConnectedRepos() {
                 </li>
               ))}
             </ul>
+          )}
+          {repos.length > 0 && onContinue && (
+            <div className="sf-setup-next">
+              <Button variant="primary" size="sm" onClick={onContinue}>
+                {continueLabel ?? "Continue →"}
+              </Button>
+            </div>
           )}
           {canManage && (
             <form className="sf-form" onSubmit={connect}>
