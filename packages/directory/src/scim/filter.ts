@@ -61,12 +61,49 @@ function compileFilter(
   if (filter === undefined) return () => true;
   if (typeof filter !== "string" || filter.length > 8192) fail();
   const tokens: string[] = [];
-  // A malformed string must fail at its opening quote, without retrying at escaped quotes.
-  const token = /\s+|"(?:[^"\\]|\\.)*"|[()[\]]|[^\s()[\]"]+/y;
-  while (token.lastIndex < filter.length) {
-    const match = token.exec(filter);
-    if (!match) return fail();
-    if (match[0].trim()) tokens.push(match[0]);
+  let pos = 0;
+  while (pos < filter.length) {
+    const ch = filter[pos]!;
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      pos++;
+      continue;
+    }
+    if (ch === "(" || ch === ")" || ch === "[" || ch === "]") {
+      tokens.push(ch);
+      pos++;
+      continue;
+    }
+    if (ch === '"') {
+      const start = pos;
+      pos++;
+      while (pos < filter.length && filter[pos] !== '"') {
+        if (filter[pos] === "\\") pos++;
+        if (pos >= filter.length) return fail();
+        pos++;
+      }
+      if (pos >= filter.length) return fail();
+      pos++;
+      tokens.push(filter.slice(start, pos));
+      continue;
+    }
+    const start = pos;
+    while (pos < filter.length) {
+      const c = filter[pos]!;
+      if (
+        c === " " ||
+        c === "\t" ||
+        c === "\r" ||
+        c === "\n" ||
+        c === "(" ||
+        c === ")" ||
+        c === "[" ||
+        c === "]" ||
+        c === '"'
+      )
+        break;
+      pos++;
+    }
+    tokens.push(filter.slice(start, pos));
   }
   if (tokens.length > 256) fail();
   let i = 0;

@@ -49,10 +49,14 @@ export function isPlanApproval(
 ): boolean {
   const list = artifacts ?? [];
   const hasChange = approval.bindsTo.some(
-    (b) => b.name === "change" || list.some((a) => a.hash === b.hash && CHANGE_TYPES.has(a.type)),
+    (b) =>
+      b.name === "change" ||
+      list.some((a) => a.name === b.name && a.hash === b.hash && CHANGE_TYPES.has(a.type)),
   );
   if (hasChange) return false;
-  return approval.bindsTo.some((b) => list.some((a) => a.hash === b.hash && a.type === PLAN_TYPE));
+  return approval.bindsTo.some((b) =>
+    list.some((a) => a.name === b.name && a.hash === b.hash && a.type === PLAN_TYPE),
+  );
 }
 
 const CLOSED_TEXT: Record<Exclude<ApprovalView["status"], "open">, string> = {

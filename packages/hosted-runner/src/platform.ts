@@ -84,7 +84,7 @@ function escapeCmdToken(value: string): string {
   }
   // Batch shims can reparse arguments. Reject expansion and command operators
   // even inside quotes. JSON settings still need embedded double quotes.
-  if (!/^[\p{L}\p{M}\p{N} ._:@,=+(){}"'/\\~-]*$/u.test(value)) {
+  if (!/^[\p{L}\p{M}\p{N} ._:@,=+(){}[\]"'/\\~-]*$/u.test(value)) {
     throw new Error("Unsupported Windows batch metacharacter");
   }
   const escaped = value.replace(/"/g, '""');

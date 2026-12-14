@@ -98,7 +98,17 @@ export function projectionStore<S extends Views>(
     // A row not yet folded at its version is read as the fold, writing nothing.
     if (await stale(tx, name)) return fold(tx, name);
     const raw = await tx.get("projection", rowKey(name, stream));
-    return raw === undefined ? structuredClone(definitions[name].initial) : JSON.parse(raw);
+    if (raw !== undefined) return JSON.parse(raw);
+    if ((await tx.get("clock", "legacy-projections")) === "pending") {
+      const legacy = await tx.get("projection", name);
+      if (legacy !== undefined) {
+        const parsed = JSON.parse(legacy);
+        if (!definitions[name].perStream) return parsed;
+        if (parsed && typeof parsed === "object" && Object.hasOwn(parsed, stream))
+          return parsed[stream];
+      }
+    }
+    return structuredClone(definitions[name].initial);
   }
   async function state(tx: StoreTransaction, stream: string): Promise<S> {
     return Object.fromEntries(

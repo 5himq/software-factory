@@ -590,7 +590,7 @@ export function createProjection(options: ProjectionOptions, saved?: ProjectionS
           run.produced.set(m.hash, artifactView(m));
         }
         if (
-          (m.type === "git/change" || m.type === "text/diff") &&
+          (m.type === "git/change" || (m.type === "text/diff" && m.name === "change")) &&
           !run.produced.get(m.hash)?.supersededBy
         ) {
           run.currentHash = m.hash;
