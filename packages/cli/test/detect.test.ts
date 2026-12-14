@@ -6,9 +6,12 @@ import {
   EMPTY_REPO,
   type Files,
   GO_REPO,
+  GRADLE_REPO,
+  MAVEN_REPO,
   NPM_REPO,
   PIP_REPO,
   PYTHON_REPO,
+  RUBY_REPO,
   type TempRepo,
   tempRepo,
 } from "./repos.ts";
@@ -138,6 +141,52 @@ describe("detectStack", () => {
     });
     expect(stack.failToPass).toBe(true);
     expect(detect({ "go.mod": "module x\n" }).commands.lint).toBe("go vet ./...");
+  });
+
+  it("reads a Maven project, preferring the wrapper", () => {
+    const stack = detect(MAVEN_REPO);
+    expect(stack.kind).toBe("jvm");
+    expect(stack.packageManager).toBe("maven");
+    expect(stack.commands).toEqual({ build: "./mvnw package", test: "./mvnw test" });
+    expect(stack.failToPass).toBe(false);
+    expect(stack.evidence).toContain("pom.xml and mvnw (maven)");
+    expect(detect({ "pom.xml": "<project/>\n" }).commands).toEqual({
+      build: "mvn package",
+      test: "mvn test",
+    });
+  });
+
+  it("reads a Gradle project, preferring the wrapper", () => {
+    const stack = detect(GRADLE_REPO);
+    expect(stack.kind).toBe("jvm");
+    expect(stack.packageManager).toBe("gradle");
+    expect(stack.commands).toEqual({ build: "./gradlew build", test: "./gradlew test" });
+    expect(stack.failToPass).toBe(false);
+    expect(stack.evidence).toContain("build.gradle.kts and gradlew (gradle)");
+    expect(detect({ "build.gradle": "plugins { id 'java' }\n" }).commands).toEqual({
+      build: "gradle build",
+      test: "gradle test",
+    });
+  });
+
+  it("reads a Bundler project with RSpec and a frozen install when locked", () => {
+    const stack = detect(RUBY_REPO);
+    expect(stack.kind).toBe("ruby");
+    expect(stack.packageManager).toBe("bundler");
+    expect(stack.commands).toEqual({
+      install: "bundle install --frozen",
+      test: "bundle exec rspec",
+    });
+    expect(stack.failToPass).toBe(false);
+    // No spec/ and no rspec: rake test, and no frozen install without a lockfile.
+    expect(detect({ Gemfile: "source 'https://rubygems.org'\n" }).commands).toEqual({
+      install: "bundle install",
+      test: "bundle exec rake test",
+    });
+    // spec/ alone is enough to pick RSpec.
+    expect(
+      detect({ Gemfile: "source 'https://rubygems.org'\n", "spec/x_spec.rb": "" }).commands.test,
+    ).toBe("bundle exec rspec");
   });
 
   it("says so when nothing is recognized", () => {
