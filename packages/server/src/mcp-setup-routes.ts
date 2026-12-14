@@ -236,7 +236,7 @@ export function redactUrl(raw: string): string {
  */
 export function redactMessage(text: string): string {
   const headers = String(text)
-    .replace(/(authorization\s*[:=]\s*)(\S+\s+)?\S+/gi, "$1[redacted]")
+    .replace(/(authorization[^\S\r\n]*[:=][^\S\r\n]*)\S+(?:[^\S\r\n]+\S+)?/gi, "$1[redacted]")
     .replace(/\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[redacted]")
     .replace(/(\/\/)[^/\s@]+@/g, "$1[redacted]@");
