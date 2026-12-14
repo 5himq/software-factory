@@ -1,4 +1,4 @@
-import { validate } from "@agentrail/contracts";
+import { type FactoryEvent, validate } from "@agentrail/contracts";
 import { describe, expect, it } from "vitest";
 import {
   type CatalogFact,
@@ -157,6 +157,218 @@ describe("projection", () => {
     const inbox = await source.inbox();
     expect(inbox.some((i) => i.run.id === "r_demo921")).toBe(false);
   });
+
+  for (const withSupersedes of [true, false]) {
+    it(`advances current change and readiness for text/diff revisions (${withSupersedes ? "with" : "without"} supersedes)`, async () => {
+      const runId = "r_hostedrev";
+      const stream = `run:${runId}`;
+      const system = { kind: "system" as const, component: "coordinator" };
+      const verifier = { kind: "system" as const, component: "verifier" };
+      const reviewer = { kind: "user" as const, id: OWNER.id };
+      const hash1 = `sha256:${"1".repeat(64)}`;
+      const hash2 = `sha256:${"2".repeat(64)}`;
+      let t = NOW;
+      const fact = <T extends FactoryEvent["type"]>(
+        type: T,
+        payload: Extract<FactoryEvent, { type: T }>["payload"],
+        actor: CatalogFact["actor"] = system,
+        s = stream,
+      ): CatalogFact => {
+        t += 1000;
+        return { stream: s, type, typeVersion: 1, actor, at: t, payload };
+      };
+
+      const revision = (attempt: 1 | 2, hash: string, supersedes?: string): CatalogFact[] => [
+        fact("stage.started", { runId, stage: { id: "implement", attempt }, kind: "agent" }),
+        fact("artifact.recorded", {
+          manifest: {
+            name: "change",
+            type: "text/diff",
+            hash,
+            mediaType: "text/plain",
+            createdAt: new Date(t).toISOString(),
+            schemaVersion: 1,
+            sensitivity: "normal",
+            derivedFrom: [],
+            ...(supersedes ? { supersedes } : {}),
+            producedBy: { runId, stage: { id: "implement", attempt } },
+            sizeBytes: 128,
+          },
+        }),
+        fact("stage.completed", {
+          runId,
+          stage: { id: "implement", attempt },
+          outcome: "succeeded",
+        }),
+        fact("gate.pass_started", {
+          runId,
+          stage: { id: "verify", attempt },
+          artifactHash: hash,
+          passId: `${runId}-pass-${attempt}`,
+          trigger: "submit",
+          gates: ["tests"],
+          plan: [
+            { gate: "tests", kind: "command", enforcement: "hard_mandatory", tier: "execution" },
+          ],
+        }),
+        fact(
+          "gate.result_recorded",
+          {
+            runId,
+            stage: { id: "verify", attempt },
+            artifactHash: hash,
+            passId: `${runId}-pass-${attempt}`,
+            gate: "tests",
+            kind: "command",
+            enforcement: "hard_mandatory",
+            result: "pass",
+            definitionDigest: `sha256:${"a".repeat(64)}`,
+            cached: false,
+            execution: 1,
+            summary: "ok",
+            evidence: [],
+          },
+          verifier,
+        ),
+        fact("gate.pass_completed", {
+          runId,
+          stage: { id: "verify", attempt },
+          artifactHash: hash,
+          passId: `${runId}-pass-${attempt}`,
+          outcome: "satisfied",
+        }),
+        fact("approval.requested", {
+          runId,
+          stage: { id: "review", attempt },
+          approvalId: `${runId}-review-${attempt}`,
+          policy: "review",
+          bindsTo: [{ name: "change", hash }],
+          quorum: [{ group: "reviewers", required: 1, eligible: [OWNER] }],
+          excluded: [],
+        }),
+        fact("run.status_changed", {
+          runId,
+          from: "verifying",
+          to: "awaiting_approval",
+          stage: { id: "review", attempt },
+          reason: "approval_required",
+          waiting: { owner: OWNER, deadline: new Date(NOW + 86_400_000).toISOString() },
+        }),
+      ];
+
+      const facts: CatalogFact[] = [
+        fact(
+          "work_item.created",
+          {
+            workItem: {
+              id: "w_hostedrev",
+              title: "Revise hosted diff",
+              source: { type: "manual.web" },
+              requester: OWNER,
+              repo: "example/repo",
+              domain: "software",
+              createdAt: new Date(NOW).toISOString(),
+            },
+          },
+          system,
+          "work_item:w_hostedrev",
+        ),
+        fact("run.created", {
+          runId,
+          workItemId: "w_hostedrev",
+          template: { name: "dev.issue-to-pr", version: 1, digest: `sha256:${"c".repeat(64)}` },
+          configDigest: `sha256:${"c".repeat(64)}`,
+          initiator: OWNER,
+        }),
+        ...revision(1, hash1),
+        fact(
+          "approval.decided",
+          {
+            runId,
+            approvalId: `${runId}-review-1`,
+            bindsTo: [{ name: "change", hash: hash1 }],
+            decision: "request_changes",
+            comment: "Please update the diff.",
+            group: "reviewers",
+            channel: "web",
+          },
+          reviewer,
+        ),
+        fact("run.status_changed", {
+          runId,
+          from: "awaiting_approval",
+          to: "running",
+          stage: { id: "review", attempt: 1 },
+        }),
+        ...revision(2, hash2, withSupersedes ? hash1 : undefined),
+        fact(
+          "approval.decided",
+          {
+            runId,
+            approvalId: `${runId}-review-2`,
+            bindsTo: [{ name: "change", hash: hash2 }],
+            decision: "approve",
+            group: "reviewers",
+            channel: "web",
+          },
+          reviewer,
+        ),
+        fact("approval.satisfied", {
+          runId,
+          approvalId: `${runId}-review-2`,
+          bindsTo: [{ name: "change", hash: hash2 }],
+        }),
+        fact("run.status_changed", {
+          runId,
+          from: "awaiting_approval",
+          to: "approved",
+          stage: { id: "apply", attempt: 1 },
+        }),
+        fact("run.status_changed", {
+          runId,
+          from: "approved",
+          to: "succeeded",
+          reason: "completed",
+        }),
+      ];
+
+      const source = memorySource(toEvents(facts), { owner: OWNER });
+      const detail = await source.getRun(runId);
+      expect(detail?.run.status).toBe("succeeded");
+      expect(detail?.run.artifact).toMatchObject({
+        name: "change",
+        type: "text/diff",
+        hash: hash2,
+        version: 2,
+      });
+      expect(detail?.evidence).toHaveLength(2);
+      expect(detail?.evidence[0]?.approving[0]).toMatchObject({
+        name: "change",
+        type: "text/diff",
+        hash: hash2,
+        version: 2,
+      });
+      expect(detail?.evidence[0]?.readiness).toEqual({
+        state: "ready",
+        headline: "Approved: 1 of 1 required checks passed",
+      });
+      expect(detail?.evidence[1]?.approving[0]).toMatchObject({
+        name: "change",
+        type: "text/diff",
+        hash: hash1,
+        version: 1,
+      });
+      expect(detail?.evidence[1]?.readiness).toEqual({
+        state: "not_ready",
+        headline: "Not ready: a newer artifact version is available",
+      });
+      if (withSupersedes) {
+        expect(detail?.artifacts?.find((a) => a.hash === hash1)?.supersededBy).toBe(hash2);
+      }
+      expect(issues("RunSummary", detail?.run)).toEqual([]);
+      for (const card of detail?.evidence ?? []) expect(issues("EvidenceCard", card)).toEqual([]);
+    });
+  }
 });
 
 describe("gate rows from gate.pass_started.plan", () => {

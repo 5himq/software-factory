@@ -4,6 +4,7 @@ import type {
   FactoryEvent,
   Principal,
   RiskTier,
+  Sha256,
   WorkflowsResponse,
 } from "@agentrail/contracts";
 import type { CatalogFact } from "@agentrail/server";
@@ -212,6 +213,7 @@ export async function review(
   started = false,
   leaseId?: string,
   independent = reviewers.length > 1,
+  supersedes?: Readonly<Record<string, Sha256>>,
 ) {
   const { runId, revision } = task,
     impl = stage("implement", revision),
@@ -249,6 +251,7 @@ export async function review(
   }
   for (const [name, type, text, mediaType] of artifacts) {
     const hash = await blobs.put(text, mediaType);
+    const previous = supersedes?.[name];
     b.add("artifact.recorded", {
       manifest: {
         name,
@@ -259,6 +262,7 @@ export async function review(
         schemaVersion: 1,
         sensitivity: "normal",
         derivedFrom: [],
+        ...(previous && previous !== hash ? { supersedes: previous } : {}),
         producedBy: { runId, stage: impl },
         sizeBytes: Buffer.byteLength(text),
       },

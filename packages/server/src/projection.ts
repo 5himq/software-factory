@@ -584,7 +584,10 @@ export function createProjection(options: ProjectionOptions, saved?: ProjectionS
         const previous = m.supersedes ? run.produced.get(m.supersedes) : undefined;
         if (previous && previous.hash !== m.hash) previous.supersededBy = m.hash;
         if (!run.produced.has(m.hash)) run.produced.set(m.hash, artifactView(m));
-        if (m.type === "git/change" && !run.produced.get(m.hash)?.supersededBy) {
+        if (
+          (m.type === "git/change" || m.type === "text/diff") &&
+          !run.produced.get(m.hash)?.supersededBy
+        ) {
           run.currentHash = m.hash;
           card(run, m.hash);
         }

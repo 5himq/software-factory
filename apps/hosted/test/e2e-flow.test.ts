@@ -191,3 +191,106 @@ it("recovers the review after restart, revises the artifact, and records a rejec
     await f.close();
   }
 }, 15000);
+
+it("advances artifact version, evidence order, and readiness across request_changes -> Revision 2 -> approve -> succeeded", async () => {
+  const f = await fixture();
+  try {
+    const c = f.client();
+    await c.register();
+    const w = await c.workspace(),
+      root = `/api/hosted/workspaces/${w.id}`;
+    await c.json("PUT", `${root}/model-keys`, model);
+    await c.json("POST", `${root}/repos`, repo, 201);
+    const { runId } = await c.json<{ runId: string }>(
+        "POST",
+        "/api/v0/work-items",
+        { title: "Verify revision 2 readiness" },
+        202,
+      ),
+      path = `/api/v0/runs/${runId}`;
+    async function wait(predicate: (r: RunDetailResponse) => boolean, label: string) {
+      for (let i = 0; i < 150; i++) {
+        const r: RunDetailResponse = await c.json("GET", path);
+        if (predicate(r)) return r;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw Error(`Run did not reach ${label}`);
+    }
+
+    const rev1 = await wait((r) => r.run.status === "awaiting_approval", "rev 1 awaiting_approval");
+    const approval1 = rev1.approvals?.at(-1);
+    if (!approval1) throw Error("Missing rev 1 approval");
+    const hash1 = approval1.bindsTo.find((b) => b.name === "change")?.hash;
+    expect(hash1).toBeTruthy();
+    expect(rev1.run.artifact).toMatchObject({ name: "change", hash: hash1, version: 1 });
+
+    await c.json(
+      "POST",
+      `${path}/actions`,
+      {
+        kind: "decide",
+        decision: "request_changes",
+        comment: "Include an example in revision 2.",
+        approvalId: approval1.approvalId,
+        bindsTo: approval1.bindsTo,
+      },
+      202,
+    );
+
+    const rev2 = await wait(
+      (r) =>
+        r.run.status === "awaiting_approval" &&
+        r.approvals?.at(-1)?.approvalId !== approval1.approvalId,
+      "rev 2 awaiting_approval",
+    );
+    const approval2 = rev2.approvals?.at(-1);
+    if (!approval2) throw Error("Missing rev 2 approval");
+    const hash2 = approval2.bindsTo.find((b) => b.name === "change")?.hash;
+    expect(hash2).toBeTruthy();
+    expect(hash2).not.toBe(hash1);
+    expect(rev2.run.artifact).toMatchObject({ name: "change", hash: hash2, version: 2 });
+    expect(rev2.artifacts?.find((a) => a.hash === hash1)?.supersededBy).toBe(hash2);
+    expect(rev2.evidence[0]?.approving[0]).toMatchObject({ hash: hash2, version: 2 });
+    expect(rev2.evidence[0]?.readiness).toEqual({
+      state: "ready",
+      headline: "Ready for review: 5 of 5 required checks passed",
+    });
+
+    await c.json(
+      "POST",
+      `${path}/actions`,
+      {
+        kind: "decide",
+        decision: "approve",
+        approvalId: approval2.approvalId,
+        bindsTo: approval2.bindsTo,
+      },
+      202,
+    );
+
+    const done = await wait((r) => r.run.status === "succeeded", "succeeded");
+    expect(done.run.artifact).toMatchObject({
+      name: "change",
+      type: "text/diff",
+      hash: hash2,
+      version: 2,
+    });
+    expect(done.evidence).toHaveLength(2);
+    expect(done.evidence[0]?.approving[0]).toMatchObject({ hash: hash2, version: 2 });
+    expect(done.evidence[0]?.gateSummary).toMatchObject({ total: 5, passed: 5, failed: 0 });
+    expect(done.evidence[0]?.readiness).toEqual({
+      state: "ready",
+      headline: "Approved: 5 of 5 required checks passed",
+    });
+    expect(done.evidence[1]?.approving[0]).toMatchObject({ hash: hash1, version: 1 });
+    expect(done.evidence[1]?.readiness).toEqual({
+      state: "not_ready",
+      headline: "Not ready: a newer artifact version is available",
+    });
+    for (const event of done.events) expect(validate("Event", event).ok).toBe(true);
+    expect(validate("RunSummary", done.run).ok).toBe(true);
+    for (const card of done.evidence) expect(validate("EvidenceCard", card).ok).toBe(true);
+  } finally {
+    await f.close();
+  }
+}, 15000);
