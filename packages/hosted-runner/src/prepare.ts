@@ -406,6 +406,21 @@ export async function prepareChange(
   if (!caps[agent]) throw new RunnerPrepareError("agent_missing");
   const platform = options.platform ?? process.platform;
   const isolation = detectIsolation(options.isolation, options.env);
+  // In preisolated mode the agent CLI runs in this process's environment,
+  // steered by job content (title/body/feedback). It needs its own model
+  // credentials, but never the runner's factory identity: without an
+  // envOverride the child inherits FACTORY_RUNNER_TOKEN (see createExecutor),
+  // letting a prompt-injected agent read the token from its environment and
+  // claim jobs as this runner. Mirror the check scripts' scrub (checks.ts),
+  // keeping model keys the agent legitimately operates with.
+  const agentEnv =
+    isolation === "preisolated"
+      ? Object.fromEntries(
+          Object.entries(options.env ?? process.env).filter(
+            ([key]) => !/^(FACTORY_RUNNER_TOKEN|FACTORY_ENROLL_TOKEN)$/i.test(key),
+          ),
+        )
+      : undefined;
   const repo = resolve(repoDir);
   const maxRepairAttempts = Math.max(0, Math.min(3, options.checkRepairAttempts ?? 1));
   let stage: RunnerFailureCode = "repo_mismatch";
@@ -493,7 +508,15 @@ export async function prepareChange(
         },
       );
       capture = turnCapture;
-      const raw = await exec(agent, agentArgs(agent), cwd, signal, prompt, turnCapture.chunk);
+      const raw = await exec(
+        agent,
+        agentArgs(agent),
+        cwd,
+        signal,
+        prompt,
+        turnCapture.chunk,
+        agentEnv,
+      );
       const finished = settle(turnCapture.finish(raw, false));
       if (finished.failed) throw new RunnerPrepareError("agent_failed");
       return finished.output;

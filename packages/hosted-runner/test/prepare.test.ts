@@ -86,7 +86,11 @@ describe("prepare helpers", () => {
       repoDir,
       { claude: true, codex: false, docker: false, os: "linux" },
       async (program, args, cwd, sig, input, _chunk, env) => {
-        if (program === "claude") return Promise.resolve(validPatch);
+        if (program === "claude") {
+          // The agent keeps its model credentials but never the runner identity.
+          expect(env).toEqual({ PATH: "/test/bin", OPENAI_API_KEY: "test-token-model" });
+          return Promise.resolve(validPatch);
+        }
         if (program === "bun") {
           expect(env).toEqual({ PATH: "/test/bin" });
           ranScripts.push(args.join(" "));
@@ -102,6 +106,7 @@ describe("prepare helpers", () => {
         env: {
           PATH: "/test/bin",
           FACTORY_RUNNER_TOKEN: "test-token-runner",
+          FACTORY_ENROLL_TOKEN: "test-token-enroll",
           OPENAI_API_KEY: "test-token-model",
         },
       },
