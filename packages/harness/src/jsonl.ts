@@ -18,9 +18,36 @@ export interface LineSplitter {
   end(): string[];
 }
 
+/** UTF-8 byte length of decoded text, counted per chunk so a limit check never rescans the buffered line. */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 export function createLineSplitter(maxLineBytes = DEFAULT_MAX_LINE_BYTES): LineSplitter {
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
+  // UTF-8 bytes of `buffer`, accumulated as chunks arrive. Rescanning the
+  // accumulated string on every chunk would be quadratic on long lines.
+  let bufferBytes = 0;
   let overflowing = false;
 
   const take = (text: string): string[] => {
@@ -35,19 +62,23 @@ export function createLineSplitter(maxLineBytes = DEFAULT_MAX_LINE_BYTES): LineS
         overflowing = false;
         lines.push(OVERSIZED_LINE);
         buffer = "";
+        bufferBytes = 0;
         continue;
       }
+      const lineBytes = bufferBytes + utf8ByteLength(piece);
       const line = buffer + piece;
-      lines.push(line.length > maxLineBytes ? OVERSIZED_LINE : stripCr(line));
+      lines.push(lineBytes > maxLineBytes ? OVERSIZED_LINE : stripCr(line));
       buffer = "";
+      bufferBytes = 0;
     }
     const rest = text.slice(start);
     if (!overflowing) {
       buffer += rest;
-      // Lengths are UTF-16 code units; close enough for a safety limit.
-      if (buffer.length > maxLineBytes) {
+      bufferBytes += utf8ByteLength(rest);
+      if (bufferBytes > maxLineBytes) {
         overflowing = true;
         buffer = "";
+        bufferBytes = 0;
       }
     }
     return lines;
