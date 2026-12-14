@@ -399,7 +399,7 @@ export type RunSummary = {
   template: TemplateRef;
   domain: Domain;
   title: string;
-  workItem: { id: string; source: string; ref: string };
+  workItem: { id: string; source: string; ref: string; repo?: string };
   state: RunState;
   blocked?: BlockedInfo;
   /** Absent until the run is classified; verify-only runs may never be */

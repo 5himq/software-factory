@@ -5,6 +5,7 @@ import { TextField } from "../components/ui/text-field.tsx";
 import {
   type HostedClient,
   type HostedUser,
+  WORKSPACE_SLUG_PATTERN,
   type WorkspaceSummary,
   workspaceSlug,
 } from "./client.ts";
@@ -91,7 +92,7 @@ export default function CreateWorkspaceScreen({
               hint="Lowercase letters, numbers and hyphens"
               value={slug ?? workspaceSlug(name)}
               onChange={(e) => setSlug(e.target.value)}
-              pattern="[a-z0-9]+(?:\\-[a-z0-9]+)*"
+              pattern={WORKSPACE_SLUG_PATTERN}
               disabled={action.busy}
               optional
             />

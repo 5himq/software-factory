@@ -27,6 +27,14 @@ export function sectionLabel(section: InboxSection, scope: Scope): string {
   return SECTIONS.find((s) => s.id === section)?.label ?? section;
 }
 
+/** Quorum summary text for an Inbox approval row (e.g. `2 of codeowners · you + 1 more`). */
+export function quorumSummary(quorum: NonNullable<InboxItem["quorum"]>, mine: boolean): string {
+  const rest = mine
+    ? `you + ${Math.max(0, quorum.need - quorum.have - 1)} more`
+    : `${quorum.have}/${quorum.need}`;
+  return `${quorum.need} of ${quorum.group} · ${rest}`;
+}
+
 export type Scope = "team" | "mine";
 
 export function deriveInbox(

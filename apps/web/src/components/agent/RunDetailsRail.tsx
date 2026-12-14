@@ -19,7 +19,17 @@ export function RunDetailsRail({
   onOpenLimits?: () => void;
 }) {
   const limits = limitsLine(run);
-  const repo = run.artifact?.repo ?? run.workItem.ref;
+  const fallbackRef =
+    run.workItem.ref && run.workItem.ref !== run.workItem.id && !run.workItem.ref.startsWith("w_")
+      ? run.workItem.ref
+      : undefined;
+  const repo =
+    run.artifact?.repo ??
+    run.request?.repo ??
+    run.workItem.repo ??
+    run.versions?.find((v) => v.repo)?.repo ??
+    run.artifactViews?.find((a) => a.git?.repo)?.git?.repo ??
+    fallbackRef;
   const requester = people.get(run.requesterId)?.name ?? run.requesterId;
   const attemptsCount = run.attempts.length || run.stageRuns?.length || 0;
 

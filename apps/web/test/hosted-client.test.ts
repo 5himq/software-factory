@@ -4,6 +4,8 @@ import {
   createHostedClient,
   missingSetupSteps,
   probeHostedSession,
+  REPO_FULL_NAME_PATTERN,
+  WORKSPACE_SLUG_PATTERN,
   workspaceSlug,
 } from "../src/hosted/client.ts";
 
@@ -281,5 +283,29 @@ describe("hosted onboarding readiness", () => {
   it("suggests a URL-friendly workspace slug", () => {
     expect(workspaceSlug("  Café & Core Team  ")).toBe("cafe-core-team");
     expect(workspaceSlug(`${"a".repeat(62)} next`)).toBe("a".repeat(62));
+  });
+
+  it("uses valid HTML5 /v regex patterns for workspace slugs and repository names", () => {
+    expect(WORKSPACE_SLUG_PATTERN).not.toContain("\\\\");
+    const slugRe = new RegExp(`^(?:${WORKSPACE_SLUG_PATTERN})$`, "v");
+    expect(slugRe.test("ui-dogfood-workspace")).toBe(true);
+    expect(slugRe.test(workspaceSlug("UI Dogfood Workspace"))).toBe(true);
+    expect(slugRe.test("acme")).toBe(true);
+    expect(slugRe.test("team-1-prod")).toBe(true);
+    expect(slugRe.test("-leading")).toBe(false);
+    expect(slugRe.test("trailing-")).toBe(false);
+    expect(slugRe.test("double--hyphen")).toBe(false);
+    expect(slugRe.test("Upper")).toBe(false);
+    expect(slugRe.test("has space")).toBe(false);
+
+    expect(REPO_FULL_NAME_PATTERN).not.toContain("\\\\");
+    const repoRe = new RegExp(`^(?:${REPO_FULL_NAME_PATTERN})$`, "v");
+    expect(repoRe.test("acme/my-repo")).toBe(true);
+    expect(repoRe.test("my_org.1/service-api.v2")).toBe(true);
+    expect(repoRe.test("noslash")).toBe(false);
+    expect(repoRe.test("/missing-owner")).toBe(false);
+    expect(repoRe.test("missing-repo/")).toBe(false);
+    expect(repoRe.test("a/b/c")).toBe(false);
+    expect(repoRe.test("bad space/repo")).toBe(false);
   });
 });

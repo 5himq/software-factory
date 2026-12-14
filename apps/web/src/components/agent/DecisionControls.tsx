@@ -1,5 +1,5 @@
 import type { ApprovalView, Binding, PlanComment } from "@agentrail/contracts";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   type Availability,
   type DecisionDraft,
@@ -98,10 +98,13 @@ export function DecisionControls({
     >
       <p className="sf-decide__binds">
         Your decision binds to {subject}:{" "}
-        {bindsTo.map((b) => (
-          <code key={`${b.name}:${b.hash}`} title={b.hash}>
-            {b.name} {shortHash(b.hash)}
-          </code>
+        {bindsTo.map((b, i) => (
+          <Fragment key={`${b.name}:${b.hash}`}>
+            {i > 0 && ", "}
+            <code title={b.hash}>
+              {b.name} {shortHash(b.hash)}
+            </code>
+          </Fragment>
         ))}
         <span className="sf-muted"> If it changes before you decide, the decision is refused.</span>
       </p>

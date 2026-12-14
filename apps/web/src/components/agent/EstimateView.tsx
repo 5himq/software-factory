@@ -20,6 +20,7 @@ export function EstimateView({
   spentUsd?: number;
 }) {
   const spend = spentUsd === undefined ? undefined : spendAgainst(spentUsd, estimate);
+  const basis = basisText(estimate.basis);
   return (
     <div className="sf-est" data-basis={estimate.basis.kind}>
       <dl className="sf-est__ranges">
@@ -39,7 +40,8 @@ export function EstimateView({
         </div>
       </dl>
       <p className="sf-muted sf-est__basis">
-        {basisText(estimate.basis)}. An estimate, not a limit: the run's budget is what stops it.
+        {basis.endsWith(".") ? basis : `${basis}.`} An estimate, not a limit: the run's budget is
+        what stops it.
       </p>
       {spend && (
         <p
