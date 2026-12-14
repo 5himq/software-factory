@@ -92,6 +92,7 @@ export async function replayOpenStore(store: EventStore, display: string): Promi
     budget: simpleBudgetPolicy(),
     effectors: [],
     identity: { owner: SIMULATED.owner, agent: SIMULATED.agent },
+    core: { role: "replica" },
   });
   const verdict = await replayStore(engine);
   const events = (await engine.core.history()).length;

@@ -58,6 +58,8 @@ async function fixture() {
       },
     ],
   });
+  // CoreSource reads approval expiry against Date.now(), so anchor the fixture clock to now.
+  t.clock.now = Date.now();
   let n = 0;
   async function manage(body: TeamCommand) {
     expect(
@@ -150,8 +152,8 @@ async function redeem(people: Awaited<ReturnType<typeof wirePeople>>, code: stri
   if (!confirm) throw Error("missing confirmation");
   return linkPost(people, { confirm });
 }
-async function issue(people: Awaited<ReturnType<typeof wirePeople>>) {
-  const answer = await people.slack?.handle(slashCommand(PRIYA, "link"), Date.now());
+async function issue(people: Awaited<ReturnType<typeof wirePeople>>, now: number) {
+  const answer = await people.slack?.handle(slashCommand(PRIYA, "link"), now);
   const code =
     answer?.ack && String(answer.payload?.text).match(/\*([A-Z0-9]{5}-[A-Z0-9]{5})\*/)?.[1];
   if (!code) throw Error("missing Slack code");
@@ -161,13 +163,13 @@ async function issue(people: Awaited<ReturnType<typeof wirePeople>>) {
 it("persists single-use Slack codes and failed redemptions, and records a self-binding", async () => {
   const { opts, t, directory } = await fixture();
   const p = await wirePeople(opts);
-  const code = await issue(p);
+  const code = await issue(p, t.clock.now);
   expect(readFileSync(join(opts.stateDir, "slack-links.json"), "utf8")).not.toContain(code);
   const reopened = await wirePeople(opts);
   for (let i = 0; i < 5; i++) expect((await redeem(reopened, "invalid")).status).toBe(400);
   expect((await redeem(await wirePeople(opts), code)).status).toBe(429);
   t.clock.now += 601000;
-  const next = await issue(reopened);
+  const next = await issue(reopened, t.clock.now);
   const recovered = await wirePeople(opts);
   expect((await redeem(recovered, code)).status).toBe(400);
   expect((await redeem(recovered, next)).status).toBe(200);
@@ -179,11 +181,11 @@ it("persists single-use Slack codes and failed redemptions, and records a self-b
 });
 
 it("shows the Slack account and workspace before a single-use confirmation binds it", async () => {
-  const { opts, directory, manage } = await fixture();
+  const { opts, t, directory, manage } = await fixture();
   const second = { ...tailnet, id: "124", login: "dev@example.test" };
   await manage({ kind: "bind_identity", id: reviewer.id, identity: second });
   const people = await wirePeople(opts);
-  const code = await issue(people);
+  const code = await issue(people, t.clock.now);
   const response = await linkPost(people, { code });
   expect(response.status).toBe(200);
   expect((await directory()).resolve(slackId)).not.toEqual(author);
@@ -206,7 +208,7 @@ it("shows the Slack account and workspace before a single-use confirmation binds
 it("excludes the web requester on all three channels after their Slack identity moves", async () => {
   const { opts, t, manage, submit, source, directory, posts } = await fixture();
   const people = await wirePeople(opts);
-  expect((await redeem(people, await issue(people))).status).toBe(200);
+  expect((await redeem(people, await issue(people, t.clock.now))).status).toBe(200);
   const run = await submit();
   const detail = await source.getRun(run);
   const approval = detail?.approvals?.at(-1);

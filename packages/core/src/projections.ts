@@ -68,7 +68,8 @@ export function projectionStore<S extends Views>(
 
   function transaction<T>(work: (tx: StoreTransaction) => Promise<T>) {
     return store.transaction(async (tx) => {
-      if ((await tx.get("clock", "legacy-projections")) === "pending" && (await converts(tx))) {
+      const mayConvert = async () => !store.readOnly && (await converts(tx));
+      if ((await tx.get("clock", "legacy-projections")) === "pending" && (await mayConvert())) {
         const rows = await tx.projectionRows();
         for (const { key } of rows) await tx.removeProjection(key);
         for (const { key, value } of rows) {
@@ -83,7 +84,7 @@ export function projectionStore<S extends Views>(
       if (versioned.length > 0) {
         const pending: (keyof S & string)[] = [];
         for (const name of versioned) if (await stale(tx, name)) pending.push(name);
-        if (pending.length > 0 && (await converts(tx)))
+        if (pending.length > 0 && (await mayConvert()))
           for (const name of pending) await install(tx, name);
       }
       return work(tx);

@@ -302,6 +302,16 @@ export async function simulate(
         ...(r.ok ? {} : { detail: r.error.code }),
       });
       if (!r.ok) break;
+    } else if (cur.kind !== "blocked") {
+      const nextDue = Object.values(v.timers)
+        .filter((t) => t.open)
+        .map((t) => Date.parse(t.fireAt))
+        .filter((at) => Number.isFinite(at) && at > now)
+        .sort((a, b) => a - b)[0];
+      if (nextDue === undefined) break;
+      const polling = cur.kind === "live" || (cur.kind === "effect" && cur.queued !== undefined);
+      const target = polling ? Math.min(nextDue, now + 30_000) : nextDue;
+      now = Math.max(now, target - 1000);
     } else break;
   }
   const v = await engine.view(runId);

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { coreSource } from "@agentrail/server";
 import { type EventStore, openSqlite, type SqliteOpenOptions } from "@agentrail/store";
 import { memoryStore } from "@agentrail/workflow";
 import { afterEach, describe, expect, it } from "vitest";
@@ -94,6 +95,36 @@ describe("factory replay", () => {
     expect(sha(file)).toBe(before);
     expect(merged).toMatch(/^r_/);
     expect(waiting).toMatch(/^r_/);
+  });
+
+  it("passes a fresh coreSource SQLite store without workflow projection markers", async () => {
+    const dir = stateDir();
+    const file = join(dir, "factory.sqlite");
+    const store = await openStore(file);
+    const source = await coreSource(store);
+    await source.sync();
+    await store.close();
+    const before = sha(file);
+
+    const out = await replay(dir);
+    expect(out.stderr).toBe("");
+    expect(out.code).toBe(0);
+    expect(out.stdout).toContain("0 events, 0 runs: 0 match, 0 differ");
+    expect(out.stdout).toContain("ok: every run's stored projection matches its log.");
+
+    const json = await replay(dir, "--json");
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.stdout) as ReplayResult).toMatchObject({
+      ok: true,
+      store: file,
+      events: 0,
+      runs: 0,
+      matching: 0,
+      differing: [],
+      unprojected: [],
+      active: { matches: true },
+    });
+    expect(sha(file)).toBe(before);
   });
 
   it("fails a tampered SQLite store and names the run and the first difference", async () => {

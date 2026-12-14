@@ -319,17 +319,18 @@ export async function runBaseline(
             evidence,
             runner: plan.runner,
             runners:
-              args.isolation === "local" && plan.runner && config.runners[plan.runner]
-                ? {
-                    ...config.runners,
-                    [plan.runner]: {
-                      ...config.runners[plan.runner],
-                      isolation: [
-                        ...(config.runners[plan.runner]?.isolation ?? []),
-                        "direct" as const,
-                      ],
-                    },
-                  }
+              args.isolation === "local"
+                ? Object.fromEntries(
+                    Object.entries(config.runners).map(([name, spec]) => [
+                      name,
+                      {
+                        ...spec,
+                        isolation: spec.isolation?.includes("direct")
+                          ? spec.isolation
+                          : [...(spec.isolation ?? []), "direct" as const],
+                      },
+                    ]),
+                  )
                 : config.runners,
           }),
         reader: {
