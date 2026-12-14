@@ -26,6 +26,12 @@ runs:
         TOKEN: ${{ inputs.token }}
       run: |
         [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
+        # A checkout with persist-credentials: true stores its token as an
+        # http.<origin>.extraheader entry. Git sends every configured
+        # extraheader, so ours plus the persisted one would put two
+        # AUTHORIZATION headers on the request, which GitHub rejects (400).
+        # Drop any persisted value for this fetch; ours is then the only one.
+        git config --unset-all "http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader" 2>/dev/null || true
         auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
         git -c "http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader=$auth_header" fetch --no-tags --depth=1 origin "$HEAD_SHA"
 

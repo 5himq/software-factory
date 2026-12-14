@@ -77,6 +77,7 @@ runs:
         EVENT_NAME: ${{ github.event_name }}
         LEDGER: ${{ runner.temp }}/factory-ledger.jsonl
       run: |
+        rm -f "$LEDGER"
         if [[ "$ISOLATION" == "local" && "$EVENT_NAME" == "pull_request_target" ]]; then
           echo "factory gates: refusing isolation=local under pull_request_target: PR gate code would run on the runner with the token in scope. Use docker isolation, or a trigger you fully trust." >&2
           echo "exit-code=2" >> "$GITHUB_OUTPUT"
