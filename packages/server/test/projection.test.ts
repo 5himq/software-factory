@@ -369,6 +369,102 @@ describe("projection", () => {
       for (const card of detail?.evidence ?? []) expect(issues("EvidenceCard", card)).toEqual([]);
     });
   }
+
+  it("reactivates an earlier hash when revision 3 reverts A -> B -> A", async () => {
+    const runId = "r_revertABA";
+    const workItemId = "w_revertABA";
+    const stream = `run:${runId}`;
+    const system = { kind: "system" as const, component: "coordinator" };
+    const hashA = `sha256:${"c".repeat(64)}` as const;
+    const hashB = `sha256:${"d".repeat(64)}` as const;
+    let t = NOW;
+    const fact = <T extends FactoryEvent["type"]>(
+      type: T,
+      payload: Extract<FactoryEvent, { type: T }>["payload"],
+      actor: CatalogFact["actor"] = system,
+      s = stream,
+    ): CatalogFact => {
+      t += 1000;
+      return { stream: s, type, typeVersion: 1, actor, at: t, payload };
+    };
+    const facts = [
+      fact(
+        "work_item.created",
+        {
+          workItem: {
+            id: workItemId,
+            title: "Revert to revision A",
+            source: { type: "factory.web" },
+            requester: OWNER,
+            repo: "acme/app",
+            domain: "software",
+            createdAt: new Date(NOW).toISOString(),
+            dedupeKey: `web:${workItemId}`,
+          },
+        },
+        { kind: "system", component: "coordinator" },
+        `work_item:${workItemId}`,
+      ),
+      fact("run.created", {
+        runId,
+        workItemId,
+        template: { name: "dev.issue-to-pr", version: 1, digest: `sha256:${"0".repeat(64)}` },
+        configDigest: `sha256:${"1".repeat(64)}`,
+        initiator: OWNER,
+      }),
+      fact("artifact.recorded", {
+        manifest: {
+          name: "change",
+          type: "text/diff",
+          hash: hashA,
+          mediaType: "text/plain",
+          createdAt: new Date(NOW + 1000).toISOString(),
+          schemaVersion: 1,
+          sensitivity: "normal",
+          derivedFrom: [],
+          producedBy: { runId, stage: { id: "implement", attempt: 1 } },
+          sizeBytes: 42,
+        },
+      }),
+      fact("artifact.recorded", {
+        manifest: {
+          name: "change",
+          type: "text/diff",
+          hash: hashB,
+          mediaType: "text/plain",
+          createdAt: new Date(NOW + 2000).toISOString(),
+          schemaVersion: 1,
+          sensitivity: "normal",
+          derivedFrom: [],
+          supersedes: hashA,
+          producedBy: { runId, stage: { id: "implement", attempt: 2 } },
+          sizeBytes: 48,
+        },
+      }),
+      fact("artifact.recorded", {
+        manifest: {
+          name: "change",
+          type: "text/diff",
+          hash: hashA,
+          mediaType: "text/plain",
+          createdAt: new Date(NOW + 3000).toISOString(),
+          schemaVersion: 1,
+          sensitivity: "normal",
+          derivedFrom: [],
+          supersedes: hashB,
+          producedBy: { runId, stage: { id: "implement", attempt: 3 } },
+          sizeBytes: 42,
+        },
+      }),
+    ];
+
+    const source = memorySource(toEvents(facts), { owner: OWNER });
+    const detail = await source.getRun(runId);
+    expect(detail?.run.artifact?.hash).toBe(hashA);
+    expect(detail?.evidence[0]?.approving[0]?.hash).toBe(hashA);
+    expect(detail?.artifacts?.find((a) => a.hash === hashA)?.supersededBy).toBeUndefined();
+    expect(detail?.artifacts?.find((a) => a.hash === hashB)?.supersededBy).toBe(hashA);
+  });
 });
 
 describe("gate rows from gate.pass_started.plan", () => {

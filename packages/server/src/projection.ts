@@ -583,13 +583,23 @@ export function createProjection(options: ProjectionOptions, saved?: ProjectionS
         }
         const previous = m.supersedes ? run.produced.get(m.supersedes) : undefined;
         if (previous && previous.hash !== m.hash) previous.supersededBy = m.hash;
-        if (!run.produced.has(m.hash)) run.produced.set(m.hash, artifactView(m));
+        const existing = run.produced.get(m.hash);
+        if (existing) {
+          if (m.supersedes && existing.supersededBy) delete existing.supersededBy;
+        } else {
+          run.produced.set(m.hash, artifactView(m));
+        }
         if (
           (m.type === "git/change" || m.type === "text/diff") &&
           !run.produced.get(m.hash)?.supersededBy
         ) {
           run.currentHash = m.hash;
           card(run, m.hash);
+          const idx = run.cardOrder.indexOf(m.hash);
+          if (idx !== -1 && idx !== run.cardOrder.length - 1) {
+            run.cardOrder.splice(idx, 1);
+            run.cardOrder.push(m.hash);
+          }
         }
         break;
       }

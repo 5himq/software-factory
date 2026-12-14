@@ -1023,38 +1023,47 @@ export function reduceRun(
         break;
       }
       const id = p.stage.id;
-      if (id === "__proto__" || id === "constructor" || id === "prototype") break;
+      const setOwn = <T>(record: Record<string, T>, key: string, value: T) => {
+        Object.defineProperty(record, key, {
+          value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      };
+      const getOwn = <T>(record: Record<string, T>, key: string): T | undefined =>
+        Object.hasOwn(record, key) ? record[key] : undefined;
       if (p.cause === "gate_failed") {
-        s.gateRetries[id] = {
+        setOwn(s.gateRetries, id, {
           used: p.retriesUsed,
           ...(p.fingerprint === undefined ? {} : { last: p.fingerprint }),
-        };
-        s.pending[id] = {
+        });
+        setOwn(s.pending, id, {
           feedback: {
             cause: "gate_failed",
             ...(p.feedback === undefined ? {} : { hash: p.feedback }),
           },
-        };
+        });
       } else if (p.cause === "changes_requested") {
-        const retries = s.gateRetries[id];
-        if (retries && Object.hasOwn(s.gateRetries, id)) delete retries.last;
-        s.pending[id] = {
+        const retries = getOwn(s.gateRetries, id);
+        if (retries) delete retries.last;
+        setOwn(s.pending, id, {
           feedback: {
             cause: "changes_requested",
             ...(s.lastComment === undefined ? {} : { text: s.lastComment }),
           },
-        };
+        });
       } else if (p.cause === "guidance") {
-        const retries = s.gateRetries[id];
-        if (retries && Object.hasOwn(s.gateRetries, id)) delete retries.last;
-        s.pending[id] = {
+        const retries = getOwn(s.gateRetries, id);
+        if (retries) delete retries.last;
+        setOwn(s.pending, id, {
           feedback: {
             cause: "guidance",
             ...(s.lastGuidance === undefined ? {} : { text: s.lastGuidance }),
           },
-        };
+        });
       } else {
-        s.errorRetries[id] = (s.errorRetries[id] ?? 0) + 1;
+        setOwn(s.errorRetries, id, (getOwn(s.errorRetries, id) ?? 0) + 1);
       }
       if (
         (p.cause === "changes_requested" || p.cause === "guidance") &&
