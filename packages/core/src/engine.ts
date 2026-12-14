@@ -185,7 +185,7 @@ export function engine<C extends Json, S extends Views>(
   const projections = projectionStore(
     store,
     domain.projections,
-    async (tx) => (await standing(tx, self)).writes,
+    async (tx) => !store.readOnly && (await standing(tx, self)).writes,
   );
   const { transaction, state } = projections;
   /** This engine instance: new at every start. */

@@ -1625,6 +1625,9 @@ export function toRunDetail(
     : openQuestion(res.events);
   if (question) detail.question = question;
   if (res.workItem) detail.request = res.workItem;
+  const createdWorkItem = res.events.find((e) => e.type === "work_item.created")?.payload.workItem;
+  const workItemRepo = res.workItem?.repo ?? createdWorkItem?.repo;
+  if (workItemRepo) detail.workItem = { ...detail.workItem, repo: workItemRepo };
   if (res.artifacts) {
     // A branch's artifacts are candidates, not the run's (P2-R3a): only the Fanout tab shows them
     const { own, branches } = splitBranchArtifacts(res.artifacts);
@@ -1768,7 +1771,11 @@ export function toInboxItem(item: ContractInboxItem): InboxItem {
       // Exactly what the row shows as under decision: the server compares these with the
       // approval's own bindings and refuses a decision made on anything else
       bindsTo: a.approving.map((b) => ({ name: b.name, hash: b.hash })),
-      plan: a.approving.some((b) => b.type === PLAN_TYPE),
+      plan:
+        a.approving.some((b) => b.type === PLAN_TYPE) &&
+        !a.approving.some(
+          (b) => b.name === "change" || b.type === "git/change" || b.type === "text/diff",
+        ),
       ...(a.friction ? { friction: a.friction } : {}),
     };
   } else if ("stale" in item) {

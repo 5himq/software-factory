@@ -48,9 +48,10 @@ export const scopeVariables = {
 } as const satisfies CelVariables;
 
 const MAX_FINDINGS = 50;
-const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/;
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(\S.*)?$/;
 // "Scope" as a whole label: followed by a colon and entries, or alone on its line (a heading).
-const SCOPE_LABEL = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?scope(?:\*\*|__)?\s*(?::(?:\*\*|__)?\s*(.*))?$/i;
+const SCOPE_LABEL =
+  /^\s*(?:#{1,6}\s*)?(?:\*\*|__)?scope(?:\*\*|__)?\s*(?::(?:\*\*|__)?\s*(\S.*)?)?$/i;
 
 /** A path or glob as someone would write it in an issue: no spaces, and it looks like a path. */
 function entryOf(raw: string, needsPathShape: boolean): string | undefined {
@@ -100,7 +101,7 @@ export function scopeFromText(text: string): DeclaredScope | null {
     for (; j < lines.length; j++) {
       const item = LIST_ITEM.exec(lines[j] as string);
       if (!item) break;
-      const entry = entryOf(item[1] as string, false);
+      const entry = entryOf(item[1] ?? "", false);
       if (entry !== undefined) paths.push(entry);
     }
   }

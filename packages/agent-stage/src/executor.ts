@@ -53,7 +53,7 @@ export function harnessModel(selector: string | undefined): string | undefined {
 
 /** Where a harness's model API lives on the model proxy (packages/model-proxy routes). */
 export function modelBaseUrl(harness: HarnessKind, proxyUrl: string): string {
-  const base = proxyUrl.replace(/\/+$/, "");
+  const base = proxyUrl.replace(/(^|[^/])\/+$/, "$1");
   return harness === "codex" ? `${base}/openai/v1` : `${base}/anthropic`;
 }
 

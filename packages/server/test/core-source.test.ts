@@ -349,7 +349,7 @@ it("resumes 2,000 committed catalog events with a single tail read", async () =>
     const coldMs = performance.now() - coldStart;
     await cold.close();
     const raw = await store.transaction((tx) =>
-      tx.get("checkpoint", JSON.stringify(["snapshot", "server-read-models/v5"])),
+      tx.get("checkpoint", JSON.stringify(["snapshot", "server-read-models/v6"])),
     );
     const payload = gunzipSync(Buffer.from(raw ?? "", "base64")).toString();
     const { projection } = JSON.parse(payload).state;

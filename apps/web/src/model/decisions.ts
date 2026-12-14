@@ -28,6 +28,9 @@ export const MIN_REASON = 10;
 /** The artifact type of a plan. */
 const PLAN_TYPE = "text/spec";
 
+/** Artifact types representing a code change rather than a plan-only artifact. */
+const CHANGE_TYPES: ReadonlySet<string> = new Set(["git/change", "text/diff"]);
+
 /** The approval waiting for a decision, if any: the last one, when it is still open. */
 export function openApprovalOf(
   run: Pick<RunDetail, "approvalViews" | "state">,
@@ -36,13 +39,23 @@ export function openApprovalOf(
   return last?.status === "open" && run.state === "awaiting_approval" ? last : undefined;
 }
 
-/** Does this approval bind a plan? Plans are reviewed on their own screen. */
+/**
+ * Does this approval bind a plan (and not a code change)? Plans are reviewed on their own screen;
+ * hosted change reviews bind both `change` and `spec` and must stay on the change review controls.
+ */
 export function isPlanApproval(
   approval: Pick<ApprovalView, "bindsTo">,
   artifacts: readonly ArtifactView[] | undefined,
 ): boolean {
+  const list = artifacts ?? [];
+  const hasChange = approval.bindsTo.some(
+    (b) =>
+      b.name === "change" ||
+      list.some((a) => a.name === b.name && a.hash === b.hash && CHANGE_TYPES.has(a.type)),
+  );
+  if (hasChange) return false;
   return approval.bindsTo.some((b) =>
-    (artifacts ?? []).some((a) => a.hash === b.hash && a.type === PLAN_TYPE),
+    list.some((a) => a.name === b.name && a.hash === b.hash && a.type === PLAN_TYPE),
   );
 }
 

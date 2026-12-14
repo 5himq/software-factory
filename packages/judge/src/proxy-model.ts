@@ -28,7 +28,7 @@ const TOOL_NAME = "submit_judgement";
 
 export function createProxyJudgeModel(opts: ProxyJudgeModelOptions): JudgeModel {
   const doFetch = opts.fetch ?? fetch;
-  const base = opts.proxyUrl.replace(/\/+$/, "");
+  const base = opts.proxyUrl.replace(/(^|[^/])\/+$/, "$1");
   return {
     async complete(req, signal) {
       if (req.model.vendor === "anthropic") return anthropic(req, signal);

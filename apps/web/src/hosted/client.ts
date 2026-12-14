@@ -289,6 +289,12 @@ export function missingSetupSteps({
 export const canStartHostedWork = (role: WorkspaceRole) =>
   role === "owner" || role === "admin" || role === "maintainer";
 
+/** HTML5 `/v`-compatible pattern for a lowercase hyphenated workspace slug. */
+export const WORKSPACE_SLUG_PATTERN = "[a-z0-9]+(?:-[a-z0-9]+)*";
+
+/** HTML5 `/v`-compatible pattern for `owner/repo` (single backslash before `-` in character class). */
+export const REPO_FULL_NAME_PATTERN = "[a-zA-Z0-9_.\\-]+/[a-zA-Z0-9_.\\-]+";
+
 export const workspaceSlug = (name: string) =>
   name
     .normalize("NFKD")

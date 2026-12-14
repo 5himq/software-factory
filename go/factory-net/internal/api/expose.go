@@ -396,8 +396,19 @@ func (t *target) reverseProxy(logf func(string, ...any)) http.Handler {
 	}
 }
 
+// The caller selects the directory. Reject traversal instead of silently
+// redirecting a path containing a symlink followed by "..".
+func cleanAbsolutePath(path string) string {
+	clean := filepath.Clean(path)
+	if !filepath.IsAbs(clean) || clean != path {
+		return ""
+	}
+	return clean
+}
+
 func checkPrivateSocket(path string) error {
-	if path == "" || filepath.Clean(path) != path {
+	path = cleanAbsolutePath(path)
+	if path == "" {
 		return errors.New("private exposure requires a Unix socket with a clean absolute path")
 	}
 	dir, err := os.Lstat(filepath.Dir(path))

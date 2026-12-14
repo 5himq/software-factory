@@ -64,7 +64,7 @@ function isLoopbackHost(hostname: string): boolean {
 
 /** Validates and normalizes a hosted server origin (HTTPS, or HTTP on loopback only). */
 export function normalizeHostedOrigin(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, "");
+  const trimmed = raw.trim().replace(/(^|[^/])\/+$/, "$1");
   if (!trimmed || !URL.canParse(trimmed)) {
     throw new Error("A valid hosted server URL is required");
   }

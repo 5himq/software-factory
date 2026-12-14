@@ -167,6 +167,10 @@ export function coordinator(
     const independent =
       w.members.filter((m) => m.role !== "viewer").length > 1 ||
       !!w.invitations?.some((invite) => invite.role !== "viewer");
+    const supersedes: Record<string, string> = {};
+    for (const artifact of r.artifacts ?? []) supersedes[artifact.name] = artifact.hash;
+    for (const binding of r.approvals?.at(-1)?.bindsTo ?? [])
+      supersedes[binding.name] = binding.hash;
     return review(
       b,
       task,
@@ -182,6 +186,7 @@ export function coordinator(
       ),
       leaseId,
       independent,
+      supersedes,
     );
   }
   function cancelOwner(b: ReturnType<typeof batch>, r: RunDetailResponse) {

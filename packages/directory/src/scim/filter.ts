@@ -60,7 +60,51 @@ function compileFilter(
 ): Predicate {
   if (filter === undefined) return () => true;
   if (typeof filter !== "string" || filter.length > 8192) fail();
-  const tokens = filter.match(/"(?:[^"\\]|\\.)*"|[()[\]]|[^\s()[\]"]+|"/g) ?? [];
+  const tokens: string[] = [];
+  let pos = 0;
+  while (pos < filter.length) {
+    const ch = filter[pos]!;
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      pos++;
+      continue;
+    }
+    if (ch === "(" || ch === ")" || ch === "[" || ch === "]") {
+      tokens.push(ch);
+      pos++;
+      continue;
+    }
+    if (ch === '"') {
+      const start = pos;
+      pos++;
+      while (pos < filter.length && filter[pos] !== '"') {
+        if (filter[pos] === "\\") pos++;
+        if (pos >= filter.length) return fail();
+        pos++;
+      }
+      if (pos >= filter.length) return fail();
+      pos++;
+      tokens.push(filter.slice(start, pos));
+      continue;
+    }
+    const start = pos;
+    while (pos < filter.length) {
+      const c = filter[pos]!;
+      if (
+        c === " " ||
+        c === "\t" ||
+        c === "\r" ||
+        c === "\n" ||
+        c === "(" ||
+        c === ")" ||
+        c === "[" ||
+        c === "]" ||
+        c === '"'
+      )
+        break;
+      pos++;
+    }
+    tokens.push(filter.slice(start, pos));
+  }
   if (tokens.length > 256) fail();
   let i = 0;
   function accept(s: string) {

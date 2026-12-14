@@ -17,7 +17,7 @@ export function sandboxProcessRunner(
   options: SandboxRunnerOptions = {},
 ): ProcessRunner {
   const toWorkspace = (cwd: string): string => {
-    const root = options.root?.replace(/\/+$/, "");
+    const root = options.root?.replace(/(^|[^/])\/+$/, "$1");
     if (!root || !cwd.startsWith("/")) return cwd;
     if (cwd === root) return ".";
     if (cwd.startsWith(`${root}/`)) return cwd.slice(root.length + 1);

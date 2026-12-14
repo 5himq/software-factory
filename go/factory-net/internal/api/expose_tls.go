@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -22,8 +21,8 @@ func validateExposureTLS(req ExposeRequest) error {
 			message = "tlsFiles requires tls=files"
 		}
 	case TLSFiles:
-		if req.TLSFiles == nil || !filepath.IsAbs(req.TLSFiles.CertFile) || !filepath.IsAbs(req.TLSFiles.KeyFile) {
-			message = "tls=files requires absolute tlsFiles.certFile and tlsFiles.keyFile paths"
+		if req.TLSFiles == nil || cleanAbsolutePath(req.TLSFiles.CertFile) == "" || cleanAbsolutePath(req.TLSFiles.KeyFile) == "" {
+			message = "tls=files requires absolute and clean tlsFiles.certFile and tlsFiles.keyFile paths"
 		}
 	default:
 		message = fmt.Sprintf("invalid tls mode %q: want none, tailnet-cert, or files", req.TLS)
@@ -99,6 +98,10 @@ type certificateFileState [2]fs.FileInfo
 func certificateFiles(paths CertificateFiles) (certificateFileState, error) {
 	var state certificateFileState
 	for i, path := range [2]string{paths.CertFile, paths.KeyFile} {
+		path = cleanAbsolutePath(path)
+		if path == "" {
+			return state, fmt.Errorf("certificate and key paths must be absolute and clean")
+		}
 		info, err := os.Stat(path)
 		if err != nil {
 			return state, err

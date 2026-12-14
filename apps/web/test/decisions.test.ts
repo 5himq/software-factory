@@ -301,6 +301,75 @@ describe("plan versions", () => {
     );
   });
 
+  it("treats hosted change reviews that bind both change and spec as change approvals, not plan-only", () => {
+    const specArtifact = {
+      name: "spec",
+      type: "text/spec",
+      hash: "sha256:d96f2bff30000000000000000000000000000000000000000000000000000000",
+      stage: { id: "plan", attempt: 1 },
+      createdAt: "2026-04-01T00:00:00Z",
+    };
+    const diffArtifact = {
+      name: "change",
+      type: "text/diff",
+      hash: "sha256:6f6bac54c3000000000000000000000000000000000000000000000000000000",
+      stage: { id: "implement", attempt: 1 },
+      createdAt: "2026-04-01T00:05:00Z",
+    };
+    const gitChangeArtifact = {
+      ...diffArtifact,
+      name: "patch",
+      type: "git/change",
+    };
+
+    // Pure plan approval (spec only) -> true
+    expect(
+      isPlanApproval({ bindsTo: [{ name: "spec", hash: specArtifact.hash }] }, [
+        specArtifact,
+        diffArtifact,
+      ]),
+    ).toBe(true);
+
+    // Hosted change review binding both change (text/diff) and spec (text/spec) -> false
+    expect(
+      isPlanApproval(
+        {
+          bindsTo: [
+            { name: "change", hash: diffArtifact.hash },
+            { name: "spec", hash: specArtifact.hash },
+          ],
+        },
+        [specArtifact, diffArtifact],
+      ),
+    ).toBe(false);
+
+    // Change review binding git/change (even under another binding name) and spec -> false
+    expect(
+      isPlanApproval(
+        {
+          bindsTo: [
+            { name: "patch", hash: gitChangeArtifact.hash },
+            { name: "spec", hash: specArtifact.hash },
+          ],
+        },
+        [specArtifact, gitChangeArtifact],
+      ),
+    ).toBe(false);
+
+    // Binding named "change" with spec even when artifact list only contains spec -> false
+    expect(
+      isPlanApproval(
+        {
+          bindsTo: [
+            { name: "change", hash: diffArtifact.hash },
+            { name: "spec", hash: specArtifact.hash },
+          ],
+        },
+        [specArtifact],
+      ),
+    ).toBe(false);
+  });
+
   it("nothing is open once the run moved on", () => {
     expect(openApprovalOf(run("r_a03"))).toBeUndefined();
     expect(openApprovalOf(run("r_a08"))).toBeUndefined();

@@ -173,6 +173,25 @@ approvals:
     });
   });
 
+  it("retries retryable effects through backoff timers and finishes verify_live", async () => {
+    const repo = await initialized();
+    writeFileSync(
+      join(repo.dir, "retry-merge.yaml"),
+      "effects:\n  github.merge_pull_request: [retryable, ok]\n",
+    );
+    const o = await simulateJson(repo, "--title", "Retry merge", "--scenario", "retry-merge.yaml");
+    expect(o.status).toBe("succeeded");
+    expect(path(o)).toContain("merge#1");
+    expect(path(o)).toContain("verify_live#1");
+    const mergeEvents = o.events.filter(
+      (e) =>
+        (e.type === "effect.failed" || e.type === "effect.succeeded") &&
+        e.payload.effect === "github.merge_pull_request",
+    );
+    expect(mergeEvents.map((e) => e.type)).toEqual(["effect.failed", "effect.succeeded"]);
+    expect(o.replayMatches).toBe(true);
+  });
+
   it("stops where the scenario does: the same failure twice blocks, a rejection ends it", async () => {
     const repo = await initialized();
     writeFileSync(

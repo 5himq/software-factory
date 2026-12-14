@@ -167,4 +167,84 @@ describe("failed and blocked run diagnosis + Agentrail recovery components", () 
     expect(out).toContain(run.template.name);
     expect(out).toContain("Marco Rossi");
   });
+
+  it("shows workItem.repo instead of raw w_ IDs in RunDetailsRail, and omits Repository when absent", () => {
+    const raw = createDemoBackend({ now: () => NOW }).detail("r_a14", OWNER);
+    if (!raw) throw new Error("missing r_a14");
+    const hostedWithEventRepo = toRunDetail({
+      ...raw,
+      run: {
+        ...raw.run,
+        artifact: undefined,
+        workItem: {
+          id: "w_hosted_123",
+          title: raw.run.workItem.title,
+          sourceType: "factory.web",
+        },
+      },
+      workItem: undefined,
+      evidence: [],
+      artifacts: [],
+      events: [
+        {
+          id: "node:1",
+          node: "node",
+          seq: 1,
+          hlc: "2026-04-01T00:00:00.000Z#0000@node",
+          stream: `run:${raw.run.id}`,
+          type: "work_item.created",
+          typeVersion: 1,
+          occurredAt: "2026-04-01T00:00:00Z",
+          actor: { kind: "system", component: "intake" },
+          payload: {
+            workItem: {
+              id: "w_hosted_123",
+              title: raw.run.workItem.title,
+              source: { type: "factory.web" },
+              requester: { id: "u_marco", kind: "user", displayName: "Marco Rossi" },
+              domain: "software",
+              repo: "acme/hosted-service",
+              createdAt: "2026-04-01T00:00:00Z",
+            },
+          },
+        },
+      ],
+    });
+    expect(hostedWithEventRepo.workItem.repo).toBe("acme/hosted-service");
+    const withRepoHtml = html(
+      createElement(RunDetailsRail, {
+        run: hostedWithEventRepo,
+        people: new Map([
+          [
+            hostedWithEventRepo.requesterId,
+            { id: hostedWithEventRepo.requesterId, name: "Marco Rossi" },
+          ],
+        ]),
+        now: NOW,
+      }),
+    );
+    expect(withRepoHtml).toContain("<dt>Repository</dt>");
+    expect(withRepoHtml).toContain("<code>acme/hosted-service</code>");
+    expect(withRepoHtml).not.toContain("w_hosted_123");
+
+    const withoutRepo: RunDetail = {
+      ...hostedWithEventRepo,
+      artifact: undefined,
+      request: undefined,
+      versions: undefined,
+      artifactViews: undefined,
+      workItem: { id: "w_hosted_456", source: "factory.web", ref: "w_hosted_456" },
+    };
+    const withoutRepoHtml = html(
+      createElement(RunDetailsRail, {
+        run: withoutRepo,
+        people: new Map([
+          [withoutRepo.requesterId, { id: withoutRepo.requesterId, name: "Marco Rossi" }],
+        ]),
+        now: NOW,
+      }),
+    );
+    expect(withoutRepoHtml).not.toContain("<dt>Repository</dt>");
+    expect(withoutRepoHtml).not.toContain("w_hosted_456");
+  });
 });

@@ -60,6 +60,24 @@ describe("simulate", () => {
     expect(result.replayMatches).toBe(true);
   });
 
+  it("advances past retry backoff timers for retryable effects and finishes succeeded", async () => {
+    const result = await simulate(
+      await workflow(),
+      { title: "Retry merge", repo: "acme/app" },
+      { effects: { "github.merge_pull_request": ["retryable", "ok"] } },
+    );
+    expect(result.status).toBe("succeeded");
+    expect(path(result)).toContain("merge#1");
+    expect(path(result)).toContain("verify_live#1");
+    const mergeEvents = result.events.filter(
+      (e) =>
+        (e.type === "effect.failed" || e.type === "effect.succeeded") &&
+        e.payload.effect === "github.merge_pull_request",
+    );
+    expect(mergeEvents.map((e) => e.type)).toEqual(["effect.failed", "effect.succeeded"]);
+    expect(result.replayMatches).toBe(true);
+  });
+
   it("stops where a person would have to act that the scenario doesn't cover", async () => {
     const same = { outcome: "failed", gate: "tests", fingerprint: "same" } as const;
     const blocked = await simulate(await workflow(), { title: "x" }, { gates: [same, same] });

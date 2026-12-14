@@ -48,7 +48,7 @@ export function normalizeKind(raw: string): string | undefined {
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, "_")
     .replace(/^[^a-z]+/, "")
-    .replace(/_+$/, "")
+    .replace(/([^_])_+$/, "$1")
     .slice(0, 63);
   return VALID.test(value) ? value : undefined;
 }

@@ -382,9 +382,23 @@ function piToolResultText(result: unknown): string {
 
 function piErrorCode(message: string): HarnessErrorCode {
   const m = message.toLowerCase();
-  if (/\b401\b|\b403\b|unauthorized|invalid.*api.?key|authenticat/.test(m)) return "auth_failed";
+  const lines = m.split(/[\r\n\u2028\u2029]/);
+  if (
+    /\b401\b|\b403\b|unauthorized|authenticat/.test(m) ||
+    lines.some((line) => {
+      const invalid = line.indexOf("invalid");
+      return invalid !== -1 && /api.?key/.test(line.slice(invalid + "invalid".length));
+    })
+  )
+    return "auth_failed";
   if (/\b429\b|rate.?limit|quota|usage limit/.test(m)) return "rate_limited";
-  if (/\b5\d\d\b|overloaded|service unavailable|connection.*reset|stream/.test(m))
+  if (
+    /\b5\d\d\b|overloaded|service unavailable|stream/.test(m) ||
+    lines.some((line) => {
+      const connection = line.indexOf("connection");
+      return connection !== -1 && line.includes("reset", connection + "connection".length);
+    })
+  )
     return "api_error";
   return "harness_error";
 }

@@ -247,19 +247,18 @@ export async function superviseGitProxy(
  * time (epoch seconds) has passed. `exec` makes the shell the proxy, so the pid this starts is the
  * proxy's, and the leader of the group the keeper is in too.
  */
-const KEEPER = [
-  "bin=$1 sock=$2 deadline=$3 fifo=$4",
-  "shift 4",
-  'rm -f "$fifo" && mkfifo -m 600 "$fifo" || exit 1',
-  '(rm -f "$fifo"',
-  " while :; do",
-  '  until=$(cat "$deadline" 2>/dev/null) || exit 0',
-  "  now=$(date +%s)",
-  '  [ "$now" -lt "$until" ] 2>/dev/null || exit 0',
-  "  sleep $((until - now))",
-  ' done) > "$fifo" &',
-  'exec "$bin" git-proxy --exit-on-stdin-close --socket "$sock" --git-port 0 "$@" < "$fifo"',
-].join("\n");
+// Only this literal is shell source. All variable inputs are positional arguments.
+const KEEPER = `bin=$1 sock=$2 deadline=$3 fifo=$4
+shift 4
+rm -f "$fifo" && mkfifo -m 600 "$fifo" || exit 1
+(rm -f "$fifo"
+ while :; do
+  until=$(cat "$deadline" 2>/dev/null) || exit 0
+  now=$(date +%s)
+  [ "$now" -lt "$until" ] 2>/dev/null || exit 0
+  sleep $((until - now))
+ done) > "$fifo" &
+exec "$bin" git-proxy --exit-on-stdin-close --socket "$sock" --git-port 0 "$@" < "$fifo"`;
 
 type KeptState = { pid?: number; sessionsUntil?: number; generation?: string };
 export const GIT_PROXY_PERSISTENCE = "git_proxy_persistence";
@@ -462,7 +461,7 @@ async function keptGitProxy(
             fifo,
             ...(options.args ?? []),
           ],
-          { detached: true, stdio: ["ignore", "ignore", err] },
+          { shell: false, detached: true, stdio: ["ignore", "ignore", err] },
         );
       } finally {
         closeSync(err);

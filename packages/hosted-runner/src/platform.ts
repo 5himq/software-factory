@@ -82,8 +82,13 @@ function escapeCmdToken(value: string): string {
   if (/[\r\n\0]/.test(value)) {
     throw new Error("Unsupported control character in Windows command argument");
   }
-  const escaped = value.replace(/"/g, '""').replace(/%/g, "%%");
-  return /[\s&|<>^()!"]/u.test(escaped) ? `"${escaped}"` : escaped;
+  // Batch shims can reparse arguments. Reject expansion and command operators
+  // even inside quotes. JSON settings still need embedded double quotes.
+  if (!/^[\p{L}\p{M}\p{N} ._:@,=+(){}[\]"'/\\~-]*$/u.test(value)) {
+    throw new Error("Unsupported Windows batch metacharacter");
+  }
+  const escaped = value.replace(/"/g, '""');
+  return /[\s()"]/u.test(escaped) ? `"${escaped}"` : escaped;
 }
 
 /**
@@ -99,8 +104,9 @@ export function buildSpawnSpec(
   const platform = options.platform ?? process.platform;
   const resolved = resolveExecutable(program, options);
   if (isWindows(platform) && BATCH_EXTENSIONS.has(extname(resolved).toLowerCase())) {
-    const env = options.env ?? process.env;
-    const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
+    const root = process.env.SystemRoot ?? "C:\\Windows";
+    if (!/^[A-Za-z]:\\[\w .-]+$/.test(root)) throw new Error("Invalid Windows system root");
+    const comspec = win32.join(root, "System32", "cmd.exe");
     const commandLine = [resolved, ...args].map(escapeCmdToken).join(" ");
     return {
       command: comspec,
@@ -119,7 +125,10 @@ export function toDockerHostPath(
   platform: NodeJS.Platform = process.platform,
 ): string {
   if (!isWindows(platform)) return resolve(localPath);
-  const normalized = localPath.replace(/\\/g, "/").replace(/\/+$/, "");
+  const path = localPath.replace(/\\/g, "/");
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end--;
+  const normalized = path.slice(0, end);
   if (/^[A-Za-z]:/.test(normalized)) {
     return normalized.length === 2 ? `${normalized}/` : normalized;
   }
@@ -170,9 +179,15 @@ export function probeTool(
   options: ProbeOptions = {},
   args: readonly string[] = name === "docker" ? ["info"] : ["--version"],
 ): boolean {
-  const spec = buildSpawnSpec(name, args, options);
+  let spec: SpawnSpec;
+  try {
+    spec = buildSpawnSpec(name, args, options);
+  } catch {
+    return false;
+  }
   const spawn = options.spawn ?? spawnSync;
   const result = spawn(spec.command, spec.args, {
+    shell: false,
     stdio: "ignore",
     timeout: 3000,
     windowsHide: true,

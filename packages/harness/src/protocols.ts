@@ -317,7 +317,7 @@ export function opencodeProtocol(options: OpenCodeProtocolOptions = {}): ExecPro
       };
       if (spec.isolation?.configDir) {
         env.OPENCODE_CONFIG_DIR = spec.isolation.configDir;
-        env.XDG_DATA_HOME = `${spec.isolation.configDir.replace(/\/+$/, "")}/data`;
+        env.XDG_DATA_HOME = `${spec.isolation.configDir.replace(/(^|[^/])\/+$/, "$1")}/data`;
       }
       if (spec.modelProxy) {
         if (openAiProxy) {
@@ -397,7 +397,7 @@ export function piProtocol(options: PiProtocolOptions = {}): ExecProtocol {
       if (toolArgs) args.push(...toolArgs);
       const iso = spec.isolation;
       if (iso?.configDir) {
-        args.push("--session-dir", `${iso.configDir.replace(/\/+$/, "")}/sessions`);
+        args.push("--session-dir", `${iso.configDir.replace(/(^|[^/])\/+$/, "$1")}/sessions`);
       }
       for (const dir of iso?.pluginDirs ?? []) args.push("--skill", dir);
       if (resumeSessionId) args.push("--session", resumeSessionId);

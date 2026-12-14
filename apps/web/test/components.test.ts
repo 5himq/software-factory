@@ -64,6 +64,27 @@ describe("DecisionControls", () => {
     expect(out).not.toContain("You can't decide this");
   });
 
+  it("separates multiple bound artifacts cleanly so names and hashes never glue together", () => {
+    const a = approvalFor();
+    const out = html(
+      createElement(
+        DecisionControls,
+        props(a, {
+          bindsTo: [
+            {
+              name: "change",
+              hash: "sha256:6f6bac54c3aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            },
+            { name: "spec", hash: "sha256:d96f2bff30bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+          ],
+        }),
+      ),
+    );
+    expect(out).toContain(
+      `<code title="sha256:6f6bac54c3aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">change 6f6bac54c3</code>, <code title="sha256:d96f2bff30bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb">spec d96f2bff30</code>`,
+    );
+  });
+
   it("disables every decision and says why when the server refuses the viewer", () => {
     const out = html(createElement(DecisionControls, props(approvalFor(REQUESTER))));
     expect(out).toContain('data-can-decide="false"');
@@ -264,6 +285,17 @@ describe("EstimateView", () => {
     const out = html(createElement(EstimateView, { estimate }));
     expect(out).toContain('data-basis="prices"');
     expect(out).toContain("From list prices, not from past runs. Fewer than 5 finished docs runs.");
+    expect(out).not.toContain("..");
+  });
+
+  it("avoids double periods when a price basis note already ends with a period", () => {
+    const estimate = {
+      ...estimateFor("low", "docs"),
+      basis: { kind: "prices" as const, note: "Platform markup $0." },
+    };
+    const out = html(createElement(EstimateView, { estimate }));
+    expect(out).toContain("Platform markup $0. An estimate, not a limit");
+    expect(out).not.toContain("Platform markup $0..");
   });
 
   it("compares a run's spend with the estimate", () => {

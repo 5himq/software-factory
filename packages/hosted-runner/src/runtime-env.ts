@@ -63,7 +63,7 @@ function minFromRangeBranch(branch: string): SemverTuple | null {
   let min: SemverTuple | null = null;
   // Match lower-bound comparators (>=, >, ^, ~) or bare version specs (22, 22.x, 22.12.0).
   const tokens = branch
-    .replace(/([<>^~=]+)\s+/g, "$1")
+    .replace(/([<>^~=])\s+/g, "$1")
     .split(/\s+/)
     .filter(Boolean);
   for (const token of tokens) {
@@ -139,6 +139,7 @@ function probeNodeVersion(
 ): SemverTuple | null {
   const spec = buildSpawnSpec(executable, ["-v"], { platform, env, exists });
   const result = spawn(spec.command, spec.args, {
+    shell: false,
     encoding: "utf8",
     timeout: 3000,
     windowsHide: true,

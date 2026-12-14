@@ -90,7 +90,9 @@ function rateDelay(response: Response, message: string, attempt: number): number
   return 60_000 * 2 ** attempt;
 }
 export function createGitHubClient(options: TransportOptions & { tokenProvider: TokenProvider }) {
-  const base = new URL(`${(options.baseUrl ?? "https://api.github.com").replace(/\/+$/, "")}/`);
+  const base = new URL(
+    `${(options.baseUrl ?? "https://api.github.com").replace(/(^|[^/])\/+$/, "$1")}/`,
+  );
   // Replay reads directly. A publisher must reconcile append-only annotations before replay.
   async function retryTransient<T>(
     operation: () => Promise<Result<T>>,

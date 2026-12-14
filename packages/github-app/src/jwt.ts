@@ -48,19 +48,23 @@ export async function signAppJwt(options: AppJwtOptions): Promise<Result<Secret,
 export async function importRsaPrivateKey(pem: Secret): Promise<Result<CryptoKey, GitHubAppError>> {
   const bad = (why: string) => fail(appError("invalid_private_key", `the private key ${why}`));
   const text = pem.expose();
-  const match = /-----BEGIN (RSA )?PRIVATE KEY-----([\s\S]+?)-----END (RSA )?PRIVATE KEY-----/.exec(
-    text,
-  );
-  if (match === null) return bad("is not a PEM RSA private key");
-  if ((match[1] === undefined) !== (match[3] === undefined))
-    return bad("has mismatched PEM labels");
+  const begin = /-----BEGIN (RSA )?PRIVATE KEY-----/.exec(text);
+  if (!begin) return bad("is not a PEM RSA private key");
+  const start = begin.index + begin[0].length;
+  const end = /-----END (RSA )?PRIVATE KEY-----/g;
+  end.lastIndex = start + 1; // Require a nonempty body.
+  const close = end.exec(text);
+  if (!close) return bad("is not a PEM RSA private key");
+  if (begin[1] !== close[1]) return bad("has mismatched PEM labels");
   let der: Uint8Array;
   try {
-    der = Uint8Array.from(atob((match[2] ?? "").replace(/\s+/g, "")), (c) => c.charCodeAt(0));
+    der = Uint8Array.from(atob(text.slice(start, close.index).replace(/\s+/g, "")), (c) =>
+      c.charCodeAt(0),
+    );
   } catch {
     return bad("is not valid base64");
   }
-  const pkcs8 = match[1] === undefined ? der : pkcs1ToPkcs8(der);
+  const pkcs8 = begin[1] === undefined ? der : pkcs1ToPkcs8(der);
   try {
     const key = await crypto.subtle.importKey(
       "pkcs8",

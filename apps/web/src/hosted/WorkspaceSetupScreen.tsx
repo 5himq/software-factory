@@ -14,6 +14,7 @@ import {
   canStartHostedWork,
   type HostedClient,
   type ModelKeyInput,
+  REPO_FULL_NAME_PATTERN,
   type RepoInput,
   type WorkspaceRole,
 } from "./client.ts";
@@ -671,7 +672,7 @@ function ConnectedRepos({
                   name="fullName"
                   label="Repository"
                   placeholder="owner/repo"
-                  pattern="[a-zA-Z0-9_.\\-]+/[a-zA-Z0-9_.\\-]+"
+                  pattern={REPO_FULL_NAME_PATTERN}
                   required
                   disabled={action.busy}
                 />

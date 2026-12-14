@@ -235,15 +235,26 @@ export function redactUrl(raw: string): string {
  * and secret-looking query values are replaced, and it is cut to one short line.
  */
 export function redactMessage(text: string): string {
-  return String(text)
-    .replace(/(authorization\s*[:=]\s*)(\S+\s+)?\S+/gi, "$1[redacted]")
+  const headers = String(text)
+    .replace(/(authorization[^\S\r\n]*[:=][^\S\r\n]*)\S+(?:[^\S\r\n]+\S+)?/gi, "$1[redacted]")
     .replace(/\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "[redacted]")
-    .replace(/(\/\/)[^/\s@]+@/g, "$1[redacted]@")
-    .replace(
-      /([?&][^=&\s]*(?:token|secret|key|code|password|sig|auth|session|cred)[^=&\s]*=)[^&\s]+/gi,
-      "$1redacted",
-    )
+    .replace(/(\/\/)[^/\s@]+@/g, "$1[redacted]@");
+  // Scan each key once. A non-secret value can itself contain a query string.
+  const key = /[?&][^=&\s]*=?/g;
+  const value = /[^&\s]+/y;
+  let last = 0;
+  let out = "";
+  for (let match = key.exec(headers); match; match = key.exec(headers)) {
+    if (!match[0].endsWith("=")) continue;
+    if (!/token|secret|key|code|password|sig|auth|session|cred/i.test(match[0])) continue;
+    value.lastIndex = key.lastIndex;
+    if (!value.test(headers)) continue;
+    out += headers.slice(last, key.lastIndex) + "redacted";
+    last = value.lastIndex;
+    key.lastIndex = last;
+  }
+  return (out + headers.slice(last))
     .replace(/\b(?:gh[pousr]_|sk-|xox[abpr]-|whsec_)[A-Za-z0-9_-]{8,}/g, "[redacted]")
     .replace(/\b[A-Za-z0-9_-]{40,}\b/g, "[redacted]")
     .replace(/[\r\n\t]+/g, " ")

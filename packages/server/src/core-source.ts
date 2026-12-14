@@ -90,7 +90,7 @@ function catalogEvent(event: EventEnvelope): event is FactoryEvent {
 }
 
 // Bump the key when the reducer or snapshot format changes. The log remains authoritative.
-const CHECKPOINT = "server-read-models/v5";
+const CHECKPOINT = "server-read-models/v6";
 interface Checkpoint {
   cursor: number | string;
   skipped: number;

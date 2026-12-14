@@ -53,6 +53,7 @@ import {
   groupInbox,
   keyToTriage,
   moveCursor,
+  quorumSummary,
   reconcileCursor,
   sectionLabel,
   toggleSelected,
@@ -747,14 +748,7 @@ function InboxRow({
                 {money(item.costUsd)} · {minutes(item.agentMinutes)}
               </span>
               {item.quorum && item.quorum.need > 1 && (
-                <span>
-                  {item.quorum.need} of {"{"}
-                  {item.quorum.group}
-                  {"}"} ·{" "}
-                  {mine
-                    ? `you + ${Math.max(0, item.quorum.need - item.quorum.have - 1)} more`
-                    : `${item.quorum.have}/${item.quorum.need}`}
-                </span>
+                <span>{quorumSummary(item.quorum, mine)}</span>
               )}
               {item.escalateAt && <span>escalates {relative(item.escalateAt, now)}</span>}
               {!mine && <span className="sf-muted">for {others.join(", ") || "others"}</span>}

@@ -7,6 +7,7 @@ import {
   groupInbox,
   keyToTriage,
   moveCursor,
+  quorumSummary,
   reconcileCursor,
   toggleSelected,
   triageOrder,
@@ -117,5 +118,14 @@ describe("keyboard triage", () => {
   it("walks sections in order", () => {
     const groups = groupInbox(filterScope(items, "mine", "u_avery"));
     expect(triageOrder(groups)[0]).toBe(groups[0]?.items[0]?.id);
+  });
+
+  it("formats Inbox quorum without literal curly braces around the group name", () => {
+    expect(quorumSummary({ have: 0, need: 2, group: "codeowners" }, true)).toBe(
+      "2 of codeowners · you + 1 more",
+    );
+    expect(quorumSummary({ have: 1, need: 2, group: "codeowners" }, false)).toBe(
+      "2 of codeowners · 1/2",
+    );
   });
 });
