@@ -1,6 +1,12 @@
 name: Review factory configuration
 description: Validate the proposed .factory tree and publish its effective configuration diff.
 
+inputs:
+  token:
+    description: A token that can read the PR's objects and write check runs (checks write). Used only ephemerally by the fetch step; never persisted in the checkout.
+    required: false
+    default: ${{ github.token }}
+
 runs:
   using: composite
   steps:
@@ -17,16 +23,18 @@ runs:
       shell: bash
       env:
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        TOKEN: ${{ inputs.token }}
       run: |
         [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
-        git fetch --no-tags --depth=1 origin "$HEAD_SHA"
+        auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+        git -c "http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader=$auth_header" fetch --no-tags --depth=1 origin "$HEAD_SHA"
 
     - name: Validate and publish the effective configuration diff
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        GITHUB_TOKEN: ${{ github.token }}
+        GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         bun "$GITHUB_ACTION_PATH/../../packages/cli/src/bin.ts" plan \
           --base "$BASE_SHA" --head "$HEAD_SHA" --publish > /dev/null

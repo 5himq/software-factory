@@ -56,7 +56,7 @@ jobs:
 
 This is the same workflow as [`examples/factory-gates.yml`](examples/factory-gates.yml), which this repository uses on itself with `uses: ./action` and `runner-dockerfile: action/runner/Dockerfile`.
 
-**Why `pull_request_target`:** the workflow file, the checkout and the action all come from the base branch, so a pull request cannot edit the job that judges it. The pull request's code never runs on the Actions runner. The verifier fetches the head commit into a Docker container with no network and no credentials. Do not add steps that check out or run the pull request's head, and do not use `isolation: local` with this trigger.
+**Why `pull_request_target`:** the workflow file, the checkout and the action all come from the base branch, so a pull request cannot edit the job that judges it. The pull request's code never runs on the Actions runner. The verifier fetches the head commit into a Docker container with no network and no credentials. Do not add steps that check out or run the pull request's head, and do not use `isolation: local` with this trigger (the action refuses that combination and exits 2).
 
 ### Starter runner images
 
@@ -119,8 +119,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
-          # The action uses the checkout credential to fetch head objects in private repos.
-          persist-credentials: true
+          # No persisted credential: the config action hands its token
+          # ephemerally to the single git fetch (private repos included).
+          persist-credentials: false
 
       - uses: agentrail-co/software-factory/action/config@<full commit SHA>
 ```
