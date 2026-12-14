@@ -471,6 +471,86 @@ spec:
   });
 });
 
+describe("gate run mode-specific flags", () => {
+  const sha = "a".repeat(40);
+  it("rejects --pr-only flags in --base mode, in both orders and with =values", () => {
+    const prOnly: Array<[string[], string]> = [
+      [["--ledger-out", "report.jsonl"], "--ledger-out"],
+      [["--state-dir", "state"], "--state-dir"],
+      [["--rerun"], "--rerun"],
+      [["--app", "my-app"], "--app"],
+    ];
+    for (const [flagArgs, flag] of prOnly) {
+      for (const argv of [
+        ["run", "--base", "main", ...flagArgs],
+        ["run", ...flagArgs, "--base", "main"],
+      ]) {
+        const parsed = parseGateArgs(argv);
+        expect(parsed, argv.join(" ")).toMatchObject({ ok: false });
+        if (parsed !== "help" && !parsed.ok) {
+          expect(parsed.message).toContain(flag);
+          expect(parsed.message).toContain("--pr");
+        }
+      }
+      const [first, second] = flagArgs;
+      const inline = second === undefined ? `${first}=yes` : `${first}=${second}`;
+      const parsed = parseGateArgs(["run", "--base=main", inline]);
+      expect(parsed, inline).toMatchObject({ ok: false });
+      if (parsed !== "help" && !parsed.ok) expect(parsed.message).toContain(flag);
+      // The same flags are valid at the CLI level in --pr mode.
+      expect(parseArgs(["gate", "run", "--base", "main", ...flagArgs])).toMatchObject({
+        command: "error",
+      });
+    }
+  });
+
+  it("rejects --workflow in --pr mode", () => {
+    for (const argv of [
+      ["run", "--pr", "3", "--workflow", "verify.pull-request"],
+      ["run", "--workflow", "verify.pull-request", "--pr", "3"],
+      ["run", "--pr=3", "--workflow=verify.pull-request"],
+    ]) {
+      const parsed = parseGateArgs(argv);
+      expect(parsed, argv.join(" ")).toMatchObject({ ok: false });
+      if (parsed !== "help" && !parsed.ok) {
+        expect(parsed.message).toContain("--workflow");
+        expect(parsed.message).toContain("--base");
+      }
+    }
+  });
+
+  it("keeps valid per-mode combinations and the verify-only doc examples parsing", () => {
+    const valid: string[][] = [
+      // docs/verify-only.md local examples
+      ["run", "--base", "main"],
+      ["run", "--base", "main", "--head", "feature/cache"],
+      ["run", "--base", "main", "--isolation", "local"],
+      ["run", "--base", "main", "--workflow", "verify.pull-request", "--json"],
+      // docs/verify-only.md PR example
+      [
+        "run",
+        "--pr",
+        "913",
+        "--ledger-out",
+        "ledger.jsonl",
+        "--state-dir",
+        ".factory-local",
+        "--head",
+        sha,
+        "--rerun",
+        "--app",
+        "my-app",
+      ],
+      ["run", "--pr", "3", "--head", sha],
+      ["run", "--base", "main", "--head", "HEAD", "--repo", "acme/widgets"],
+    ];
+    for (const argv of valid) {
+      const parsed = parseGateArgs(argv);
+      expect(parsed === "help" ? undefined : parsed.ok, argv.join(" ")).toBe(true);
+    }
+  });
+});
+
 describe("factory ledger import", () => {
   it("imports an Action's ledger file once, however often it runs", async () => {
     const head = await repo.commit({ "src/app.txt": "two\n" });
