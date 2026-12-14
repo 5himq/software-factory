@@ -81,6 +81,25 @@ export const GO_REPO: Files = {
   "main.go": "package main\n\nfunc main() {}\n",
 };
 
+/** A Maven project with the wrapper checked in. */
+export const MAVEN_REPO: Files = {
+  "pom.xml": "<project><modelVersion>4.0.0</modelVersion></project>\n",
+  mvnw: "#!/bin/sh\n",
+};
+
+/** A Gradle (Kotlin DSL) project with the wrapper checked in. */
+export const GRADLE_REPO: Files = {
+  "build.gradle.kts": "plugins { java }\n",
+  gradlew: "#!/bin/sh\n",
+};
+
+/** A Bundler project with RSpec and a lockfile. */
+export const RUBY_REPO: Files = {
+  Gemfile: "source 'https://rubygems.org'\ngem 'rspec'\n",
+  "Gemfile.lock": "GEM\n  specs:\n    rspec (3.13.0)\n",
+  "spec/example_spec.rb": "RSpec.describe('x') { it { expect(1).to eq(1) } }\n",
+};
+
 /** Nothing recognizable at the top. */
 export const EMPTY_REPO: Files = { "README.md": "# docs\n" };
 
