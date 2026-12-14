@@ -20,9 +20,12 @@ import {
   EMPTY_REPO,
   type Files,
   GO_REPO,
+  GRADLE_REPO,
+  MAVEN_REPO,
   NPM_REPO,
   PIP_REPO,
   PYTHON_REPO,
+  RUBY_REPO,
   type TempRepo,
   tempRepo,
 } from "./repos.ts";
@@ -73,6 +76,9 @@ const STACKS: Array<[string, Files]> = [
   ["python (uv)", PYTHON_REPO],
   ["python (pip)", PIP_REPO],
   ["go", GO_REPO],
+  ["jvm (maven)", MAVEN_REPO],
+  ["jvm (gradle)", GRADLE_REPO],
+  ["ruby", RUBY_REPO],
   ["unknown", EMPTY_REPO],
   ["bun with a devcontainer", { ...BUN_REPO, ...DEVCONTAINER }],
 ];
