@@ -149,11 +149,41 @@ export function parseGateArgs(argv: readonly string[]): GateParsed {
     return { ok: false, message: "gate run needs --pr <number> or --base <rev>" };
   if (args.pr !== 0 && args.headRef !== undefined && args.headSha === undefined)
     return { ok: false, message: "--head needs a full commit id" };
+  // Reject options the selected mode silently ignores: a local run writes no
+  // ledger, keeps no state, and never re-reads a cached verdict or a stored
+  // GitHub App; a PR run never reads a local workflow override.
+  if (args.base !== undefined) {
+    if (args.ledgerOut !== undefined)
+      return {
+        ok: false,
+        message: "--ledger-out requires --pr mode (a local --base run writes no ledger entry)",
+      };
+    if (args.stateDir !== undefined)
+      return {
+        ok: false,
+        message: "--state-dir requires --pr mode (a local --base run keeps no event store state)",
+      };
+    if (args.rerun)
+      return {
+        ok: false,
+        message: "--rerun requires --pr mode (a local --base run has no cached verdict to ignore)",
+      };
+    if (args.app !== undefined)
+      return {
+        ok: false,
+        message: "--app requires --pr mode (a local --base run needs no stored GitHub App)",
+      };
+  }
+  if (args.pr !== 0 && args.workflow !== undefined)
+    return {
+      ok: false,
+      message: "--workflow requires --base mode (a --pr run reads the workflow at the PR base)",
+    };
   return { ok: true, args };
 }
 
 export const GATE_USAGE_LINE =
-  "factory gate run (--pr <n> | --base <rev> [--head <rev>] [--workflow <name>]) [--repo owner/name]\n                   [--ledger-out <file.jsonl>] [--state-dir <dir>] [--isolation docker|local]\n                   [--head <sha>] [--rerun] [--app <slug>] [--json]";
+  "factory gate run (--pr <n> [--head <sha>] [--ledger-out <file.jsonl>] [--state-dir <dir>] [--rerun] [--app <slug>]\n                   | --base <rev> [--head <rev>] [--workflow <name>])\n                   [--repo owner/name] [--isolation docker|local] [--json]";
 
 export const GATE_USAGE = `gate run  Verify a pull request (--pr) or a local git diff (--base).
           In --pr mode: reads .factory/ at the PR's base revision, runs the matched workflow's
@@ -164,22 +194,26 @@ export const GATE_USAGE = `gate run  Verify a pull request (--pr) or a local git
           In either mode, configured Agentrail simulations use AGENTRAIL_API_KEY and workspace
           quota to check the deployed product.
 
-gate run options:
+gate run options (options are rejected, not ignored, when used in the wrong mode):
   --pr <n>              The pull request number (GitHub mode).
   --base <rev>          Base git revision for local verification (no GitHub credentials needed).
   --head <rev>          PR mode: verify only if the PR's head matches this full commit id.
                         Local --base mode: head git revision to verify (default: HEAD).
-  --workflow <name>     Workflow name for local --base mode (default: verify.pull-request).
   --repo owner/name     Default: the origin remote of the repository you are in.
-  --ledger-out <file>   Write the run's ledger entry as JSONL (for \`factory ledger import\`).
-  --state-dir <dir>     Record the run in this event store (the \`factory up\` state directory).
-                        Default: an in-memory store, gone when the command ends.
   --isolation <kind>    docker (default) or local. local runs gate commands on this machine
                         with no isolation: only for trusted code or a throwaway CI machine.
     Set FACTORY_GITLEAKS_PATH to the pinned gitleaks executable for local secret scans.
-  --rerun               Verify a head that was already verified, ignoring cached results.
-  --app <slug>          Which stored GitHub App to use when several are stored.
   --json                Print the result as JSON.
+
+  PR (--pr) mode only:
+    --ledger-out <file>   Write the run's ledger entry as JSONL (for \`factory ledger import\`).
+    --state-dir <dir>     Record the run in this event store (the \`factory up\` state directory).
+                          Default: an in-memory store, gone when the command ends.
+    --rerun               Verify a head that was already verified, ignoring cached results.
+    --app <slug>          Which stored GitHub App to use when several are stored.
+
+  Local (--base) mode only:
+    --workflow <name>     Workflow name (default: verify.pull-request).
 
 gate run exit codes: 0 satisfied, or skipped (not matched, draft, closed, head moved);
 1 a mandatory gate failed; 2 usage or credentials; 3 a gate error, an inconclusive gate,
