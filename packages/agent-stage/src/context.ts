@@ -61,7 +61,7 @@ export function fence(text: string): string {
   let longest = 2;
   for (const match of text.matchAll(/`{3,}/g)) longest = Math.max(longest, match[0].length);
   const ticks = "`".repeat(longest + 1);
-  return `${ticks}text\n${text.replace(/\s+$/, "")}\n${ticks}`;
+  return `${ticks}text\n${text.trimEnd()}\n${ticks}`;
 }
 
 /**

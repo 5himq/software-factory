@@ -38,9 +38,9 @@ export function factoryName(dir: string): string {
   const name = basename(resolve(dir))
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
-    .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
+    .replace(/^[^a-z0-9]+/, "")
     .slice(0, 63)
-    .replace(/[^a-z0-9]+$/, "");
+    .replace(/([a-z0-9])[^a-z0-9]+$/, "$1");
   return name === "" ? "factory" : name;
 }
 

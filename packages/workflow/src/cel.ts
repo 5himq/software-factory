@@ -163,10 +163,9 @@ export function evalCondition(expression: string, scope: CelScope): CelResult<bo
     : { ok: false, error: `expected a bool, got ${typeof result.value}` };
 }
 
-const TEMPLATE = /\{\{([\s\S]*?)\}\}/g;
-
 export function isTemplate(text: string): boolean {
-  return /\{\{[\s\S]*?\}\}/.test(text);
+  const start = text.indexOf("{{");
+  return start !== -1 && text.includes("}}", start + 2);
 }
 
 /**
@@ -178,11 +177,15 @@ export function renderTemplate(text: string, scope: CelScope): CelResult<unknown
   if (whole) return evalCel((whole[1] ?? "").trim(), scope, "any");
   let out = "";
   let last = 0;
-  for (const m of text.matchAll(TEMPLATE)) {
-    const value = evalCel((m[1] ?? "").trim(), scope, "any");
+  while (last < text.length) {
+    const start = text.indexOf("{{", last);
+    if (start === -1) break;
+    const end = text.indexOf("}}", start + 2);
+    if (end === -1) break;
+    const value = evalCel(text.slice(start + 2, end).trim(), scope, "any");
     if (!value.ok) return value;
-    out += text.slice(last, m.index) + String(value.value);
-    last = (m.index ?? 0) + m[0].length;
+    out += text.slice(last, start) + String(value.value);
+    last = end + 2;
   }
   return { ok: true, value: out + text.slice(last) };
 }

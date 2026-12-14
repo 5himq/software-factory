@@ -48,22 +48,31 @@ export type CatalogSkillRef = {
 
 export type FetchedSkill = { skill: SkillRef | CatalogSkillRef; files: SkillFile[] };
 
-const REF = /^(https:\/\/\S+)#([^@\s]+)@([a-f0-9]{40}|[a-f0-9]{64})$/;
+const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 export const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const MAX_SKILL_FILES = 200;
 export const MAX_SKILL_BYTES = 4 * 1024 * 1024;
 
 export function parseSkillRef(ref: string): Step<SkillRef> {
-  const match = REF.exec(ref);
-  if (!match) {
+  const at = ref.lastIndexOf("@");
+  // Leave at least one character in the directory, even when it ends in '#'.
+  const hash = ref.lastIndexOf("#", at - 2);
+  const url = ref.slice(0, hash);
+  const rawDir = ref.slice(hash + 1, at);
+  const commit = ref.slice(at + 1);
+  if (
+    hash < 0 ||
+    !/^https:\/\/\S+$/.test(url) ||
+    !/^[^@\s]+$/.test(rawDir) ||
+    !COMMIT.test(commit)
+  ) {
     return fail(
       "skill_invalid",
       `skill ${ref} is not '<https URL>#<directory>@<full commit>'`,
       false,
     );
   }
-  const [, url, rawDir, commit] = match as unknown as [string, string, string, string];
-  const directory = rawDir.replace(/^\/+|\/+$/g, "");
+  const directory = rawDir.replace(/^\/+/, "").replace(/([^/])\/+$/, "$1");
   const segments = directory.split("/");
   if (!directory || segments.some((s) => s === "" || s === "." || s === "..")) {
     return fail("skill_invalid", `skill ${ref} has an invalid directory`, false);

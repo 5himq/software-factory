@@ -261,7 +261,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
       return jsonError(404, "not_found", "unknown route");
     }
     const provider = seg[1] as Provider;
-    const subPath = (seg[2] ?? "").replace(/\/+$/, "") || "/";
+    const subPath = (seg[2] ?? "").replace(/(^|[^/])\/+$/, "$1") || "/";
 
     const token = clientToken(req.headers, provider);
     if (!token) {
@@ -405,7 +405,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
       record({ ...base, model, status, outcome, streamed, ...charge });
     };
 
-    const target = `${upstream.baseUrl.replace(/\/+$/, "")}${subPath}${url.search}`;
+    const target = `${upstream.baseUrl.replace(/(^|[^/])\/+$/, "$1")}${subPath}${url.search}`;
     let res: Response;
     try {
       // Never follow redirects: a redirect would carry the real key to whatever host it names.

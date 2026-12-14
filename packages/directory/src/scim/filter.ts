@@ -60,7 +60,14 @@ function compileFilter(
 ): Predicate {
   if (filter === undefined) return () => true;
   if (typeof filter !== "string" || filter.length > 8192) fail();
-  const tokens = filter.match(/"(?:[^"\\]|\\.)*"|[()[\]]|[^\s()[\]"]+|"/g) ?? [];
+  const tokens: string[] = [];
+  // A malformed string must fail at its opening quote, without retrying at escaped quotes.
+  const token = /\s+|"(?:[^"\\]|\\.)*"|[()[\]]|[^\s()[\]"]+/y;
+  while (token.lastIndex < filter.length) {
+    const match = token.exec(filter);
+    if (!match) return fail();
+    if (match[0].trim()) tokens.push(match[0]);
+  }
   if (tokens.length > 256) fail();
   let i = 0;
   function accept(s: string) {

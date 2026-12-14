@@ -353,7 +353,13 @@ function opencodeFileChangeKind(toolName: string, metaKind: string | undefined):
 
 function isPermissionDenial(message: string | undefined): boolean {
   if (!message) return false;
-  return /permission.*denied|rejected permission|denied by permission|not permitted/i.test(message);
+  return (
+    /rejected permission|denied by permission|not permitted/i.test(message) ||
+    message.split(/[\r\n\u2028\u2029]/).some((line) => {
+      const permission = line.search(/permission/i);
+      return permission !== -1 && /denied/i.test(line.slice(permission + "permission".length));
+    })
+  );
 }
 
 function opencodeErrorCode(
@@ -367,7 +373,15 @@ function opencodeErrorCode(
   if (statusCode === 429) return "rate_limited";
   if (statusCode !== undefined && statusCode >= 500) return "api_error";
   const m = message.toLowerCase();
-  if (/\b401\b|\b403\b|unauthorized|invalid.*api.?key|authenticat/.test(m)) return "auth_failed";
+  const lines = m.split(/[\r\n\u2028\u2029]/);
+  if (
+    /\b401\b|\b403\b|unauthorized|authenticat/.test(m) ||
+    lines.some((line) => {
+      const invalid = line.indexOf("invalid");
+      return invalid !== -1 && /api.?key/.test(line.slice(invalid + "invalid".length));
+    })
+  )
+    return "auth_failed";
   if (/\b429\b|rate.?limit|quota|usage limit/.test(m)) return "rate_limited";
   if (name === "APIError" || /\b5\d\d\b|overloaded|service unavailable/.test(m)) return "api_error";
   return "harness_error";

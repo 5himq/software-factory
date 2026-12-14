@@ -47,5 +47,5 @@ export function summarize(credentials: AppCredentials): AppSummary {
 
 /** `https://github.com/apps/<slug>/installations/new`, from the app's `html_url`. */
 export function installationUrl(htmlUrl: string): string {
-  return `${htmlUrl.replace(/\/+$/, "")}/installations/new`;
+  return `${htmlUrl.replace(/(^|[^/])\/+$/, "$1")}/installations/new`;
 }

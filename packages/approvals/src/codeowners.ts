@@ -34,7 +34,7 @@ export type CodeOwners = { rules: CodeOwnersRule[]; issues: CodeOwnersIssue[] };
 
 const USER = /^@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)$/;
 const TEAM = /^@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\/[A-Za-z0-9_.-]+)$/;
-const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const EMAIL = /^[^@\s]+@[^@\s][^.@\s]*\.[^@\s]+$/;
 
 /** Splits a line into whitespace-separated fields; `\ ` keeps a space inside a pattern. */
 function fields(line: string): string[] {

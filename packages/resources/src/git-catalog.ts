@@ -56,7 +56,9 @@ export type GitCatalogOptions = GitReaderOptions & {
 };
 
 export function createGitCatalog(options: GitCatalogOptions): ResourceBackend {
-  const root = (options.root ?? ".factory/resources").replace(/^\/+|\/+$/g, "");
+  const root = (options.root ?? ".factory/resources")
+    .replace(/^\/+/, "")
+    .replace(/([^/])\/+$/, "$1");
   const provenance: Provenance = {
     served: "git",
     origin: "git",
