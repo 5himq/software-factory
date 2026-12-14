@@ -15,9 +15,10 @@ export function passwordHash(password: string) {
 export const dummyPasswordHash = `${"0".repeat(32)}.${"0".repeat(128)}`;
 export function matchesPassword(password: string, stored: string) {
   const [salt, hash] = stored.split(".");
-  return (
-    !!salt && !!hash && timingSafeEqual(scryptSync(password, salt, 64), Buffer.from(hash, "hex"))
-  );
+  // timingSafeEqual throws on length mismatch; a malformed stored hash must
+  // be a failed verification, not a 500. Real hashes are 64 bytes (128 hex).
+  if (!salt || !hash || hash.length !== 128) return false;
+  return timingSafeEqual(scryptSync(password, salt, 64), Buffer.from(hash, "hex"));
 }
 export function security() {
   const e = process.env;

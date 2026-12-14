@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createHostedApp } from "../src/index.ts";
+import { dummyPasswordHash, matchesPassword, passwordHash } from "../src/security.ts";
 import { type Fixture, fixture } from "./fixture.ts";
 
 let f: Fixture;
@@ -93,6 +94,22 @@ it("rotates the presented session on login", async () => {
   expect((await c.json<{ user: unknown }>("GET", "/api/hosted/session")).user).toBeNull();
   c.jar.set("sf_hosted_session", second);
   expect((await c.json<{ user: unknown }>("GET", "/api/hosted/session")).user).not.toBeNull();
+});
+it("password verification rejects malformed stored hashes instead of throwing", () => {
+  const real = passwordHash("correct horse battery staple");
+  expect(matchesPassword("correct horse battery staple", real)).toBe(true);
+  expect(matchesPassword("wrong", real)).toBe(false);
+  expect(matchesPassword("correct horse battery staple", dummyPasswordHash)).toBe(false);
+  for (const malformed of [
+    "",
+    "nodot",
+    "abc.def",
+    "abc.",
+    ".def",
+    `${"0".repeat(32)}.${"0".repeat(10)}`,
+  ]) {
+    expect(matchesPassword("anything", malformed)).toBe(false);
+  }
 });
 it("isolates workspaces and enforces member roles", async () => {
   const a = f.client(),
