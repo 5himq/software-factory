@@ -59,6 +59,22 @@ describe("line splitter", () => {
     expect(splitAll(encode(big), [10, 50, 90], 64)).toEqual([OVERSIZED_LINE]);
   });
 
+  it("counts astral characters (surrogate pairs) as 4 UTF-8 bytes", () => {
+    // {"type":"\u{1F642}"} is 15 UTF-8 bytes but 13 UTF-16 code units.
+    const line = '{"type":"\u{1F642}"}';
+    expect(encode(line).length).toBe(15);
+    expect(line.length).toBe(13);
+    expect(splitAll(encode(`${line}\n`), [], 15)).toEqual([line]);
+    expect(splitAll(encode(`${line}\n`), [], 14)).toEqual([OVERSIZED_LINE]);
+    // Fragmented inside the 4-byte sequence, exactly at the limit.
+    const bytes = encode(`${line}\n`);
+    const emojiStart = bytes.indexOf(0xf0);
+    expect(splitAll(bytes, [emojiStart + 1, emojiStart + 2, emojiStart + 3], 15)).toEqual([line]);
+    expect(splitAll(bytes, [emojiStart + 1, emojiStart + 2, emojiStart + 3], 14)).toEqual([
+      OVERSIZED_LINE,
+    ]);
+  });
+
   it("strips CR, keeps a final line without a newline", () => {
     expect(splitAll(encode('{"type":"a"}\r\n{"type":"b"}'), [])).toEqual([
       '{"type":"a"}',
