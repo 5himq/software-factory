@@ -675,7 +675,18 @@ export async function createHostedApp(options: HostedOptions = {}) {
       if (path === "/api/hosted/session" && method === "GET")
         return Response.json(session(s, whoAmI));
       if (p[0] === "auth" && p.length === 2 && method === "POST")
-        return auth(p[1]!, b, s, tx, token, cookie, session, directory);
+        return auth(
+          p[1]!,
+          b,
+          s,
+          tx,
+          token,
+          cookie,
+          session,
+          directory,
+          loginThrottle,
+          clientIp(req, peer),
+        );
       const u = whoAmI.user;
       if (!u) fail(401, "Sign in first");
       if (p[0] !== "workspaces") fail(404, "Unknown route");

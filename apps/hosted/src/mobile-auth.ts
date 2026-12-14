@@ -12,7 +12,7 @@ import type { MobileDeviceTokenStore } from "@agentrail/notify";
 import type { StoreTransaction } from "@agentrail/store";
 import { type Catalog, fail, id, publicUser, type User } from "./model.ts";
 import type { HostedDirectory } from "./scim.ts";
-import { matchesPassword } from "./security.ts";
+import { dummyPasswordHash, matchesPassword } from "./security.ts";
 import { digest } from "./storage.ts";
 
 const accessLifetime = 15 * 60_000;
@@ -20,8 +20,6 @@ const familyLifetime = 30 * 86_400_000;
 const retryGrace = 30_000;
 const MAX_THROTTLE_BUCKETS = 10_000;
 const THROTTLE_LIMIT = 10;
-// Run the same scrypt operation for a missing account as for a registered one.
-const dummyHash = `${"0".repeat(32)}.${"0".repeat(128)}`;
 const nonce = () => randomBytes(32).toString("base64url");
 const unauthorized = () => Response.json({ error: "Invalid credentials" }, { status: 401 });
 
@@ -200,7 +198,7 @@ export function verifyMobileLoginPassword(
 ): VerifiedMobileLogin | undefined {
   const user = users.find((u) => u.email === login.email && u.passwordHash);
   const hash = user?.passwordHash;
-  const ok = matchesPassword(login.password, hash ?? dummyHash);
+  const ok = matchesPassword(login.password, hash ?? dummyPasswordHash);
   return ok && user && hash ? { userId: user.id, passwordHash: hash } : undefined;
 }
 

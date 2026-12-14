@@ -1,4 +1,5 @@
 import type { StoreTransaction } from "@agentrail/store";
+import type { MobileLoginThrottle } from "./mobile-auth.ts";
 import {
   type Catalog,
   choice,
@@ -14,7 +15,13 @@ import {
   type Workspace,
 } from "./model.ts";
 import type { HostedDirectory } from "./scim.ts";
-import { matchesPassword, passwordHash, sessionName, workspaceName } from "./security.ts";
+import {
+  dummyPasswordHash,
+  matchesPassword,
+  passwordHash,
+  sessionName,
+  workspaceName,
+} from "./security.ts";
 import { digest } from "./storage.ts";
 export type Identity = { user?: User; activeId?: string };
 export type Session = (state: Catalog, identity: Identity) => unknown;
@@ -50,6 +57,8 @@ export async function auth(
   cookie: Cookie,
   session: Session,
   directory?: HostedDirectory,
+  throttle?: MobileLoginThrottle,
+  ip?: string,
 ) {
   if (route === "logout") {
     if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
@@ -60,6 +69,10 @@ export async function auth(
   if (route !== "register" && route !== "login") return fail(404, "Unknown auth route");
   const email = emailOf(b),
     password = field(b, "password", 1024);
+  // Web login/register get the same per-email + per-IP throttle as mobile
+  // login (mobile-auth.ts). Without it, an unauthenticated attacker gets
+  // unlimited password guesses, each burning synchronous scrypt CPU.
+  if (throttle && ip && throttle.checkAndCount(email, ip)) fail(429, "Too many attempts");
   let user = state.users.find((u) => u.email === email && u.passwordHash);
   if (route === "register") {
     if (password.length < 8) fail(400, "Password needs at least 8 characters");
@@ -72,12 +85,18 @@ export async function auth(
       passwordHash: passwordHash(password),
     };
     state.users.push(user);
-  } else if (
-    !user?.passwordHash ||
-    !matchesPassword(password, user.passwordHash) ||
-    (directory && !directory.active(user.id))
-  )
-    fail(401, "Invalid credentials");
+  } else {
+    // Always run the scrypt verification — against a dummy hash when the
+    // account is unknown — so account existence is not leaked by timing.
+    const passwordOk = matchesPassword(password, user?.passwordHash ?? dummyPasswordHash);
+    if (!user?.passwordHash || !passwordOk || (directory && !directory.active(user.id)))
+      fail(401, "Invalid credentials");
+  }
+  throttle?.clearEmail(email);
+  // Rotate the session: a login/register burns the presented session record
+  // instead of leaving a possibly fixed or stolen token valid alongside the
+  // fresh one (same revocation as logout).
+  if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
   const nonce = id(),
     active = state.workspaces.find((w) => w.members.some((m) => m.userId === user.id));
   await tx.put(

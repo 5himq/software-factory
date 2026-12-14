@@ -42,6 +42,58 @@ it("requires a signed session and same-origin writes, and revokes sessions at lo
   c.jar.set("sf_hosted_session", `${c.jar.get("sf_hosted_session")!}x`);
   expect((await c.json<{ user: unknown }>("GET", "/api/hosted/session")).user).toBeNull();
 });
+it("throttles repeated web login failures and answers unknown accounts identically", async () => {
+  const c = f.client(),
+    base = "/api/hosted/auth/";
+  await c.register("victim@example.test");
+  // Unknown account: same 401 as a wrong password (dummy-hash verification),
+  // never a 500 or a distinguishable response.
+  expect(
+    (
+      await c.request("POST", `${base}login`, {
+        email: "ghost@example.test",
+        password: "incorrect",
+      })
+    ).status,
+  ).toBe(401);
+  expect(
+    (
+      await c.request("POST", `${base}login`, {
+        email: "victim@example.test",
+        password: "incorrect",
+      })
+    ).status,
+  ).toBe(401);
+  // Repeated failures from one client are throttled with 429.
+  const statuses: number[] = [];
+  for (let i = 0; i < 12; i++) {
+    statuses.push(
+      (
+        await c.request("POST", `${base}login`, {
+          email: "victim@example.test",
+          password: "incorrect",
+        })
+      ).status,
+    );
+  }
+  expect(statuses.slice(0, 6)).toEqual(Array(6).fill(401));
+  expect(statuses).toContain(429);
+  expect(statuses.at(-1)).toBe(429);
+});
+it("rotates the presented session on login", async () => {
+  const c = f.client(),
+    base = "/api/hosted/auth/",
+    params = { email: "owner@example.test", name: "Owner", password: "test-password" };
+  await c.register();
+  const first = c.jar.get("sf_hosted_session")!;
+  await c.json("POST", `${base}login`, params);
+  const second = c.jar.get("sf_hosted_session")!;
+  expect(second).not.toBe(first);
+  c.jar.set("sf_hosted_session", first);
+  expect((await c.json<{ user: unknown }>("GET", "/api/hosted/session")).user).toBeNull();
+  c.jar.set("sf_hosted_session", second);
+  expect((await c.json<{ user: unknown }>("GET", "/api/hosted/session")).user).not.toBeNull();
+});
 it("isolates workspaces and enforces member roles", async () => {
   const a = f.client(),
     b = f.client();

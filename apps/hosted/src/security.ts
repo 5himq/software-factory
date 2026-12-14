@@ -6,6 +6,13 @@ export function passwordHash(password: string) {
   const salt = randomBytes(16).toString("hex");
   return `${salt}.${scryptSync(password, salt, 64).toString("hex")}`;
 }
+/**
+ * Hash of a throwaway password, verified against when an account does not
+ * exist, so unknown-account logins cost the same scrypt work as known ones
+ * and account existence is not leaked by response timing. The salt and hash
+ * are fixed zeros in valid hex lengths; no password matches it in practice.
+ */
+export const dummyPasswordHash = `${"0".repeat(32)}.${"0".repeat(128)}`;
 export function matchesPassword(password: string, stored: string) {
   const [salt, hash] = stored.split(".");
   return (
