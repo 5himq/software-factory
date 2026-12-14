@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { createLineSplitter, parseJsonLine } from "../src/index.ts";
+import { createLineSplitter, OVERSIZED_LINE, parseJsonLine } from "../src/index.ts";
 
 const encode = (s: string) => new TextEncoder().encode(s);
 
@@ -25,6 +25,53 @@ describe("line splitter", () => {
     expect(splitAll(bytes, [arrow + 1, arrow + 2])).toEqual([
       '{"type":"a","t":"héllo → 世界"}',
       '{"type":"b"}',
+    ]);
+  });
+
+  it("enforces the limit in UTF-8 bytes, not UTF-16 code units", () => {
+    // {"type":"\u4e16\u754c"} is 17 UTF-8 bytes but 13 UTF-16 code units.
+    const line = '{"type":"\u4e16\u754c"}';
+    expect(encode(line).length).toBe(17);
+    expect(line.length).toBe(13);
+    expect(splitAll(encode(`${line}\n`), [], 17)).toEqual([line]);
+    expect(splitAll(encode(`${line}\n`), [], 16)).toEqual([OVERSIZED_LINE]);
+    // A limit of 13 must reject what the old code-unit check accepted.
+    expect(splitAll(encode(`${line}\n`), [], 13)).toEqual([OVERSIZED_LINE]);
+    // ASCII at exactly the limit passes; one byte over is dropped once.
+    expect(splitAll(encode('{"type":"a"}\n'), [], 12)).toEqual(['{"type":"a"}']);
+    expect(splitAll(encode('{"type":"a"}\n'), [], 11)).toEqual([OVERSIZED_LINE]);
+  });
+
+  it("byte limit is independent of chunking, including splits inside multibyte characters", () => {
+    const line = '{"type":"\u4e16\u754c"}';
+    const bytes = encode(`${line}\n{"type":"ok"}\n`);
+    const everyByte = [...Array(bytes.length).keys()];
+    expect(splitAll(bytes, everyByte, 17)).toEqual([line, '{"type":"ok"}']);
+    expect(splitAll(bytes, everyByte, 16)).toEqual([OVERSIZED_LINE, '{"type":"ok"}']);
+    expect(splitAll(bytes, [], 16)).toEqual([OVERSIZED_LINE, '{"type":"ok"}']);
+  });
+
+  it("drops an oversized final line without a newline and reports it once", () => {
+    const line = '{"type":"\u4e16\u754c"}';
+    expect(splitAll(encode(line), [], 16)).toEqual([OVERSIZED_LINE]);
+    expect(splitAll(encode(line), [], 17)).toEqual([line]);
+    const big = `{"type":"x","pad":"${"y".repeat(100)}"}`;
+    expect(splitAll(encode(big), [10, 50, 90], 64)).toEqual([OVERSIZED_LINE]);
+  });
+
+  it("counts astral characters (surrogate pairs) as 4 UTF-8 bytes", () => {
+    // {"type":"\u{1F642}"} is 15 UTF-8 bytes but 13 UTF-16 code units.
+    const line = '{"type":"\u{1F642}"}';
+    expect(encode(line).length).toBe(15);
+    expect(line.length).toBe(13);
+    expect(splitAll(encode(`${line}\n`), [], 15)).toEqual([line]);
+    expect(splitAll(encode(`${line}\n`), [], 14)).toEqual([OVERSIZED_LINE]);
+    // Fragmented inside the 4-byte sequence, exactly at the limit.
+    const bytes = encode(`${line}\n`);
+    const emojiStart = bytes.indexOf(0xf0);
+    expect(splitAll(bytes, [emojiStart + 1, emojiStart + 2, emojiStart + 3], 15)).toEqual([line]);
+    expect(splitAll(bytes, [emojiStart + 1, emojiStart + 2, emojiStart + 3], 14)).toEqual([
+      OVERSIZED_LINE,
     ]);
   });
 

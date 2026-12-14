@@ -45,7 +45,12 @@ export { createGeminiDriver, createGeminiMapper, geminiCapabilities } from "./ge
 export type { IsolatedLayout, IsolatedLayoutInput } from "./isolation.ts";
 export { isolatedLayout } from "./isolation.ts";
 export type { LineSplitter, ParsedLine } from "./jsonl.ts";
-export { createLineSplitter, DEFAULT_MAX_LINE_BYTES, parseJsonLine } from "./jsonl.ts";
+export {
+  createLineSplitter,
+  DEFAULT_MAX_LINE_BYTES,
+  OVERSIZED_LINE,
+  parseJsonLine,
+} from "./jsonl.ts";
 export { createLocalProcessRunner } from "./local-runner.ts";
 export type { ClaudeMapperOptions } from "./mappers/claude.ts";
 export { classifyClaudeTool, claudeUsage, createClaudeStreamJsonMapper } from "./mappers/claude.ts";
