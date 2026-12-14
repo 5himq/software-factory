@@ -10,7 +10,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export type StackKind = "node" | "python" | "go" | "unknown";
+export type StackKind = "node" | "python" | "go" | "jvm" | "ruby" | "unknown";
 
 export interface StackCommands {
   /** Installs dependencies. Baked into the runner image, since the sandbox has no network. */
@@ -23,7 +23,7 @@ export interface StackCommands {
 
 export interface Stack {
   kind: StackKind;
-  /** bun, pnpm, yarn, npm; uv, poetry, pdm, pipenv, pip; go. */
+  /** bun, pnpm, yarn, npm; uv, poetry, pdm, pipenv, pip; go; maven, gradle; bundler. */
   packageManager: string | undefined;
   commands: StackCommands;
   /** Path of a devcontainer.json, from the repository top. */
@@ -249,15 +249,68 @@ function detectGo(dir: string, evidence: string[]): Omit<Stack, "devcontainer" |
   };
 }
 
+function detectJvm(dir: string, evidence: string[]): Omit<Stack, "devcontainer" | "alsoFound"> {
+  const has = (file: string) => isFile(join(dir, file));
+  if (has("pom.xml")) {
+    const wrapper = has("mvnw");
+    const mvn = wrapper ? "./mvnw" : "mvn";
+    evidence.push(wrapper ? "pom.xml and mvnw (maven)" : "pom.xml (maven)");
+    return {
+      kind: "jvm",
+      packageManager: "maven",
+      commands: { build: `${mvn} package`, test: `${mvn} test` },
+      failToPass: false,
+      evidence,
+    };
+  }
+  const buildFile = has("build.gradle.kts") ? "build.gradle.kts" : "build.gradle";
+  const wrapper = has("gradlew");
+  const gradle = wrapper ? "./gradlew" : "gradle";
+  evidence.push(wrapper ? `${buildFile} and gradlew (gradle)` : `${buildFile} (gradle)`);
+  return {
+    kind: "jvm",
+    packageManager: "gradle",
+    commands: { build: `${gradle} build`, test: `${gradle} test` },
+    failToPass: false,
+    evidence,
+  };
+}
+
+function detectRuby(dir: string, evidence: string[]): Omit<Stack, "devcontainer" | "alsoFound"> {
+  const has = (file: string) => isFile(join(dir, file));
+  const gemfile = read(join(dir, "Gemfile"));
+  const locked = has("Gemfile.lock");
+  evidence.push(locked ? "Gemfile and Gemfile.lock (bundler)" : "Gemfile (bundler)");
+  const rspec =
+    isDir(join(dir, "spec")) ||
+    has(".rspec") ||
+    /\brspec\b/.test(gemfile) ||
+    /\brspec\b/.test(read(join(dir, "Gemfile.lock")));
+  if (rspec) evidence.push("spec/ or rspec is present");
+  return {
+    kind: "ruby",
+    packageManager: "bundler",
+    commands: {
+      install: locked ? "bundle install --frozen" : "bundle install",
+      test: rspec ? "bundle exec rspec" : "bundle exec rake test",
+    },
+    failToPass: false,
+    evidence,
+  };
+}
+
 const PYTHON_MARKERS = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile"];
+const JVM_MARKERS = ["pom.xml", "build.gradle", "build.gradle.kts"];
 
 /** The stack of the repository at `dir`. A repository with several is read as the first of
- * Node, Python, Go; the others are listed in `alsoFound`. */
+ * Node, Python, Go, JVM, Ruby; the others are listed in `alsoFound`. */
 export function detectStack(dir: string): Stack {
   const found: StackKind[] = [];
   if (isFile(join(dir, "package.json"))) found.push("node");
   if (PYTHON_MARKERS.some((f) => isFile(join(dir, f)))) found.push("python");
   if (isFile(join(dir, "go.mod"))) found.push("go");
+  if (JVM_MARKERS.some((f) => isFile(join(dir, f)))) found.push("jvm");
+  if (isFile(join(dir, "Gemfile"))) found.push("ruby");
 
   const evidence: string[] = [];
   const kind = found[0] ?? "unknown";
@@ -268,15 +321,21 @@ export function detectStack(dir: string): Stack {
         ? detectPython(dir, evidence)
         : kind === "go"
           ? detectGo(dir, evidence)
-          : {
-              kind: "unknown" as const,
-              packageManager: undefined,
-              commands: {},
-              failToPass: false,
-              evidence,
-            };
+          : kind === "jvm"
+            ? detectJvm(dir, evidence)
+            : kind === "ruby"
+              ? detectRuby(dir, evidence)
+              : {
+                  kind: "unknown" as const,
+                  packageManager: undefined,
+                  commands: {},
+                  failToPass: false,
+                  evidence,
+                };
   if (kind === "unknown")
-    evidence.push("no package.json, Python project file or go.mod at the top of the repository");
+    evidence.push(
+      "no package.json, Python project file, go.mod, pom.xml, build.gradle(.kts) or Gemfile at the top of the repository",
+    );
 
   const devcontainer = [".devcontainer/devcontainer.json", ".devcontainer.json"].find((f) =>
     isFile(join(dir, f)),
