@@ -200,9 +200,11 @@ export function decideReview(m: DecisionContext, b: ReviewBody, active: ReviewRe
 
 export function foldReview(s: RunView, e: EventEnvelope) {
   const p = e.payload as ReviewRecord & { key: string; review?: { reviewId: string } };
+  const id = e.type.startsWith("preview.") ? p.review?.reviewId : p.reviewId;
+  if (!id || id === "__proto__" || id === "constructor" || id === "prototype") return;
   if (e.type === "review.queued") {
     s.reviews ??= {};
-    s.reviews[p.reviewId] = {
+    s.reviews[id] = {
       runId: p.runId,
       stage: p.stage,
       requestedBy: p.requestedBy,
@@ -214,10 +216,10 @@ export function foldReview(s: RunView, e: EventEnvelope) {
     };
   }
   if (e.type === "review.queued" || e.type === "review.joined") {
-    s.reviewKeys ??= {};
-    s.reviewKeys[p.key] = p.reviewId;
+    s.reviewKeys = { ...s.reviewKeys, [p.key]: id };
   }
-  const r = s.reviews?.[p.review?.reviewId ?? p.reviewId];
+  if (!s.reviews || !Object.hasOwn(s.reviews, id)) return;
+  const r = s.reviews[id];
   if (!r) return;
   if (e.type === "review.claimed")
     Object.assign(r, {

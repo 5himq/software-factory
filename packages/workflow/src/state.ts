@@ -1023,6 +1023,7 @@ export function reduceRun(
         break;
       }
       const id = p.stage.id;
+      if (id === "__proto__" || id === "constructor" || id === "prototype") break;
       if (p.cause === "gate_failed") {
         s.gateRetries[id] = {
           used: p.retriesUsed,
@@ -1036,7 +1037,7 @@ export function reduceRun(
         };
       } else if (p.cause === "changes_requested") {
         const retries = s.gateRetries[id];
-        if (retries) delete retries.last;
+        if (retries && Object.hasOwn(s.gateRetries, id)) delete retries.last;
         s.pending[id] = {
           feedback: {
             cause: "changes_requested",
@@ -1045,7 +1046,7 @@ export function reduceRun(
         };
       } else if (p.cause === "guidance") {
         const retries = s.gateRetries[id];
-        if (retries) delete retries.last;
+        if (retries && Object.hasOwn(s.gateRetries, id)) delete retries.last;
         s.pending[id] = {
           feedback: {
             cause: "guidance",
@@ -1260,7 +1261,7 @@ export function reduceRun(
         if (e.payload.stoppedAt !== undefined) pass.stoppedAt = e.payload.stoppedAt;
         if (e.payload.outcome === "satisfied") {
           const retries = s.gateRetries[pass.stage.id];
-          if (retries) delete retries.last;
+          if (retries && Object.hasOwn(s.gateRetries, pass.stage.id)) delete retries.last;
         }
       }
       break;
