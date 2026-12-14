@@ -126,18 +126,27 @@ function detectNode(dir: string, evidence: string[]): Omit<Stack, "devcontainer"
   const build = script(["build"]);
   if (build) commands.build = run(build);
 
+  const hasBunLockfile = existsSync(join(dir, "bun.lock")) || existsSync(join(dir, "bun.lockb"));
+  const hasPnpmLockfile = existsSync(join(dir, "pnpm-lock.yaml"));
+  const hasYarnLockfile = existsSync(join(dir, "yarn.lock"));
   const hasNpmLockfile =
     existsSync(join(dir, "package-lock.json")) || existsSync(join(dir, "npm-shrinkwrap.json"));
 
   const install =
     pm === "bun"
-      ? "bun install --frozen-lockfile"
+      ? hasBunLockfile
+        ? "bun install --frozen-lockfile"
+        : undefined
       : pm === "pnpm"
-        ? "pnpm install --frozen-lockfile"
+        ? hasPnpmLockfile
+          ? "pnpm install --frozen-lockfile"
+          : undefined
         : pm === "yarn"
-          ? yarnMajor >= 2
-            ? "yarn install --immutable"
-            : "yarn install --frozen-lockfile"
+          ? hasYarnLockfile
+            ? yarnMajor >= 2
+              ? "yarn install --immutable"
+              : "yarn install --frozen-lockfile"
+            : undefined
           : hasNpmLockfile
             ? "npm ci"
             : undefined;

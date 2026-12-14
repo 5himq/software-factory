@@ -516,6 +516,61 @@ describe("init helpers", () => {
     expect(runner).toContain("npm install --package-lock-only");
     expect(existsSync(join(repo.dir, "package-lock.json"))).toBe(false);
   });
+
+  it("explains lockfile generation when bun, pnpm, or yarn repos have no lockfile and keeps install commands when present", () => {
+    const cases = [
+      {
+        pm: "bun@1.4.5",
+        lockfile: "bun.lock",
+        missingText: "no bun lockfile was found",
+        expectedInstall: "bun install --frozen-lockfile",
+      },
+      {
+        pm: "pnpm@9.0.0",
+        lockfile: "pnpm-lock.yaml",
+        missingText: "no pnpm lockfile was found",
+        expectedInstall: "pnpm install --frozen-lockfile",
+      },
+      {
+        pm: "yarn@1.22.22",
+        lockfile: "yarn.lock",
+        missingText: "no yarn lockfile was found",
+        expectedInstall: "yarn install --frozen-lockfile",
+      },
+      {
+        pm: "yarn@4.5.0",
+        lockfile: "yarn.lock",
+        missingText: "no yarn lockfile was found",
+        expectedInstall: "yarn install --immutable",
+      },
+    ];
+
+    for (const c of cases) {
+      const noLock = repoOf({ "package.json": JSON.stringify({ packageManager: c.pm }) });
+      const outNoLock = run(["init", noLock.dir, "--verify-only", "--no-editor"], {
+        cwd: noLock.dir,
+        remoteUrl: NO_REMOTE,
+      });
+      expect(outNoLock.code).toBe(0);
+      const runnerNoLock = read(noLock, ".factory/runners/default.yaml");
+      expect(runnerNoLock).toContain(c.missingText);
+      expect(runnerNoLock).toContain(c.lockfile);
+      expect(runnerNoLock).toContain(c.expectedInstall);
+
+      const withLock = repoOf({
+        "package.json": JSON.stringify({ packageManager: c.pm }),
+        [c.lockfile]: "",
+      });
+      const outWithLock = run(["init", withLock.dir, "--verify-only", "--no-editor"], {
+        cwd: withLock.dir,
+        remoteUrl: NO_REMOTE,
+      });
+      expect(outWithLock.code).toBe(0);
+      const runnerWithLock = read(withLock, ".factory/runners/default.yaml");
+      expect(runnerWithLock).not.toContain(c.missingText);
+      expect(runnerWithLock).toContain(`(\`${c.expectedInstall}\`)`);
+    }
+  });
 });
 
 describe("Agentrail setup", () => {

@@ -335,6 +335,30 @@ export function runnerImage(input: InitInput): { image: string; placeholder: boo
     : { image: `${input.name}-factory-runner:latest`, placeholder: true };
 }
 
+function missingNodeLockfileNote(stack: Stack): string | undefined {
+  if (stack.kind !== "node" || stack.commands.install) return undefined;
+  switch (stack.packageManager) {
+    case "npm":
+      return "no npm lockfile was found; run `npm install --package-lock-only` and commit `package-lock.json` before building the image, then install with `npm ci`";
+    case "bun":
+      return "no bun lockfile was found; run `bun install --lockfile-only` and commit `bun.lock` before building the image, then install with `bun install --frozen-lockfile`";
+    case "pnpm":
+      return "no pnpm lockfile was found; run `pnpm install --lockfile-only` and commit `pnpm-lock.yaml` before building the image, then install with `pnpm install --frozen-lockfile`";
+    case "yarn": {
+      const yarnMatch = stack.evidence
+        .map((line) => /packageManager:\s*yarn@(\d+)/.exec(line))
+        .find((m) => m !== null);
+      const yarnInstall =
+        yarnMatch && Number(yarnMatch[1]) >= 2
+          ? "yarn install --immutable"
+          : "yarn install --frozen-lockfile";
+      return `no yarn lockfile was found; generate and commit \`yarn.lock\` before building the image, then install with \`${yarnInstall}\``;
+    }
+    default:
+      return undefined;
+  }
+}
+
 function runnerYaml(input: InitInput): string {
   const { stack } = input;
   const commands = (["build", "test", "lint", "typecheck"] as const).flatMap((name) => {
@@ -359,10 +383,9 @@ ${commands.join("\n")}`
   #   verify_commands: { test: "make test" }
   # then add a \`command\` gate that runs \`{{ runner.verify_commands.test }}\` (see the README).`;
   const found = stack.evidence.map((e) => `#   ${e}`).join("\n");
-  const npmNoLock =
-    stack.kind === "node" && stack.packageManager === "npm" && !stack.commands.install;
-  const installed = npmNoLock
-    ? "the installed dependencies (no npm lockfile was found; run `npm install --package-lock-only` and commit `package-lock.json` before building the image, then install with `npm ci`)"
+  const missingLockfile = missingNodeLockfileNote(stack);
+  const installed = missingLockfile
+    ? `the installed dependencies (${missingLockfile})`
     : `the installed dependencies${stack.commands.install ? ` (\`${stack.commands.install}\`)` : ""}`;
   const needs = input.verifyOnly
     ? `# The sandbox has no network and no credentials. So the image must already hold the toolchain,

@@ -69,6 +69,7 @@ describe("detectStack", () => {
     expect(yarn4.commands.install).toBe("yarn install --immutable");
     const declared = detect({
       "package.json": JSON.stringify({ packageManager: "yarn@4.5.0", scripts: { test: "jest" } }),
+      "yarn.lock": "",
     });
     expect(declared.commands.install).toBe("yarn install --immutable");
   });
@@ -171,5 +172,61 @@ describe("detectStack", () => {
 
     const shrinkwrap = detect({ "package.json": "{}", "npm-shrinkwrap.json": "{}" });
     expect(shrinkwrap.commands.install).toBe("npm ci");
+  });
+
+  it("leaves install unset for bun, pnpm, and yarn repos without their lockfile", () => {
+    const scripts = { test: "vitest run", lint: "eslint .", typecheck: "tsc --noEmit" };
+
+    const bunNoLock = detect({
+      "package.json": JSON.stringify({ packageManager: "bun@1.4.5", scripts }),
+    });
+    expect(bunNoLock.packageManager).toBe("bun");
+    expect(bunNoLock.commands.install).toBeUndefined();
+    expect(bunNoLock.commands.test).toBe("bun run test");
+    expect(bunNoLock.commands.lint).toBe("bun run lint");
+    expect(bunNoLock.commands.typecheck).toBe("bun run typecheck");
+
+    const bunBinaryLock = detect({
+      "package.json": JSON.stringify({ packageManager: "bun@1.4.5", scripts }),
+      "bun.lockb": "",
+    });
+    expect(bunBinaryLock.commands.install).toBe("bun install --frozen-lockfile");
+
+    const pnpmNoLock = detect({
+      "package.json": JSON.stringify({ packageManager: "pnpm@9.0.0", scripts }),
+    });
+    expect(pnpmNoLock.packageManager).toBe("pnpm");
+    expect(pnpmNoLock.commands.install).toBeUndefined();
+    expect(pnpmNoLock.commands.test).toBe("pnpm run test");
+    expect(pnpmNoLock.commands.lint).toBe("pnpm run lint");
+    expect(pnpmNoLock.commands.typecheck).toBe("pnpm run typecheck");
+
+    const pnpmWithLock = detect({
+      "package.json": JSON.stringify({ packageManager: "pnpm@9.0.0", scripts }),
+      "pnpm-lock.yaml": "",
+    });
+    expect(pnpmWithLock.commands.install).toBe("pnpm install --frozen-lockfile");
+
+    const yarn1NoLock = detect({
+      "package.json": JSON.stringify({ packageManager: "yarn@1.22.22", scripts }),
+    });
+    expect(yarn1NoLock.packageManager).toBe("yarn");
+    expect(yarn1NoLock.commands.install).toBeUndefined();
+    expect(yarn1NoLock.commands.test).toBe("yarn run test");
+
+    const yarn1WithLock = detect({
+      "package.json": JSON.stringify({ packageManager: "yarn@1.22.22", scripts }),
+      "yarn.lock": "",
+    });
+    expect(yarn1WithLock.commands.install).toBe("yarn install --frozen-lockfile");
+
+    const yarn4NoLock = detect({
+      "package.json": JSON.stringify({ packageManager: "yarn@4.5.0", scripts }),
+    });
+    expect(yarn4NoLock.packageManager).toBe("yarn");
+    expect(yarn4NoLock.commands.install).toBeUndefined();
+    expect(yarn4NoLock.commands.test).toBe("yarn run test");
+    expect(yarn4NoLock.commands.lint).toBe("yarn run lint");
+    expect(yarn4NoLock.commands.typecheck).toBe("yarn run typecheck");
   });
 });
