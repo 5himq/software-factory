@@ -1,0 +1,36 @@
+# Offline dependency vulnerability and secret scan with Trivy. Any HIGH or CRITICAL finding fails.
+#
+# The verifier has no network, so the runner image must already contain Trivy and its database:
+#
+#   FROM aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 AS trivy
+#   RUN trivy fs --download-db-only --cache-dir /opt/trivy
+#
+#   FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+#   RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+#   COPY --from=trivy /usr/local/bin/trivy /usr/local/bin/trivy
+#   COPY --from=trivy --chmod=a+rX /opt/trivy /opt/trivy
+#
+# Declare that image in runners/<name>.yaml and add `runner: <name>` to the spec below, or copy
+# Trivy into the stage's own runner image. Rebuild it on a schedule with `docker build --no-cache`:
+# the gate only knows the vulnerabilities that were in the database when the image was built.
+# Scanning .jar files also needs Trivy's Java database (`--download-java-db-only`).
+#
+# Trivy scans the whole checkout, not only the change, so it also reports vulnerabilities the
+# base already has.
+apiVersion: factory/v1beta1
+kind: Gate
+metadata:
+  name: trivy
+  description: Known vulnerabilities and secrets, checked against a database in the verifier image.
+spec:
+  kind: command
+  # The empty --config, --ignorefile and --secret-config stop a change from switching off its own
+  # scan by adding trivy.yaml, .trivyignore or trivy-secret.yaml.
+  run: >-
+    trivy fs --cache-dir /opt/trivy --offline-scan --skip-db-update --skip-java-db-update
+    --skip-version-check --disable-telemetry --no-progress
+    --config "" --ignorefile "" --secret-config ""
+    --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 .
+  timeout: 10m
+  # Waivable with a written reason: a new advisory can fail a change that didn't cause it.
+  enforcement: soft_mandatory

@@ -21,7 +21,7 @@ describe("factory validate examples", () => {
   it("reads every YAML file: config, the overlay, pools, events and read models", () => {
     const out = run(["validate", examples, "--json"], { cwd: examples });
     const { files } = JSON.parse(out.stdout) as ValidationReport;
-    expect(files).toHaveLength(37);
+    expect(files).toHaveLength(38);
     expect(files).toEqual(
       expect.arrayContaining([
         "examples/factory.yaml",
