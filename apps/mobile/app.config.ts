@@ -46,6 +46,7 @@ const INK_NAVY = "#050D24";
 const config: ExpoConfig = {
   name: "AgentRail Factory",
   slug: "agentrail-factory",
+  owner: "agentrail",
   version: "0.2.0",
   platforms: ["ios", "android"],
   scheme: MOBILE_URL_SCHEME,
@@ -101,7 +102,11 @@ const config: ExpoConfig = {
     "expo-secure-store",
     ["expo-notifications", { icon: "./assets/notification-icon.png", color: INK_NAVY }],
   ],
-  extra: { appEnvironment, serverOrigin: serverOrigin.origin },
+  extra: {
+    appEnvironment,
+    serverOrigin: serverOrigin.origin,
+    eas: { projectId: "68900550-5f37-4509-850a-94411a527534" },
+  },
 };
 
 export default config;
