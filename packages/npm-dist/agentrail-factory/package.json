@@ -1,7 +1,27 @@
 {
   "name": "agentrail-factory",
   "version": "0.0.0",
-  "description": "Software Factory CLI and runner",
+  "description": "Open-source, local-first software factory CLI for AI coding agents — zero-credential sandboxes, offline verification gates, and exact-commit human approvals",
+  "homepage": "https://factory.agentrail.co/",
+  "bugs": {
+    "url": "https://github.com/agentrail-co/software-factory/issues"
+  },
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "coding-agent",
+    "software-factory",
+    "devsecops",
+    "sandbox",
+    "verification",
+    "code-review",
+    "github-actions",
+    "local-first",
+    "mcp",
+    "cli"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

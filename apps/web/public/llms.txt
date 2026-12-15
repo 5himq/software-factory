@@ -1,0 +1,25 @@
+# AgentRail Software Factory
+
+> Open-source, local-first software factory for AI coding agents — sandboxed runs with zero write credentials, offline deterministic verification gates, team governance, and exact-commit human approvals.
+
+Software Factory runs Claude Code, OpenAI Codex, Gemini CLI, OpenCode, Pi, and ACP agents inside isolated sandboxes that hold zero GitHub tokens, SSH keys, or upstream LLM API keys (the Rule of Two). Every proposed commit is re-checked out in a fresh offline (`--network=none`) verifier container, and a human approves the exact plan or commit SHA before an isolated effector opens or merges the pull request.
+
+## Core Capabilities
+
+- **Rule-of-Two Security:** Agent sandboxes hold zero write credentials; deny-by-default egress via scoped model, git, and MCP proxies; verified by an automated Docker red-team suite.
+- **Verify-Only PR Gates (Zero Lock-In):** Run offline deterministic gates and publish evidence cards on PRs opened by any agent or human via `factory gate run` or the GitHub Action (`action/action.yml`).
+- **Exact-SHA Human Approvals:** Multi-channel approvals (Web UI, GitHub Reviews, Slack, mobile) with CODEOWNERS, separation of duties (`exclude: [agent, last_pusher]`), and automatic invalidation on new commits.
+- **Local-First to Team to Self-Hosted:** Runs locally with SQLite (`factory up --demo`), across a team over Tailscale/Headscale, or self-hosted with Postgres RLS (`apps/hosted`).
+
+## Links & Documentation
+
+- [GitHub Repository](https://github.com/agentrail-co/software-factory): Source code, issues, releases, and examples
+- [Hosted App](https://factory.agentrail.co/): AgentRail Software Factory web application
+- [Documentation Index](https://github.com/agentrail-co/software-factory/blob/main/docs/README.md): Full guide catalog
+- [Solo Quickstart](https://github.com/agentrail-co/software-factory/blob/main/docs/quickstart.md): Set up `factory init`, Docker verifier/agent images, and your first live agent PR
+- [Team Quickstart](https://github.com/agentrail-co/software-factory/blob/main/docs/team-quickstart.md): Coordinator + workers over Tailscale/Headscale, directory, policies, Slack/Linear/Sentry/PagerDuty intake
+- [Security Model (Rule of Two)](https://github.com/agentrail-co/software-factory/blob/main/docs/security-model.md): Trust boundaries, credential isolation, offline verifier, and red-team suite
+- [Verify-Only Mode & GitHub Action](https://github.com/agentrail-co/software-factory/blob/main/action/README.md): Drop-in offline PR verification gates
+- [Approvals](https://github.com/agentrail-co/software-factory/blob/main/docs/approvals.md): Exact-artifact binding, CODEOWNERS, and separation of duties
+- [Moving from Symphony, Attractor, or Custom Loops](https://github.com/agentrail-co/software-factory/blob/main/docs/from-symphony.md): Concept mapping and migration guide
+- [Release & Install Channels](https://github.com/agentrail-co/software-factory/blob/main/docs/release.md): Standalone binaries, shell/PowerShell installers, npm, Homebrew, Winget, and GHCR runner images
