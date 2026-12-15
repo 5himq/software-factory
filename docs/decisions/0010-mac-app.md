@@ -105,7 +105,7 @@ It fits the stack rule (TypeScript, Bun main process, no Rust), and it is a thir
 - The Keychain store for the GitHub App's secrets (`security -i` on stdin) and `factory up --ready-json`/`--parent-pid` (the two Consequences below) are built, and `factory` uses the Keychain on macOS.
 - Conditions 2, 5 and 6 are open: 2 needs the owner's Developer ID.
 
-**Progress (2026-12-15).** Condition 2 takes its fallback. A dry run of Electrobun's `codesign` signed the nested `bun` as `bun-<hash>`, the state in which macOS refused notifications, so `scripts/build.ts` signs the extracted app itself, has Apple notarize our own DMG and staples it (`scripts/sign.ts`, formerly `sign-adhoc.ts`). It stays open until a real Developer ID build passes Gatekeeper and posts a notification.
+**Progress (2026-12-15).** Condition 2 takes its fallback. A dry run of Electrobun's `codesign` signed the nested `bun` as `bun-<hash>`, the state in which macOS refused notifications, so `scripts/build.ts` signs the extracted app itself, has Apple notarize our own DMG and staples it (`scripts/sign.ts`, formerly `sign-adhoc.ts`). The first Developer ID build was notarized with no issues, and Gatekeeper accepted a quarantined copy of the DMG and the app inside. It stays open until that build posts a notification and a click opens the run.
 
 ## Consequences
 

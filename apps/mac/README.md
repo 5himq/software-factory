@@ -130,7 +130,7 @@ bun run --cwd apps/mac spike:measure    # bundle size, cold/warm start, idle mem
 
 ## Known limits (see ADR-0010)
 
-- A Developer ID build is signed and notarized by `scripts/sign.ts`; that path has not yet been run with a real certificate. The updater is off (`updateAuthority: "none"`).
+- A Developer ID build is signed and notarized by `scripts/sign.ts` (first notarized build: 2026-12-15, accepted by Gatekeeper). The updater is off (`updateAuthority: "none"`).
 - Electrobun has no notification-click event. The FFI delegate can tell *that* a notification was clicked but not *which*, so the app keeps one notification at a time. A real click has not been made on this Mac (no Accessibility access to click); a Bun test sends the delegate the click message the way macOS does. No banner shows while the app is frontmost (that delegate method must answer synchronously, which a thread-safe FFI callback can't).
 - Launch at login is code only until the app is signed.
 - The GitHub App's secrets go to the Keychain on macOS once `factory` uses `platformCredentialStore` from `@agentrail/github-app` (the app runs the same `factory`).
