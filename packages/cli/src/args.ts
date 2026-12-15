@@ -34,6 +34,12 @@ import {
 } from "./gate-args.ts";
 import { APP_USAGE } from "./github-app.ts";
 import {
+  IMPORT_SYMPHONY_USAGE,
+  IMPORT_SYMPHONY_USAGE_LINE,
+  type ImportSymphonyArgs,
+  parseImportSymphonyArgs,
+} from "./import-symphony-args.ts";
+import {
   INIT_USAGE,
   INIT_USAGE_LINE,
   type InitArgs,
@@ -117,6 +123,7 @@ import {
 export type Parsed =
   | { command: "export"; args: ExportArgs }
   | { command: "import"; args: ImportArgs }
+  | { command: "import-symphony"; args: ImportSymphonyArgs }
   | { command: "apply"; args: ApplyArgs }
   | { command: "pack"; args: PackArgs }
   | { command: "mcp-session"; args: McpSessionArgs }
@@ -326,6 +333,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
       ? { command: "init", args: init.args }
       : { command: "error", message: init.message };
   }
+  if (command === "import-symphony") {
+    const symphony = parseImportSymphonyArgs(args);
+    if (symphony === "help") return { command: "help" };
+    return symphony.ok
+      ? { command, args: symphony.args }
+      : { command: "error", message: symphony.message };
+  }
   if (command === "baseline") {
     const baseline = parseBaselineArgs(args);
     if (baseline === "help") return { command: "help" };
@@ -426,6 +440,7 @@ Usage:
   ${BACKUP_USAGE}
   ${NODE_USAGE}
   ${INIT_USAGE_LINE}
+  ${IMPORT_SYMPHONY_USAGE_LINE}
   ${BASELINE_USAGE_LINE}
   ${PLAN_USAGE_LINE}
   ${EXPLAIN_USAGE_LINE}
@@ -489,6 +504,7 @@ validate exit code: 0 when there are no errors (warnings never fail the run), 1 
 errors, 2 when the command line is wrong.
 
 ${INIT_USAGE}
+${IMPORT_SYMPHONY_USAGE}
 ${BASELINE_USAGE}
 ${PLAN_USAGE}
 ${EXPLAIN_USAGE}

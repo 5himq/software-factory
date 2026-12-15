@@ -8,6 +8,7 @@ import { CHANGE_GROUP_USAGE } from "./change-group.ts";
 import { defaultSeams } from "./defaults.ts";
 import { findingsCommand } from "./findings.ts";
 import { formatHuman, formatJson } from "./format.ts";
+import { importSymphony } from "./import-symphony.ts";
 import { init, initAsync } from "./init.ts";
 import type { StoreRuntime } from "./ledger.ts";
 import { loginCommand } from "./login.ts";
@@ -103,6 +104,7 @@ export function run(argv: readonly string[], io: Io): Outcome {
       const code = parsed.command === "init" ? init(parsed.args, rt) : schemas(parsed.args, rt);
       return { code, stdout, stderr };
     }
+    case "import-symphony":
     case "baseline":
     case "pack":
     case "apply":
@@ -251,6 +253,8 @@ export async function runAsync(argv: readonly string[], io: AsyncIo): Promise<Ou
     }
     case "init":
       return { code: await initAsync(parsed.args, rt), stdout, stderr };
+    case "import-symphony":
+      return { code: await importSymphony(parsed.args, rt), stdout, stderr };
     case "baseline":
       return { code: await baselineCommand(parsed.args, rt), stdout, stderr };
     case "simulate":
