@@ -16,13 +16,8 @@ export function formatHuman(report: ValidationReport): string {
     const code = p.keyword === undefined ? p.code : `${p.code}:${p.keyword}`;
     lines.push(`${location(p)}  ${p.severity}  ${p.message}  [${code}]`);
 
-    const hint =
-      p.code === "no-factory-dir" && p.message.startsWith("no .factory directory found in ")
-        ? "Run `factory init <target>` for the same existing directory passed to `factory validate`."
-        : p.hint;
-
-    if (hint?.trim()) {
-      lines.push(`  ${hint}`);
+    if (p.hint?.trim()) {
+      lines.push(`  ${p.hint}`);
     }
   }
   if (report.problems.length > 0) lines.push("");
