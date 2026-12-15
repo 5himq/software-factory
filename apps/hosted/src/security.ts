@@ -6,11 +6,23 @@ export function passwordHash(password: string) {
   const salt = randomBytes(16).toString("hex");
   return `${salt}.${scryptSync(password, salt, 64).toString("hex")}`;
 }
+/**
+ * Hash of a throwaway password, verified against when an account does not
+ * exist, so unknown-account logins cost the same scrypt work as known ones
+ * and account existence is not leaked by response timing. The salt and hash
+ * are fixed zeros in valid hex lengths; no password matches it in practice.
+ */
+export const dummyPasswordHash = `${"0".repeat(32)}.${"0".repeat(128)}`;
 export function matchesPassword(password: string, stored: string) {
   const [salt, hash] = stored.split(".");
-  return (
-    !!salt && !!hash && timingSafeEqual(scryptSync(password, salt, 64), Buffer.from(hash, "hex"))
-  );
+  // timingSafeEqual throws on length mismatch; a malformed stored hash must
+  // be a failed verification, not a 500. Real hashes are 64 bytes (128 hex):
+  // length alone is not enough, since Buffer.from(hash, "hex") stops at the
+  // first non-hex character and can decode a 128-char string to <64 bytes.
+  if (!salt || !hash || !/^[0-9a-f]{128}$/i.test(hash)) return false;
+  const expected = Buffer.from(hash, "hex");
+  if (expected.length !== 64) return false;
+  return timingSafeEqual(scryptSync(password, salt, 64), expected);
 }
 export function security() {
   const e = process.env;
