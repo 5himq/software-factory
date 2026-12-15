@@ -320,17 +320,11 @@ export async function viewerRights(team: TeamOptions, caller: Caller | undefined
   return { restricted: current.view.can(current.actor, "read_restricted") };
 }
 
-/** Recheck the session and the live directory on every disclosure, including cached reads. */
-export function eventAccess(
-  team: TeamOptions,
-  caller: Caller | undefined,
-  sessionValid: () => boolean,
+/** Recheck caller rights on every disclosure, including cached reads and SSE streams. */
+export function eventAccessFromRights(
+  rights: () => MaybeAsync<{ restricted: boolean } | null>,
   restricted?: (event: FactoryEvent) => boolean,
 ) {
-  async function rights() {
-    if (caller?.via === "owner_session" && !sessionValid()) return null;
-    return viewerRights(team, caller);
-  }
   return {
     mayRead: async () => Boolean(await rights()),
     async visible(event: FactoryEvent) {
@@ -354,4 +348,17 @@ export function eventAccess(
       return discloseEvent(event, eventDisclosure, now.restricted) as FactoryEvent | undefined;
     },
   };
+}
+
+/** Recheck the session and the live directory on every disclosure, including cached reads. */
+export function eventAccess(
+  team: TeamOptions,
+  caller: Caller | undefined,
+  sessionValid: () => boolean,
+  restricted?: (event: FactoryEvent) => boolean,
+) {
+  return eventAccessFromRights(async () => {
+    if (caller?.via === "owner_session" && !sessionValid()) return null;
+    return viewerRights(team, caller);
+  }, restricted);
 }

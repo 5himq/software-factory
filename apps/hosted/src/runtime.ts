@@ -6,11 +6,14 @@ import { coordinator } from "./coordinator.ts";
 import { workflows } from "./events.ts";
 import { type Mode, pooledExecutor, simulatedExecutor } from "./executor.ts";
 import type { HostedOptions } from "./index.ts";
-import type { User, Workspace } from "./model.ts";
+import type { Role, User, Workspace } from "./model.ts";
 import { globalPolicyStore, reconcileHosted } from "./phase5-governance.ts";
 import { hostedSinks } from "./placement.ts";
 import { nativeExecutor } from "./runners.ts";
 import type { openStorage } from "./storage.ts";
+
+const RESTRICTED_ROLES: ReadonlySet<Role> = new Set(["owner", "admin", "maintainer"]);
+
 export async function runtime(
   w: Workspace,
   storage: Awaited<ReturnType<typeof openStorage>>,
@@ -117,6 +120,12 @@ export async function runtime(
             port: () => 7347,
             source,
             me: { kind: "user", id: u.id, displayName: u.name },
+            readRights: async () => {
+              const current = await getWorkspace();
+              const member = current.members.find((m) => m.userId === u.id);
+              if (!member || (directory && !directory.active(u.id))) return null;
+              return { restricted: RESTRICTED_ROLES.has(member.role) };
+            },
             blobs,
             coordinator: worker.api,
             workflows: () => workflows,

@@ -1,7 +1,8 @@
+import type { RunDetailResponse } from "@agentrail/contracts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createHostedApp } from "../src/index.ts";
 import { dummyPasswordHash, matchesPassword, passwordHash } from "../src/security.ts";
-import { type Fixture, fixture } from "./fixture.ts";
+import { type Fixture, fixture, model, repo } from "./fixture.ts";
 
 let f: Fixture;
 beforeEach(async () => {
@@ -209,4 +210,39 @@ it("honors explicit SQLite selection and requires restricted Postgres URLs", asy
       else process.env[key] = value;
     }
   }
+});
+
+it("withholds restricted transcripts and blobs from viewers in hosted forwarding", async () => {
+  const owner = f.client(),
+    viewer = f.client();
+  await owner.register();
+  const w = await owner.workspace(),
+    root = `/api/hosted/workspaces/${w.id}`;
+  await viewer.register("v@example.test");
+  await owner.json("POST", `${root}/members`, { email: "v@example.test", role: "viewer" }, 201);
+  await viewer.json("POST", `${root}/select`, {});
+  await owner.json("PUT", `${root}/model-keys`, model);
+  await owner.json("POST", `${root}/repos`, repo, 201);
+  const { runId } = await owner.json<{ runId: string }>(
+    "POST",
+    "/api/v0/work-items",
+    { title: "Check restricted content", workflow: "dev.issue-to-pr", repo: repo.fullName },
+    202,
+  );
+  let ownerDetail: RunDetailResponse | undefined;
+  for (let i = 0; i < 150; i++) {
+    const r = await owner.json<RunDetailResponse>("GET", `/api/v0/runs/${runId}`);
+    if (r.run.status === "awaiting_approval") {
+      ownerDetail = r;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  expect(ownerDetail).toBeDefined();
+  const transcriptHash = ownerDetail!.transcripts?.[0]?.hash;
+  expect(transcriptHash).toBeTruthy();
+  expect((await owner.request("GET", `/api/v0/blobs/${transcriptHash}`)).status).toBe(200);
+  const viewerDetail = await viewer.json<RunDetailResponse>("GET", `/api/v0/runs/${runId}`);
+  expect(viewerDetail.transcripts ?? []).toEqual([]);
+  expect((await viewer.request("GET", `/api/v0/blobs/${transcriptHash}`)).status).toBe(404);
 });

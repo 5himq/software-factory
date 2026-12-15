@@ -79,6 +79,7 @@ import {
   denied,
   directoryResponse,
   eventAccess,
+  eventAccessFromRights,
   type Listener,
   loginSessions,
   meResponse,
@@ -102,6 +103,12 @@ export interface AppOptions {
   actionChannel?: ApprovalChannel;
   changeGroups?: ChangeGroupRoutesOptions;
   team?: TeamOptions;
+  /**
+   * Optional restricted-content read-rights check when an outer host (such as `apps/hosted`)
+   * performs authentication and role resolution instead of `team`. Returns `null` if access
+   * has been revoked, or `{ restricted }` for whether restricted runs/events/blobs are visible.
+   */
+  readRights?: () => { restricted: boolean } | null | Promise<{ restricted: boolean } | null>;
   /** Sample team data for the local, read-only demo. */
   demo?: DemoTeam;
   sso?: SsoOptions;
@@ -315,10 +322,26 @@ export function createApp(options: AppOptions) {
     );
   }
 
+  const enforceReadRights = Boolean(team || options.readRights);
+  async function readRights(c: Context<ServerEnv>): Promise<{ restricted: boolean } | null> {
+    if (team) return viewerRights(team, c.get("caller"));
+    if (options.readRights) return options.readRights();
+    return { restricted: true };
+  }
+
   function accessFor(c: Context<ServerEnv>) {
-    if (!team) return;
-    const cookie = c.req.header("cookie") ?? "";
-    return eventAccess(team, c.get("caller"), () => sessions.valid(cookie), source.restrictedEvent);
+    if (team) {
+      const cookie = c.req.header("cookie") ?? "";
+      return eventAccess(
+        team,
+        c.get("caller"),
+        () => sessions.valid(cookie),
+        source.restrictedEvent,
+      );
+    }
+    if (options.readRights)
+      return eventAccessFromRights(options.readRights, source.restrictedEvent);
+    return;
   }
 
   app.use("*", async (c, next) => {
@@ -646,13 +669,13 @@ export function createApp(options: AppOptions) {
   });
 
   app.get(API_ROUTES.runs, async (c) => {
-    if (team && !(await viewerRights(team, c.get("caller")))) return denied(c, "unauthenticated");
+    if (enforceReadRights && !(await readRights(c))) return denied(c, "unauthenticated");
     const [head, body]: [EventId | undefined, RunsResponse] = await Promise.all([
       source.head(),
       source.listRuns(),
     ]);
     if (head) c.header(HEAD_HEADER, head);
-    if (team) {
+    if (enforceReadRights) {
       const publicRuns = [];
       for (const run of body)
         if (
@@ -660,7 +683,7 @@ export function createApp(options: AppOptions) {
           !((await source.restrictedRun?.(run.id)) ?? true)
         )
           publicRuns.push(run);
-      const rights = await viewerRights(team, c.get("caller"));
+      const rights = await readRights(c);
       if (!rights) return denied(c, "unauthenticated");
       return c.json(rights.restricted ? body : publicRuns);
     }
@@ -668,7 +691,7 @@ export function createApp(options: AppOptions) {
   });
 
   app.get(API_ROUTES.run, async (c) => {
-    if (team && !(await viewerRights(team, c.get("caller")))) return denied(c, "unauthenticated");
+    if (enforceReadRights && !(await readRights(c))) return denied(c, "unauthenticated");
     const id = c.req.param("id");
     const [head, body]: [EventId | undefined, RunDetailResponse | undefined] = await Promise.all([
       source.head(),
@@ -679,10 +702,14 @@ export function createApp(options: AppOptions) {
     const access = accessFor(c);
     if (access) {
       const events = [];
+      let disclosedRestricted = false;
       for (const event of body.events) {
         const shown = await access.disclose(event);
         if (shown === null) return denied(c, "unauthenticated");
-        if (shown) events.push(approverRunEvent(shown));
+        if (shown) {
+          if (source.restrictedEvent?.(event)) disclosedRestricted = true;
+          events.push(approverRunEvent(shown));
+        }
       }
       const who = c.get("caller");
       const sandbox =
@@ -690,7 +717,7 @@ export function createApp(options: AppOptions) {
         !team?.replica &&
         who.actor.kind === "user" &&
         (await options.wave4?.sandbox?.(id, { actor: who.actor, proof: who.proof }));
-      const rights = team && (await viewerRights(team, who));
+      const rights = await readRights(c);
       if (!rights) return denied(c, "unauthenticated");
       const artifacts = [...(body.artifacts ?? [])];
       const transcripts = [...(body.transcripts ?? [])];
@@ -706,8 +733,8 @@ export function createApp(options: AppOptions) {
           const h = event.payload;
           if (!validRestrictedArtifact(h) || h.kind === "harness/resume") continue;
           const allowed = async () =>
-            !!team &&
-            !!(await viewerRights(team, who))?.restricted &&
+            enforceReadRights &&
+            !!(await readRights(c))?.restricted &&
             (await source.blobAvailability?.(h.blob.sha256, true, event.id))?.state === "live" &&
             (await source.blobAvailability?.(h.manifestBlob.sha256, true, event.id))?.state ===
               "live";
@@ -736,9 +763,9 @@ export function createApp(options: AppOptions) {
       if (classified && !rights.restricted) return error(c, 404, `unknown run: ${id}`);
       const provenance = await contextProvenance(events);
       if (!(await access.mayRead())) return denied(c, "unauthenticated");
-      const finalRights = team && (await viewerRights(team, who));
+      const finalRights = await readRights(c);
       if (!finalRights) return denied(c, "unauthenticated");
-      if (!finalRights.restricted && (classified || rights.restricted))
+      if (!finalRights.restricted && (classified || rights.restricted || disclosedRestricted))
         return error(c, 404, `unknown run: ${id}`);
       return c.json({
         ...body,
@@ -757,15 +784,15 @@ export function createApp(options: AppOptions) {
   });
 
   app.get(API_ROUTES.inbox, async (c) => {
-    if (team && !(await viewerRights(team, c.get("caller")))) return denied(c, "unauthenticated");
+    if (enforceReadRights && !(await readRights(c))) return denied(c, "unauthenticated");
     const caller = c.get("caller");
     const [head, body]: [EventId | undefined, InboxResponse] = await Promise.all([
       source.head(),
       source.inbox(caller?.actor ?? options.me),
     ]);
     if (head) c.header(HEAD_HEADER, head);
-    if (team) {
-      const rights = await viewerRights(team, caller);
+    if (enforceReadRights) {
+      const rights = await readRights(c);
       if (!rights) return denied(c, "unauthenticated");
       const visible: InboxResponse = [];
       for (const item of body) {
@@ -795,7 +822,7 @@ export function createApp(options: AppOptions) {
         }
         if (!hasRestricted) visible.push(item);
       }
-      const after = await viewerRights(team, caller);
+      const after = await readRights(c);
       if (!after) return denied(c, "unauthenticated");
       return c.json(after.restricted ? body : visible);
     }
@@ -821,9 +848,8 @@ export function createApp(options: AppOptions) {
     const filtered = groups.length
       ? body.filter((e) => e.groups?.some((g) => groups.includes(g)))
       : body;
-    if (team) {
-      const caller = c.get("caller");
-      const rights = await viewerRights(team, caller);
+    if (enforceReadRights) {
+      const rights = await readRights(c);
       if (!rights) return denied(c, "unauthenticated");
       const visible: LedgerResponse = [];
       if (!rights.restricted) {
@@ -832,7 +858,7 @@ export function createApp(options: AppOptions) {
           if (!isRestricted) visible.push(entry);
         }
       }
-      const after = await viewerRights(team, caller);
+      const after = await readRights(c);
       if (!after) return denied(c, "unauthenticated");
       return c.json(after.restricted ? filtered : visible);
     }
@@ -868,8 +894,8 @@ export function createApp(options: AppOptions) {
   app.get(API_ROUTES.runEvents, async (c) => {
     const id = c.req.param("id");
     if (!RUN_ID.test(id) || !(await source.hasRun(id))) return error(c, 404, `unknown run: ${id}`);
-    if (team) {
-      const rights = await viewerRights(team, c.get("caller"));
+    if (enforceReadRights) {
+      const rights = await readRights(c);
       if (!rights) return denied(c, "unauthenticated");
       if (!rights.restricted && ((await source.restrictedRun?.(id)) ?? true))
         return error(c, 404, `unknown run: ${id}`);
@@ -937,9 +963,8 @@ export function createApp(options: AppOptions) {
     // Both projection reads run in the same turn before a writer can append.
     const [head, body] = await Promise.all([source.head(), source.listWorkItems()]);
     if (head) c.header(HEAD_HEADER, head);
-    if (team) {
-      const caller = c.get("caller");
-      const rights = await viewerRights(team, caller);
+    if (enforceReadRights) {
+      const rights = await readRights(c);
       if (!rights) return denied(c, "unauthenticated");
       const visible: WorkItemsResponse = [];
       if (!rights.restricted) {
@@ -957,7 +982,7 @@ export function createApp(options: AppOptions) {
           if (!hasRestricted) visible.push(row);
         }
       }
-      const after = await viewerRights(team, caller);
+      const after = await readRights(c);
       if (!after) return denied(c, "unauthenticated");
       return c.json(after.restricted ? body : visible);
     }
@@ -1033,7 +1058,7 @@ export function createApp(options: AppOptions) {
     const availability = source.blobAvailability;
     if (availability && SHA256.exec(hash)?.[0] === hash) {
       const resolve = async () => {
-        const grant = team ? await viewerRights(team, caller) : { restricted: true };
+        const grant = enforceReadRights ? await readRights(c) : { restricted: true };
         if (
           !grant ||
           (caller?.via === "owner_session" && !sessions.valid(c.req.header("cookie") ?? ""))
@@ -1049,8 +1074,8 @@ export function createApp(options: AppOptions) {
     }
     if (!referenced) return missing();
     async function refusal() {
-      if (!team) return;
-      const rights = await viewerRights(team, caller);
+      if (!enforceReadRights) return;
+      const rights = await readRights(c);
       if (!rights) return denied(c, "unauthenticated");
       if (!rights.restricted && ((await source.restrictedBlob?.(hash)) ?? true)) return missing();
     }
@@ -1185,8 +1210,7 @@ export function createApp(options: AppOptions) {
     error,
     jsonBody,
     replica: !!team?.replica,
-    mayReadRestricted: async (c) =>
-      !team || !!(await viewerRights(team, c.get("caller")))?.restricted,
+    mayReadRestricted: async (c) => !enforceReadRights || !!(await readRights(c))?.restricted,
     mayRead: async (c) => (await accessFor(c)?.mayRead()) ?? true,
   });
   contextRoutes(

@@ -195,7 +195,7 @@ export async function recordTranscript(
       mediaType,
       createdAt: now(),
       schemaVersion: 1,
-      sensitivity: "normal",
+      sensitivity: "restricted",
       derivedFrom: [],
       producedBy: { runId, stage: stage("implement", revision) },
       sizeBytes: Buffer.byteLength(transcript),
