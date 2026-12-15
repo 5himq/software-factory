@@ -1,6 +1,12 @@
 name: Review factory configuration
 description: Validate the proposed .factory tree and publish its effective configuration diff.
 
+inputs:
+  token:
+    description: A token that can read the PR's objects and write check runs (checks write). Used only ephemerally by the fetch step; never persisted in the checkout.
+    required: false
+    default: ${{ github.token }}
+
 runs:
   using: composite
   steps:
@@ -17,16 +23,30 @@ runs:
       shell: bash
       env:
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        TOKEN: ${{ inputs.token }}
       run: |
         [[ "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
-        git fetch --no-tags --depth=1 origin "$HEAD_SHA"
+        # A checkout with persist-credentials: true stores its token as an
+        # http.<origin>.extraheader entry. Git sends every configured
+        # extraheader, so ours plus the persisted one would put two
+        # AUTHORIZATION headers on the request, which GitHub rejects (400).
+        # Suppress the persisted value for this fetch only: an empty -c
+        # resets the accumulated extraheader list (leaving .git/config and
+        # any later step's credential intact), and --config-env then
+        # supplies ours as the only header. The token travels via the
+        # AUTH_HEADER environment variable, never argv, where
+        # /proc/<pid>/cmdline would expose it.
+        export AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+        git -c "http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader=" \
+          --config-env="http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader=AUTH_HEADER" \
+          fetch --no-tags --depth=1 origin "$HEAD_SHA"
 
     - name: Validate and publish the effective configuration diff
       shell: bash
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        GITHUB_TOKEN: ${{ github.token }}
+        GITHUB_TOKEN: ${{ inputs.token }}
       run: |
         bun "$GITHUB_ACTION_PATH/../../packages/cli/src/bin.ts" plan \
           --base "$BASE_SHA" --head "$HEAD_SHA" --publish > /dev/null

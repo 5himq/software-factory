@@ -74,8 +74,15 @@ runs:
         GITHUB_TOKEN: ${{ inputs.token }}
         PR: ${{ inputs.pr }}
         ISOLATION: ${{ inputs.isolation }}
+        EVENT_NAME: ${{ github.event_name }}
         LEDGER: ${{ runner.temp }}/factory-ledger.jsonl
       run: |
+        rm -f "$LEDGER"
+        if [[ "$ISOLATION" == "local" && "$EVENT_NAME" == "pull_request_target" ]]; then
+          echo "factory gates: refusing isolation=local under pull_request_target: PR gate code would run on the runner with the token in scope. Use docker isolation, or a trigger you fully trust." >&2
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 2
+        fi
         if ! [[ "$PR" =~ ^[1-9][0-9]*$ ]]; then
           echo "factory gates: no pull request number (set the pr input)" >&2
           echo "exit-code=2" >> "$GITHUB_OUTPUT"
