@@ -72,7 +72,7 @@ export interface SessionSpec {
   readonly permissions: PermissionPolicy;
   /** Harness isolation from the developer's own config (§5.4). Paths are inside the sandbox. */
   readonly isolation?: {
-    /** Run-owned config dir: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`. */
+    /** Run-owned config dir: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `CURSOR_CONFIG_DIR`, `OPENCODE_CONFIG_DIR`, `PI_CODING_AGENT_DIR`. */
     readonly configDir?: string;
     /** A generated MCP config; the harness loads only the servers in it. */
     readonly mcpConfigPath?: string;
@@ -230,6 +230,7 @@ export const CREDENTIAL_ENV_VARS: readonly string[] = Object.freeze([
   "GOOGLE_APPLICATION_CREDENTIALS",
   "GOOGLE_API_KEY",
   "GEMINI_API_KEY",
+  "CURSOR_API_KEY",
   "E2B_API_KEY",
 ]);
 

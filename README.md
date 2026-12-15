@@ -164,7 +164,7 @@ Every transition is recorded in an **append-only event log**, so any run can be 
 | Capability | Software Factory | Warp Factories | OpenAI Symphony | OpenHands | GitHub `gh-aw` |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | **Open-source control plane** | Yes (Apache-2.0; see [NOTICE](NOTICE)) | No ([hosted](https://docs.warp.dev/factories/self-hosting/)) | Yes ([SPEC](https://github.com/openai/symphony/blob/main/SPEC.md)) | Yes | Yes |
-| **Multi-harness** (Claude Code, Codex, Gemini, OpenCode, Pi) | Yes | Yes | Codex-centric | Own loop | Yes |
+| **Multi-harness** (Claude Code, Codex, Cursor, Gemini, OpenCode, Pi) | Yes | Yes | Codex-centric | Own loop | Yes |
 | **Zero write credentials in agent sandbox** | Yes | Partial | No (trusted env) | Partial | Yes ([safe-outputs](https://github.github.com/gh-aw/reference/safe-outputs/)) |
 | **Offline (`--network=none`) verifier sandbox** | Yes (fail-closed) | Advisory / CI | Host / CI | Own sandbox | Actions runner |
 | **Exact-commit-SHA human approval binding** | Yes | No | No | No | PR review |
@@ -178,7 +178,7 @@ Coming from Symphony, Attractor, or custom agent loops? Read [Moving from Sympho
 
 ## Supported Ecosystem
 
-- **Agent harnesses:** Claude Code, OpenAI Codex, Gemini CLI, OpenCode, Pi, and ACP-compatible agents.
+- **Agent harnesses:** Claude Code, OpenAI Codex, Cursor CLI, Gemini CLI, OpenCode, Pi, and ACP-compatible agents.
 - **Forges:** GitHub in `factory up`. Opt-in adapters for GitLab, Bitbucket, Azure DevOps, and Forgejo exist as libraries (`@agentrail/forges`) and in `apps/hosted` ingress.
 - **Intake & approval channels:** Web UI and GitHub Reviews in solo mode; plus Slack cards/commands, Linear, Sentry, PagerDuty, web push, and signed webhooks in team mode. Jira and Microsoft Teams adapters exist in `apps/hosted`.
 - **Sandboxes & compute:** Docker (local & remote) and SSH in `factory up`.

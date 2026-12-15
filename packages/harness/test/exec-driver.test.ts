@@ -7,6 +7,7 @@ import {
   codexProtocol,
   createExecDriver,
   createLocalProcessRunner,
+  cursorProtocol,
   DEFAULT_PERMISSION_POLICY,
   type ExecProtocol,
   MODEL_PROXY_PLACEHOLDER_KEY,
@@ -202,6 +203,48 @@ describe("exec driver: what the harness process receives", () => {
       PI_OFFLINE: "1",
       ANTHROPIC_BASE_URL: "http://127.0.0.1:55500/model-proxy",
       ANTHROPIC_API_KEY: MODEL_PROXY_PLACEHOLDER_KEY,
+    });
+    await started.value.close();
+  });
+
+  it("Cursor: stream-json on stdin, trust, no force in allowlist mode, resume id, placeholder key", async () => {
+    const record = join(dir, "record.jsonl");
+    const driver = fakeDriver(cursorProtocol(), "cursor/multi_turn", {
+      FAKE_HARNESS_RECORD: record,
+      FAKE_HARNESS_RECORD_ENV: "CURSOR_CONFIG_DIR,CURSOR_API_KEY,NO_OPEN_BROWSER",
+    });
+    const scenario = fixtureScenario("cursor/multi_turn");
+    const started = await driver.start(
+      spec({
+        model: "composer-1",
+        isolation: {
+          configDir: join(dir, "config"),
+          mcpConfigPath: join(dir, "config", "mcp.json"),
+        },
+      }),
+    );
+    if (!started.ok) throw new Error(started.error.message);
+    for (const t of scenario.turns)
+      expect((await runOneTurn(started.value, t.prompt)).result.status).toBe("completed");
+    const [one, two] = recorded(record);
+    expect(one?.args.slice(0, 6)).toEqual([
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--stream-partial-output",
+      "--trust",
+      "--workspace",
+    ]);
+    expect(one?.args).toEqual(expect.arrayContaining(["--model", "composer-1"]));
+    expect(one?.args).not.toContain("--force");
+    expect(one?.args).toContain("--approve-mcps");
+    expect(one?.args).not.toContain("--resume");
+    expect(one?.prompt).toBe(scenario.turns[0]?.prompt);
+    expect(two?.args.slice(-2)).toEqual(["--resume", scenario.sessionId]);
+    expect(one?.env).toEqual({
+      CURSOR_CONFIG_DIR: join(dir, "config"),
+      CURSOR_API_KEY: MODEL_PROXY_PLACEHOLDER_KEY,
+      NO_OPEN_BROWSER: "1",
     });
     await started.value.close();
   });

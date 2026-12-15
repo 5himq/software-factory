@@ -14,6 +14,7 @@
 
 import type { SessionSpec } from "./driver.ts";
 import type { HarnessKind } from "./events.ts";
+import type { PermissionPolicy } from "./permission.ts";
 
 export interface IsolatedLayoutInput {
   /** Absolute path of a directory the run owns inside the sandbox. */
@@ -25,12 +26,17 @@ export interface IsolatedLayoutInput {
    * gateway's). Empty: none, and the harness loads no other server.
    */
   readonly mcpServers?: Readonly<Record<string, string>>;
+  /**
+   * Tool policy for harnesses that keep it in a config file (Cursor's
+   * `cli-config.json`). Omitted: sandbox-boundary with no deny rules.
+   */
+  readonly permissions?: PermissionPolicy;
 }
 
 export interface IsolatedLayout {
   /** A throwaway `HOME`. */
   readonly home: string;
-  /** `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `OPENCODE_CONFIG_DIR` or `PI_CODING_AGENT_DIR`. */
+  /** `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `CURSOR_CONFIG_DIR`, `OPENCODE_CONFIG_DIR` or `PI_CODING_AGENT_DIR`. */
   readonly configDir: string;
   /** Where each skill goes, as `<skillsDir>/<skill name>/SKILL.md`. */
   readonly skillsDir: string;
@@ -169,6 +175,41 @@ export function isolatedLayout(harness: HarnessKind, input: IsolatedLayoutInput)
       isolation: { configDir, mcpConfigPath, pluginDirs: [skillsDir] },
     };
   }
+  if (harness === "cursor") {
+    const configDir = join(input.runDir, "cursor");
+    const mcpConfigPath = join(configDir, "mcp.json");
+    const mcpServers = Object.fromEntries(servers.map(([name, url]) => [name, { url }]));
+    const permissions = input.permissions ?? {
+      mode: "sandbox-boundary" as const,
+      allowTools: [],
+      denyTools: [],
+      onDenied: "continue" as const,
+    };
+    // Written by the factory for one run (Cursor CLI configuration reference, read 2026-12-15).
+    // CURSOR_CONFIG_DIR replaces ~/.cursor, so these files sit at its root.
+    const cliConfig = {
+      version: 1,
+      approvalMode: permissions.mode === "allowlist" ? "allowlist" : "unrestricted",
+      permissions: {
+        allow: cursorRules(permissions.allowTools),
+        deny: cursorRules(permissions.denyTools),
+      },
+    };
+    return {
+      home,
+      configDir,
+      skillsDir: join(configDir, "skills"),
+      files: [
+        {
+          path: join(configDir, "cli-config.json"),
+          content: `${JSON.stringify(cliConfig, null, 2)}\n`,
+        },
+        { path: mcpConfigPath, content: `${JSON.stringify({ mcpServers })}\n` },
+      ],
+      env: { HOME: home, CURSOR_CONFIG_DIR: configDir },
+      isolation: { configDir, mcpConfigPath },
+    };
+  }
   // Claude Code, and the fake harness, which follows Claude's layout.
   const configDir = join(input.runDir, "claude");
   const mcpConfigPath = join(input.runDir, "mcp.json");
@@ -190,6 +231,33 @@ export function isolatedLayout(harness: HarnessKind, input: IsolatedLayoutInput)
     },
     isolation: { configDir, mcpConfigPath },
   };
+}
+
+/** Claude Code permission rules, rewritten as Cursor's Shell/Read/Write/Mcp tokens. */
+function cursorRules(rules: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const rule of rules) {
+    const token = cursorRule(rule);
+    if (token && !out.includes(token)) out.push(token);
+  }
+  return out;
+}
+
+function cursorRule(rule: string): string | undefined {
+  const open = rule.indexOf("(");
+  const name = (open === -1 ? rule : rule.slice(0, open)).trim();
+  const spec = open !== -1 && rule.endsWith(")") ? rule.slice(open + 1, -1) : undefined;
+  const lower = name.toLowerCase();
+  const wrap = (token: string) => (spec !== undefined && spec !== "" ? `${token}(${spec})` : token);
+  if (lower === "bash" || lower === "shell") return wrap("Shell");
+  if (lower === "read") return wrap("Read");
+  if (lower === "write" || lower === "edit" || lower === "multiedit") return wrap("Write");
+  if (lower === "webfetch" || lower === "websearch") return wrap("WebFetch");
+  if (name.startsWith("mcp__")) {
+    const parts = name.split("__");
+    if (parts.length >= 3 && parts[1]) return `Mcp(${parts[1]}:${parts.slice(2).join("__")})`;
+  }
+  return undefined;
 }
 
 export function isolatedEnv(spec: SessionSpec) {

@@ -1,0 +1,3 @@
+# synthetic fixture (not recorded from a live run) — built from https://cursor.com/docs/cli/reference/output-format (read 2026-12-15)
+{"type":"system","subtype":"init","apiKeySource":"env","cwd":"/work/repo","session_id":"c0a1b2c3-d4e5-4678-9abc-def012345678","model":"Composer 1","permissionMode":"default"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":800,"duration_api_ms":700,"result":"first fixture turn complete","session_id":"c0a1b2c3-d4e5-4678-9abc-def012345678","request_id":"req-cursor-turn1","usage":{"input_tokens":12,"output_tokens":6,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}

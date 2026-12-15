@@ -264,4 +264,37 @@ describe("isolatedLayout", () => {
       mcpServers: { factory: { type: "http", url: "http://127.0.0.1:9/mcp" } },
     });
   });
+
+  it("Cursor: throwaway HOME, CURSOR_CONFIG_DIR, cli-config permissions, mcp.json", () => {
+    const layout = isolatedLayout("cursor", {
+      runDir: "/w/run",
+      cwd: "/w/repo",
+      mcpServers: { factory: "http://127.0.0.1:9/mcp" },
+      permissions: {
+        mode: "allowlist",
+        allowTools: ["Read", "Bash(npm test)", "mcp__factory__ask"],
+        denyTools: ["WebFetch"],
+        onDenied: "continue",
+      },
+    });
+    expect(layout).toMatchObject({
+      home: "/w/run/home",
+      configDir: "/w/run/cursor",
+      skillsDir: "/w/run/cursor/skills",
+      env: { HOME: "/w/run/home", CURSOR_CONFIG_DIR: "/w/run/cursor" },
+      isolation: { configDir: "/w/run/cursor", mcpConfigPath: "/w/run/cursor/mcp.json" },
+    });
+    const files = Object.fromEntries(layout.files.map((f) => [f.path, JSON.parse(f.content)]));
+    expect(files["/w/run/cursor/cli-config.json"]).toEqual({
+      version: 1,
+      approvalMode: "allowlist",
+      permissions: {
+        allow: ["Read", "Shell(npm test)", "Mcp(factory:ask)"],
+        deny: ["WebFetch"],
+      },
+    });
+    expect(files["/w/run/cursor/mcp.json"]).toEqual({
+      mcpServers: { factory: { url: "http://127.0.0.1:9/mcp" } },
+    });
+  });
 });

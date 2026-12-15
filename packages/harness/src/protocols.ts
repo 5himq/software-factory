@@ -2,9 +2,11 @@
  * What an exec driver needs to know about one harness: how to build its
  * command line and env for a turn, how to read its output, and what it can do.
  *
- * Flags come from the Claude Code CLI reference and headless docs, and the
- * Codex non-interactive docs and CLI reference. None of them has been checked
- * against a live run yet (Phase 0 makes none); ADR-0001 lists the live checks.
+ * Flags come from the Claude Code CLI reference and headless docs, the Codex
+ * non-interactive docs and CLI reference, and the Cursor CLI headless and
+ * output-format docs (https://cursor.com/docs/cli/reference/output-format,
+ * read 2026-12-15). None of them has been checked against a live run yet
+ * (Phase 0 makes none); ADR-0001 lists the live checks.
  */
 
 import type { HarnessCapabilities } from "./capabilities.ts";
@@ -12,6 +14,7 @@ import { MODEL_PROXY_PLACEHOLDER_KEY, type SessionSpec } from "./driver.ts";
 import type { HarnessKind } from "./events.ts";
 import { createClaudeStreamJsonMapper } from "./mappers/claude.ts";
 import { createCodexExecJsonMapper } from "./mappers/codex.ts";
+import { createCursorStreamJsonMapper } from "./mappers/cursor.ts";
 import { createOpenCodeJsonMapper } from "./mappers/opencode.ts";
 import { createPiJsonMapper } from "./mappers/pi.ts";
 import { type PermissionPolicy, ruleMatches } from "./permission.ts";
@@ -425,6 +428,95 @@ export function piProtocol(options: PiProtocolOptions = {}): ExecProtocol {
     stateFiles(sessionId) {
       // Pi writes JSONL sessions to <sessionDir>/--<encoded-cwd>--/<timestamp>_<id>.jsonl.
       return [`sessions/**/*_${sessionId}.jsonl`];
+    },
+  };
+}
+
+export const CURSOR_EXEC_CAPABILITIES: HarnessCapabilities = {
+  harness: "cursor",
+  driver: "cursor-exec",
+  transport: "exec-jsonl",
+  verified: "docs",
+  turns: {
+    supportsInterrupt: true,
+    interruptMechanism: "signal",
+    supportsSteering: false,
+    supportsQueuedTurns: false,
+    processPerTurn: true,
+    terminalStatusQuality: "strong",
+  },
+  sessions: {
+    supportsResume: true,
+    exposesNativeSessionId: true,
+    // Chat files under CURSOR_CONFIG_DIR are not documented. A later sandbox
+    // starts a new session instead of resuming one whose files we cannot name.
+    resumeAcrossSandboxes: "none",
+    supportsFork: false,
+  },
+  streaming: { assistantText: "delta", reasoning: "none", toolOutput: "final" },
+  tools: {
+    emitsToolStarted: true,
+    emitsToolCompleted: true,
+    exposesToolCallIds: true,
+    supportsMcp: true,
+    fileChanges: "native",
+    commandExitCodes: "native",
+  },
+  approvals: {
+    enforcement: "native",
+    liveCallback: false,
+    reportsDenials: true,
+    // `--force` is all-or-nothing. Per-tool rules live in cli-config.json, which
+    // the isolation layout writes; there is no allowlist flag.
+    toolAllowlist: false,
+  },
+  // The published result example has no token or dollar fields. Usage is mapped
+  // when a `usage` object is present; cost is never reported by the CLI.
+  usage: { tokens: "per-turn", costUsd: "none", cacheTokens: true, reasoningTokens: true },
+  planning: { emitsPlan: false, questions: "mcp-tool" },
+};
+
+/**
+ * Cursor's print mode (`agent -p`). The binary is `agent`; the installer also
+ * links it as `cursor-agent`. The prompt is stdin, so a prompt that starts
+ * with `-` is not read as a flag.
+ *
+ * The CLI has no documented base-URL flag. `modelProxy` still only puts the
+ * placeholder in `CURSOR_API_KEY`; the real key stays outside the sandbox.
+ * A live run cannot reach Cursor's API until the model proxy fronts it.
+ */
+export function cursorProtocol(): ExecProtocol {
+  return {
+    harness: "cursor",
+    driverId: "cursor-exec",
+    binary: "agent",
+    capabilities: CURSOR_EXEC_CAPABILITIES,
+    invocation({ spec, prompt, resumeSessionId }) {
+      const args: string[] = [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--stream-partial-output",
+        "--trust",
+        "--workspace",
+        spec.cwd,
+      ];
+      if (spec.model) args.push("--model", spec.model);
+      // `--force` applies edits and allows commands unless a deny rule says no.
+      // Allowlist mode leaves it off: print mode then proposes edits and does not apply them.
+      if (spec.permissions.mode === "sandbox-boundary") args.push("--force");
+      if (spec.isolation?.mcpConfigPath) args.push("--approve-mcps");
+      if (resumeSessionId) args.push("--resume", resumeSessionId);
+      const env: Record<string, string> = { NO_OPEN_BROWSER: "1" };
+      if (spec.isolation?.configDir) env.CURSOR_CONFIG_DIR = spec.isolation.configDir;
+      if (spec.modelProxy) env.CURSOR_API_KEY = MODEL_PROXY_PLACEHOLDER_KEY;
+      return { args, env, stdin: prompt };
+    },
+    createMapper(spec) {
+      return createCursorStreamJsonMapper(spec.askTool ? { askTool: spec.askTool } : {});
+    },
+    stateFiles() {
+      return [];
     },
   };
 }

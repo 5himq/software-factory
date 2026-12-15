@@ -1,0 +1,5 @@
+# synthetic fixture (not recorded from a live run) — built from https://cursor.com/docs/cli/reference/output-format (read 2026-12-15)
+{"type":"system","subtype":"init","apiKeySource":"env","cwd":"/work/repo","session_id":"c0a1b2c3-d4e5-4678-9abc-def012345678","model":"Composer 1","permissionMode":"default"}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Respond with the following text: fixture simple ok"}]},"session_id":"c0a1b2c3-d4e5-4678-9abc-def012345678"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"fixture simple ok"}]},"session_id":"c0a1b2c3-d4e5-4678-9abc-def012345678"}
+{"type":"result","subtype":"success","is_error":false,"duration_ms":1200,"duration_api_ms":1100,"result":"fixture simple ok","session_id":"c0a1b2c3-d4e5-4678-9abc-def012345678","request_id":"req-cursor-simple","usage":{"input_tokens":20,"output_tokens":8,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"reasoning_tokens":0}}

@@ -1,0 +1,59 @@
+[
+  {
+    "type": "turn.started",
+    "seq": 1,
+    "turn": 1
+  },
+  {
+    "type": "session.started",
+    "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+    "model": "Composer 1",
+    "cwd": "/work/repo",
+    "permissionMode": "default",
+    "seq": 2,
+    "turn": 1
+  },
+  {
+    "type": "message.completed",
+    "messageId": "result",
+    "channel": "text",
+    "text": "fixture simple ok",
+    "seq": 3,
+    "turn": 1
+  },
+  {
+    "type": "usage",
+    "usage": {
+      "inputTokens": 20,
+      "outputTokens": 8,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": null,
+      "source": "unknown"
+    },
+    "seq": 4,
+    "turn": 1
+  },
+  {
+    "type": "turn.completed",
+    "status": "completed",
+    "usage": {
+      "inputTokens": 20,
+      "outputTokens": 8,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": null,
+      "source": "unknown"
+    },
+    "result": "fixture simple ok",
+    "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+    "seq": 5,
+    "turn": 1
+  }
+]

@@ -48,7 +48,7 @@ interface ManifestTurn {
 }
 interface ManifestScenario {
   readonly name: string;
-  readonly harness: "claude-code" | "codex" | "opencode" | "pi";
+  readonly harness: "claude-code" | "codex" | "cursor" | "opencode" | "pi";
   readonly sessionId: string;
   readonly turns: readonly ManifestTurn[];
 }
@@ -129,6 +129,12 @@ if (scenario.harness === "claude-code") {
   if (!args.includes("--json")) fail(64, "expected --json");
   if (args[args.length - 1] !== "-") fail(64, "expected - (prompt on stdin) as the last argument");
   resumeId = flagValue(args, "resume");
+} else if (scenario.harness === "cursor") {
+  if (!args.includes("-p") && !args.includes("--print")) fail(64, "expected -p");
+  if (flagValue(args, "--output-format") !== "stream-json") {
+    fail(64, "expected --output-format stream-json");
+  }
+  resumeId = flagValue(args, "--resume");
 } else if (scenario.harness === "opencode") {
   if (args[0] !== "run") fail(64, "expected the run subcommand");
   if (flagValue(args, "--format") !== "json") fail(64, "expected --format json");

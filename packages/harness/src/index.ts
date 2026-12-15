@@ -56,6 +56,8 @@ export type { ClaudeMapperOptions } from "./mappers/claude.ts";
 export { classifyClaudeTool, claudeUsage, createClaudeStreamJsonMapper } from "./mappers/claude.ts";
 export type { CodexMapperOptions } from "./mappers/codex.ts";
 export { codexUsage, createCodexExecJsonMapper } from "./mappers/codex.ts";
+export type { CursorMapperOptions } from "./mappers/cursor.ts";
+export { createCursorStreamJsonMapper, cursorUsage } from "./mappers/cursor.ts";
 export type { OpenCodeMapperOptions } from "./mappers/opencode.ts";
 export {
   classifyOpenCodeTool,
@@ -85,8 +87,10 @@ export type {
 export {
   CLAUDE_CODE_EXEC_CAPABILITIES,
   CODEX_EXEC_CAPABILITIES,
+  CURSOR_EXEC_CAPABILITIES,
   claudeCodeProtocol,
   codexProtocol,
+  cursorProtocol,
   OPENCODE_EXEC_CAPABILITIES,
   opencodeProtocol,
   PI_EXEC_CAPABILITIES,

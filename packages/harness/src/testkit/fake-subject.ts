@@ -12,7 +12,13 @@ import { createExecDriver } from "../exec-driver.ts";
 import { createLocalProcessRunner } from "../local-runner.ts";
 import { DEFAULT_PERMISSION_POLICY } from "../permission.ts";
 import type { ProcessRunner } from "../process.ts";
-import { claudeCodeProtocol, codexProtocol, opencodeProtocol, piProtocol } from "../protocols.ts";
+import {
+  claudeCodeProtocol,
+  codexProtocol,
+  cursorProtocol,
+  opencodeProtocol,
+  piProtocol,
+} from "../protocols.ts";
 import type { ConformanceScenario, ConformanceSubject, ScenarioSetup } from "./conformance.ts";
 import { FAKE_HARNESS_PATH, type FixtureScenario, fixtureScenario } from "./fixtures.ts";
 
@@ -76,6 +82,31 @@ const CODEX_PLANS: Record<ConformanceScenario, ScenarioPlan> = {
   },
   stall: { fixture: "codex/simple", knobs: { FAKE_HARNESS_HANG_AFTER: "1" }, idleTimeoutMs: 300 },
   error_result: { fixture: "codex/turn_failed" },
+};
+
+const CURSOR_PLANS: Record<ConformanceScenario, ScenarioPlan> = {
+  simple: { fixture: "cursor/simple" },
+  tools: { fixture: "cursor/tools" },
+  multi_turn: { fixture: "cursor/multi_turn" },
+  hang: { fixture: "cursor/simple", knobs: { FAKE_HARNESS_HANG_AFTER: "1" } },
+  hang_ignoring_signals: {
+    fixture: "cursor/simple",
+    knobs: { FAKE_HARNESS_HANG_AFTER: "1", FAKE_HARNESS_IGNORE_SIGNALS: "1" },
+  },
+  crash: {
+    fixture: "cursor/tools",
+    knobs: {
+      FAKE_HARNESS_CRASH_AFTER: "4",
+      FAKE_HARNESS_CRASH_PARTIAL: "1",
+      FAKE_HARNESS_CRASH_CODE: "1",
+    },
+  },
+  malformed: {
+    fixture: "cursor/simple",
+    knobs: { FAKE_HARNESS_MALFORMED_AT: "1", FAKE_HARNESS_CHUNK_BYTES: "29" },
+  },
+  stall: { fixture: "cursor/simple", knobs: { FAKE_HARNESS_HANG_AFTER: "1" }, idleTimeoutMs: 300 },
+  error_result: { fixture: "cursor/error" },
 };
 
 const OPENCODE_PLANS: Record<ConformanceScenario, ScenarioPlan> = {
@@ -162,7 +193,7 @@ function localWorkspace(runner = createLocalProcessRunner()): FakeExecWorkspace 
 }
 
 export function fakeExecSubject(
-  harness: "claude-code" | "codex" | "opencode" | "pi",
+  harness: "claude-code" | "codex" | "cursor" | "opencode" | "pi",
   options: FakeExecSubjectOptions = {},
 ): ConformanceSubject {
   const plans =
@@ -170,15 +201,19 @@ export function fakeExecSubject(
       ? CLAUDE_PLANS
       : harness === "codex"
         ? CODEX_PLANS
-        : harness === "opencode"
-          ? OPENCODE_PLANS
-          : PI_PLANS;
+        : harness === "cursor"
+          ? CURSOR_PLANS
+          : harness === "opencode"
+            ? OPENCODE_PLANS
+            : PI_PLANS;
   const protocolFor = () => {
     switch (harness) {
       case "claude-code":
         return claudeCodeProtocol();
       case "codex":
         return codexProtocol();
+      case "cursor":
+        return cursorProtocol();
       case "opencode":
         return opencodeProtocol();
       case "pi":
@@ -191,6 +226,9 @@ export function fakeExecSubject(
         return "claude-sonnet-4-6";
       case "codex":
         return "gpt-test-model";
+      case "cursor":
+        // Not in TEST_PRICE_TABLE: the CLI reports no dollar cost.
+        return "composer-1";
       case "opencode":
         return "anthropic/claude-sonnet-4-6";
       case "pi":

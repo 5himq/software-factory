@@ -8,6 +8,7 @@ import {
   createAcpDriver,
   createExecDriver,
   createGeminiDriver,
+  cursorProtocol,
   type ExecDriverOptions,
   type ExecProtocol,
   type HarnessDriver,
@@ -63,6 +64,8 @@ export function resumableHarness(factory: HarnessFactory): HarnessFactory {
 export function defaultHarnessModel(harness: string): string | undefined {
   if (harness === "claude-code") return "anthropic/claude-sonnet-5-5";
   if (harness === "codex") return "openai/gpt-6.2";
+  // Cursor's Composer family. Confirm the id with `agent models` on the runner image.
+  if (harness === "cursor") return "cursor/composer-1";
   if (harness === "opencode") return "anthropic/claude-sonnet-5-5";
   if (harness === "pi") return "anthropic/claude-sonnet-5-5";
   return undefined;
@@ -95,11 +98,12 @@ export function execHarness(
   });
 }
 
-/** Claude Code, Codex, OpenCode and Pi through their exec drivers, by harness name. */
+/** Claude Code, Codex, Cursor, OpenCode and Pi through their exec drivers, by harness name. */
 export function defaultHarnesses(acpCommand = "acp"): Record<string, HarnessFactory> {
   return {
     "claude-code": execHarness(claudeCodeProtocol()),
     codex: execHarness(codexProtocol()),
+    cursor: execHarness(cursorProtocol()),
     opencode: execHarness(opencodeProtocol()),
     pi: execHarness(piProtocol()),
     gemini: resumableHarness(async ({ sandbox, root }) => ({

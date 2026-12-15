@@ -185,7 +185,7 @@ export type WorkerStarted = {
 };
 
 const WORKER_FILE = "worker.json";
-const HARNESSES = ["claude-code", "codex", "opencode", "pi", "acp", "gemini"];
+const HARNESSES = ["claude-code", "codex", "cursor", "opencode", "pi", "acp", "gemini"];
 
 /** The state directory, private and ignored by git. */
 function prepareDir(dir: string) {

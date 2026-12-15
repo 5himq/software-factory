@@ -1,0 +1,59 @@
+[
+  {
+    "type": "turn.started",
+    "seq": 1,
+    "turn": 1
+  },
+  {
+    "type": "session.started",
+    "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+    "model": "Composer 1",
+    "cwd": "/work/repo",
+    "permissionMode": "default",
+    "seq": 2,
+    "turn": 1
+  },
+  {
+    "type": "message.completed",
+    "messageId": "result",
+    "channel": "text",
+    "text": "Error: Authentication failed. Please run 'agent login'",
+    "seq": 3,
+    "turn": 1
+  },
+  {
+    "type": "error",
+    "error": {
+      "code": "auth_failed",
+      "message": "Error: Authentication failed. Please run 'agent login'",
+      "fatal": true,
+      "retryable": false
+    },
+    "seq": 4,
+    "turn": 1
+  },
+  {
+    "type": "turn.completed",
+    "status": "failed",
+    "usage": {
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": null,
+      "source": "unknown"
+    },
+    "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+    "error": {
+      "code": "auth_failed",
+      "message": "Error: Authentication failed. Please run 'agent login'",
+      "fatal": true,
+      "retryable": false
+    },
+    "seq": 5,
+    "turn": 1
+  }
+]

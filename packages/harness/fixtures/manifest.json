@@ -573,6 +573,90 @@
           }
         }
       ]
+    },
+    {
+      "name": "cursor/simple",
+      "harness": "cursor",
+      "provenance": "from-docs",
+      "source": "Synthetic fixture built from https://cursor.com/docs/cli/reference/output-format (read 2026-12-15). The published result example has no usage object; this fixture adds one so a turn can be metered.",
+      "harnessVersion": "unknown",
+      "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+      "notes": "system/init, echoed user, one assistant message, and a success result.",
+      "turns": [
+        {
+          "prompt": "Respond with the following text: fixture simple ok",
+          "stdout": "cursor/simple.jsonl",
+          "expect": {
+            "status": "completed",
+            "result": "fixture simple ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cursor/tools",
+      "harness": "cursor",
+      "provenance": "from-docs",
+      "source": "Synthetic fixture built from https://cursor.com/docs/cli/reference/output-format (read 2026-12-15). editToolCall and shellToolCall follow the documented tool_call wrapper.",
+      "harnessVersion": "unknown",
+      "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+      "notes": "An edit (new file: linesRemoved 0) and a shell command that exits 0.",
+      "turns": [
+        {
+          "prompt": "Add a slugify helper.",
+          "stdout": "cursor/tools.jsonl",
+          "expect": {
+            "status": "completed",
+            "result": "Added slugify and the tests passed."
+          }
+        }
+      ]
+    },
+    {
+      "name": "cursor/multi_turn",
+      "harness": "cursor",
+      "provenance": "from-docs",
+      "source": "Synthetic fixture built from https://cursor.com/docs/cli/reference/output-format (read 2026-12-15). Assumes --resume reprints system/init with the same session_id (to be confirmed live).",
+      "harnessVersion": "unknown",
+      "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+      "notes": "",
+      "turns": [
+        {
+          "prompt": "Respond with exactly: first fixture turn complete",
+          "stdout": "cursor/multi_turn.turn1.jsonl",
+          "expect": {
+            "status": "completed",
+            "result": "first fixture turn complete"
+          }
+        },
+        {
+          "prompt": "Respond with exactly: second fixture turn complete",
+          "stdout": "cursor/multi_turn.turn2.jsonl",
+          "expect": {
+            "status": "completed",
+            "result": "second fixture turn complete"
+          }
+        }
+      ]
+    },
+    {
+      "name": "cursor/error",
+      "harness": "cursor",
+      "provenance": "from-docs",
+      "source": "Synthetic fixture built from https://cursor.com/docs/cli/reference/output-format (read 2026-12-15).",
+      "harnessVersion": "unknown",
+      "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+      "notes": "result subtype error with is_error true and an authentication message.",
+      "turns": [
+        {
+          "prompt": "Respond with the following text: fixture simple ok",
+          "stdout": "cursor/error.jsonl",
+          "expect": {
+            "status": "failed",
+            "error": "auth_failed"
+          }
+        }
+      ]
     }
   ]
 }

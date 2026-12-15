@@ -8,6 +8,7 @@ import type { HarnessError, HarnessEvent, HarnessKind } from "../events.ts";
 import { createGeminiMapper } from "../gemini.ts";
 import { createClaudeStreamJsonMapper } from "../mappers/claude.ts";
 import { createCodexExecJsonMapper } from "../mappers/codex.ts";
+import { createCursorStreamJsonMapper } from "../mappers/cursor.ts";
 import { createOpenCodeJsonMapper } from "../mappers/opencode.ts";
 import { createPiJsonMapper } from "../mappers/pi.ts";
 import { DEFAULT_PERMISSION_POLICY, type PermissionPolicy } from "../permission.ts";
@@ -25,6 +26,8 @@ export function mapperFor(harness: HarnessKind, askTool?: string): ProtocolMappe
       return createClaudeStreamJsonMapper(options);
     case "codex":
       return createCodexExecJsonMapper(options);
+    case "cursor":
+      return createCursorStreamJsonMapper(options);
     case "opencode":
       return createOpenCodeJsonMapper(options);
     case "gemini":

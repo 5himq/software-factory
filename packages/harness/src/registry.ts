@@ -4,6 +4,7 @@ import { createGeminiDriver } from "./gemini.ts";
 import {
   claudeCodeProtocol,
   codexProtocol,
+  cursorProtocol,
   type ExecProtocol,
   opencodeProtocol,
   piProtocol,
@@ -18,6 +19,7 @@ function execFactory(protocol: ExecProtocol) {
 export const harnessDriverFactories = {
   "claude-code": execFactory(claudeCodeProtocol()),
   codex: execFactory(codexProtocol()),
+  cursor: execFactory(cursorProtocol()),
   opencode: execFactory(opencodeProtocol()),
   pi: execFactory(piProtocol()),
   gemini: createGeminiDriver,

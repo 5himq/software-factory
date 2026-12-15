@@ -11,6 +11,7 @@ import { fail, messageOf, ok, type Step } from "./errors.ts";
 import type { Attempt } from "./executor-attempt.ts";
 import type { HarnessFactory } from "./executor-types.ts";
 import { REPO_DIR } from "./git.ts";
+import { permissionPolicy } from "./permissions.ts";
 import { restoreState } from "./resume-state.ts";
 import { type FetchedSkill, renderSkills } from "./skills.ts";
 
@@ -50,6 +51,7 @@ export async function configureHarness(
     runDir: `${this.root}/${RUN_DIR}`,
     cwd: `${this.root}/${REPO_DIR}`,
     ...(this.mcpServers ? { mcpServers: this.mcpServers } : {}),
+    permissions: permissionPolicy(this.request.agent.meta, this.request.permissions),
   });
   this.configDir = this.relative(layout.configDir);
   try {

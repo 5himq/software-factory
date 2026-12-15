@@ -1,0 +1,117 @@
+[
+  {
+    "type": "turn.started",
+    "seq": 1,
+    "turn": 1
+  },
+  {
+    "type": "session.started",
+    "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+    "model": "Composer 1",
+    "cwd": "/work/repo",
+    "permissionMode": "default",
+    "seq": 2,
+    "turn": 1
+  },
+  {
+    "type": "tool.started",
+    "callId": "toolu_edit_1",
+    "name": "Edit",
+    "kind": "file_change",
+    "input": {
+      "path": "src/slug.ts"
+    },
+    "seq": 3,
+    "turn": 1
+  },
+  {
+    "type": "tool.completed",
+    "callId": "toolu_edit_1",
+    "name": "Edit",
+    "status": "ok",
+    "output": "+export function slugify(s: string) { return s; }\n",
+    "seq": 4,
+    "turn": 1
+  },
+  {
+    "type": "file.changed",
+    "callId": "toolu_edit_1",
+    "path": "src/slug.ts",
+    "kind": "add",
+    "seq": 5,
+    "turn": 1
+  },
+  {
+    "type": "tool.started",
+    "callId": "toolu_shell_1",
+    "name": "Shell",
+    "kind": "command",
+    "input": {
+      "command": "npm test",
+      "workingDirectory": ""
+    },
+    "seq": 6,
+    "turn": 1
+  },
+  {
+    "type": "tool.completed",
+    "callId": "toolu_shell_1",
+    "name": "Shell",
+    "status": "ok",
+    "output": "ok\n",
+    "seq": 7,
+    "turn": 1
+  },
+  {
+    "type": "command.executed",
+    "callId": "toolu_shell_1",
+    "command": "npm test",
+    "exitCode": 0,
+    "status": "completed",
+    "seq": 8,
+    "turn": 1
+  },
+  {
+    "type": "message.completed",
+    "messageId": "result",
+    "channel": "text",
+    "text": "Added slugify and the tests passed.",
+    "seq": 9,
+    "turn": 1
+  },
+  {
+    "type": "usage",
+    "usage": {
+      "inputTokens": 40,
+      "outputTokens": 16,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": null,
+      "source": "unknown"
+    },
+    "seq": 10,
+    "turn": 1
+  },
+  {
+    "type": "turn.completed",
+    "status": "completed",
+    "usage": {
+      "inputTokens": 40,
+      "outputTokens": 16,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": null,
+      "source": "unknown"
+    },
+    "result": "Added slugify and the tests passed.",
+    "sessionId": "c0a1b2c3-d4e5-4678-9abc-def012345678",
+    "seq": 11,
+    "turn": 1
+  }
+]

@@ -563,6 +563,7 @@ describe("policy, models and messages", () => {
       "http://127.0.0.1:7360/anthropic",
     );
     expect(modelBaseUrl("codex", "http://127.0.0.1:7360")).toBe("http://127.0.0.1:7360/openai/v1");
+    expect(modelBaseUrl("cursor", "http://127.0.0.1:7360")).toBe("http://127.0.0.1:7360/cursor");
   });
 
   it("refuses output types it can't produce", () => {
