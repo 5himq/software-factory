@@ -1,0 +1,58 @@
+# Software Factory gates on GitLab merge requests (verify-only mode). Guide: docs/verify-only.md#gitlab-ci
+#
+# Read the guide's warnings first: GitLab runs the merge request's own copy of this file, so keep
+# it in a project MR authors can't write to. This job needs a privileged runner for Docker-in-Docker.
+factory-gates:
+  image: python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+  services:
+    - name: docker:29-dind@sha256:ff6bd2b68a433ad63bb88db1db2087d0e6d1a5a913b3ca42dfe3cb3bd6475881
+      alias: docker
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: "0"
+    FACTORY_VERSION: "0.2.1"
+    FACTORY_SHA256: "07b644b05a04bbd8e8f58147e7097b478eaad889b42d1a29e2cff7735c1dabc2"
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_CERT_PATH: /certs/client
+    DOCKER_TLS_VERIFY: "1"
+    GATE_BASE: $CI_MERGE_REQUEST_DIFF_BASE_SHA
+  script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl ca-certificates docker-cli >/dev/null
+    - |
+      f="factory-$FACTORY_VERSION-linux-x64"
+      curl -fsSLO "https://github.com/agentrail-co/software-factory/releases/download/v$FACTORY_VERSION/$f.tar.gz"
+      echo "$FACTORY_SHA256  $f.tar.gz" | sha256sum -c -
+      tar -xzf "$f.tar.gz" -C /opt && export PATH="/opt/$f/bin:$PATH"
+    # Merged-results pipelines: CI_COMMIT_SHA is a merge commit that also contains target-branch
+    # changes, and the gate diffs base..head as trees, so verify the MR's own tip.
+    - GATE_HEAD="${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
+    - git fetch --quiet --no-tags origin "$GATE_BASE" "$GATE_HEAD"
+    - |
+      git cat-file -e "$GATE_BASE:.factory" || {
+        echo "factory gates: the merge base $GATE_BASE has no .factory/. Commit .factory/ to the target branch (factory init --verify-only), then rebase the merge request." >&2
+        exit 2
+      }
+    # Judge with the merge base's gates, never the MR's edited copy.
+    - rm -rf .factory && git checkout "$GATE_BASE" -- .factory
+    - |
+      timeout 60 sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done' || {
+        echo "factory gates: the Docker daemon was not ready after 60s" >&2
+        exit 3
+      }
+    # Optional: build the runner image (its tag must match the runner's environment.image) with the
+    # base revision as the whole build context, so no MR file reaches the build.
+    # - git archive "$GATE_BASE" | docker build -f .factory/runner.Dockerfile -t my-app-factory-runner:latest -
+    - |
+      set +e
+      factory gate run --base "$GATE_BASE" --head "$GATE_HEAD" --isolation docker --json \
+        > factory-gate-report.json 2> factory-gate.log
+      code=$?
+      set -e
+      cat factory-gate.log factory-gate-report.json
+      exit "$code"
+  artifacts:
+    when: always
+    paths: [factory-gate-report.json, factory-gate.log]
+    expire_in: 90 days

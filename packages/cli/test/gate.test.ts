@@ -418,6 +418,41 @@ spec:
     }
   });
 
+  it("verifies a merged-results MR by its source tip, not the merge commit (GitLab template)", async () => {
+    // examples/gitlab-ci/.gitlab-ci.yml passes CI_MERGE_REQUEST_SOURCE_BRANCH_SHA as --head when
+    // set: the diff is base..head as trees, so a merge commit also carries the target's changes.
+    const source = await repo.commit({ "src/app.txt": "two\n" });
+    await repo.checkout(base);
+    const target = await repo.commit({ ".github/workflows/x.yml": "on: push\n" });
+    await repo.checkout(source);
+    await repo.git([
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.test",
+      "merge",
+      "--no-ff",
+      "-m",
+      "merged result",
+      target,
+    ]);
+    const merge = (await repo.git(["rev-parse", "HEAD"])).trim();
+    const local = async (head: string) => {
+      const parsed = parseGateArgs(["run", "--base", base, "--head", head, "--isolation", "local"]);
+      if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
+      const io = runtime("", { cwd: repo.dir });
+      return { code: await gateRun(parsed.args, io.rt), text: io.text() };
+    };
+
+    const merged = await local(merge);
+    expect(merged.code).toBe(GATE_EXIT.failed);
+    expect(merged.text).toMatch(/fail\s+protected_paths/);
+
+    const tip = await local(source);
+    expect(tip.text).toMatch(/pass\s+protected_paths/);
+    expect(tip.code).toBe(GATE_EXIT.satisfied);
+  }, 20_000);
+
   it("takes the repo from the origin remote, and authenticates as a stored GitHub App", async () => {
     expect(repoFromRemote("https://github.com/acme/widgets.git")).toBe("acme/widgets");
     expect(repoFromRemote("git@github.com:acme/widgets.git")).toBe("acme/widgets");
@@ -543,6 +578,8 @@ describe("gate run mode-specific flags", () => {
       ],
       ["run", "--pr", "3", "--head", sha],
       ["run", "--base", "main", "--head", "HEAD", "--repo", "acme/widgets"],
+      // examples/gitlab-ci/.gitlab-ci.yml
+      ["run", "--base", sha, "--head", sha, "--isolation", "docker", "--json"],
     ];
     for (const argv of valid) {
       const parsed = parseGateArgs(argv);
