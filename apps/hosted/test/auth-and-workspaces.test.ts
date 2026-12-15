@@ -107,6 +107,8 @@ it("password verification rejects malformed stored hashes instead of throwing", 
     "abc.",
     ".def",
     `${"0".repeat(32)}.${"0".repeat(10)}`,
+    `${"0".repeat(32)}.${"g".repeat(128)}`,
+    `${"0".repeat(32)}.${"0".repeat(127)}g`,
   ]) {
     expect(matchesPassword("anything", malformed)).toBe(false);
   }
