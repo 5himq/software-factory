@@ -14,12 +14,25 @@
     "preview": {
       "distribution": "store",
       "environment": "preview",
-      "env": { "APP_ENV": "preview", "APP_APNS_ENVIRONMENT": "production" },
+      "node": "24.22.3",
+      "bun": "1.4.5",
+      "env": {
+        "APP_ENV": "preview",
+        "APP_APNS_ENVIRONMENT": "production",
+        "APP_SERVER_ORIGIN": "https://factory.agentrail.co"
+      },
       "autoIncrement": true
+    },
+    "preview-apk": {
+      "extends": "preview",
+      "distribution": "internal",
+      "android": { "buildType": "apk" }
     },
     "production": {
       "distribution": "store",
       "environment": "production",
+      "node": "24.22.3",
+      "bun": "1.4.5",
       "env": { "APP_ENV": "production" },
       "autoIncrement": true
     }

@@ -4,10 +4,13 @@
  * 1. Builds the web app (apps/web/dist) and the compiled engine (packages/cli/dist/factory).
  * 2. Stages them in shell/resources/, which electrobun.config.ts copies into the bundle.
  * 3. Runs `electrobun build --env=stable`.
- * 4. Without a Developer ID (ELECTROBUN_DEVELOPER_ID unset): unpacks the finished app from
- *    Electrobun's update archive, signs it ad hoc so notifications work (sign-adhoc.ts), and
- *    makes `build/Agentrail Factory.dmg` from it. Electrobun's own self-extracting wrapper and
- *    DMG stay in shell/build and shell/artifacts.
+ * 4. Unpacks the finished app from Electrobun's update archive, signs it (sign.ts) and makes
+ *    `build/Agentrail Factory.dmg` from it. Electrobun's own self-extracting wrapper and DMG
+ *    stay in shell/build and shell/artifacts.
+ *
+ * Signing is ad hoc unless both of these are set, for a release build:
+ *   ELECTROBUN_DEVELOPER_ID  "Developer ID Application: Name (TEAMID)"
+ *   MAC_NOTARY_PROFILE       a Keychain profile from `xcrun notarytool store-credentials`
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -24,10 +27,16 @@ import {
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { electrobun, macDir, repoDir, run, shellDir } from "./hutch.ts";
-import { signAdhoc } from "./sign-adhoc.ts";
+import { AD_HOC, notarizeDmg, signApp } from "./sign.ts";
 
 const APP = "Agentrail Factory";
 const ID = "co.agentrail.factory";
+
+const developerId = process.env.ELECTROBUN_DEVELOPER_ID;
+const notaryProfile = process.env.MAC_NOTARY_PROFILE;
+if (Boolean(developerId) !== Boolean(notaryProfile)) {
+  throw new Error("Set both ELECTROBUN_DEVELOPER_ID and MAC_NOTARY_PROFILE, or neither.");
+}
 
 run("bun", ["run", "web:build"]);
 run("bun", ["run", "--cwd", "packages/cli", "build"]);
@@ -50,11 +59,6 @@ console.log("\nElectrobun output:");
 for (const f of readdirSync(artifacts))
   console.log(`  ${join(artifacts, f)} (${mb(join(artifacts, f))})`);
 
-if (process.env.ELECTROBUN_DEVELOPER_ID) {
-  console.log("\nSigned by Electrobun with ELECTROBUN_DEVELOPER_ID; use its DMG above.");
-  process.exit(0);
-}
-
 const archive = readdirSync(artifacts).find((f) => f.endsWith(".app.tar.zst"));
 if (!archive) throw new Error(`no .app.tar.zst in ${artifacts}`);
 rmSync(out, { recursive: true, force: true });
@@ -68,7 +72,7 @@ const untar = spawnSync("tar", ["-x", "-C", join(out, "dmg")], {
 if (untar.status !== 0) throw new Error("tar -x failed");
 const app = join(out, "dmg", `${APP}.app`);
 if (!existsSync(app)) throw new Error(`${app} not found in ${archive}`);
-signAdhoc(app, ID);
+signApp(app, ID, developerId ?? AD_HOC);
 symlinkSync("/Applications", join(out, "dmg", "Applications"));
 const dmg = join(out, `${APP}.dmg`);
 const hdi = spawnSync(
@@ -77,12 +81,13 @@ const hdi = spawnSync(
   { stdio: "inherit" },
 );
 if (hdi.status !== 0) throw new Error("hdiutil create failed");
+if (developerId && notaryProfile) notarizeDmg(dmg, developerId, notaryProfile);
 // Don't leave a link to /Applications in the repo: test runners would walk into it.
 rmSync(join(out, "dmg", "Applications"));
 const built = join(out, `${APP}.app`);
 renameSync(app, built);
 rmSync(join(out, "dmg"), { recursive: true, force: true });
-console.log(`\nAd-hoc signed app: ${built} (${du(built)})`);
+console.log(`\n${developerId ? "Notarized" : "Ad-hoc signed"} app: ${built} (${du(built)})`);
 console.log(`DMG: ${dmg} (${mb(dmg)})`);
 console.log(
   "\nInstall: drag the app to ~/Applications or /Applications and open it. macOS routes" +

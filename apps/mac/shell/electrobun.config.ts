@@ -36,7 +36,8 @@ export default {
     mac: {
       // The system WKWebView, no bundled Chromium.
       bundleCEF: false,
-      // No Developer ID here: ad-hoc signing only (ADR-0010).
+      // scripts/build.ts signs and notarizes the finished app: Electrobun signs the nested bun under
+      // its own identifier, and macOS refuses notifications from that (ADR-0010).
       codesign: false,
       notarize: false,
     },

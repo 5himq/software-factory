@@ -19,11 +19,11 @@ bun install                              # at the repo root
 source ~/.nvm/nvm.sh && nvm use          # Node 24, for the web build
 bun run --cwd apps/mac dev -- --demo     # dev build: the checkout's engine and apps/web/dist
 bun run --cwd apps/mac dev               # the same, with a real store in Application Support
-bun run --cwd apps/mac build             # app bundle + DMG (ad-hoc signed)
+bun run --cwd apps/mac build             # app bundle + DMG (ad-hoc signed without a Developer ID)
 ```
 
 - **`dev`** builds a dev copy (`shell/build/dev-macos-arm64/Agentrail Factory-dev.app`, bundle id `co.agentrail.factory.dev`) and starts it. It runs `packages/cli/src/bin.ts up` from this checkout with the app's own Bun, and builds `apps/web/dist` first if it's missing. Console output goes to the terminal.
-- **`build`** builds the web app and the compiled engine (`packages/cli/dist/factory`), copies both into the bundle, runs `electrobun build --env=stable`, then signs the finished app ad hoc. Output:
+- **`build`** builds the web app and the compiled engine (`packages/cli/dist/factory`), copies both into the bundle, runs `electrobun build --env=stable`, then signs the finished app: ad hoc, or with a Developer ID and notarized (see [Mac app DMG](../../docs/release.md#mac-app-dmg)). Output:
   - `apps/mac/build/Agentrail Factory.app` (≈180 MB) and `apps/mac/build/Agentrail Factory.dmg` (≈62 MB);
   - Electrobun's own self-extracting wrapper and its DMG in `shell/build/` and `shell/artifacts/`.
 - **Install the build** by dragging the app into `~/Applications` or `/Applications`. macOS routes `agentrail://` links, and allows notifications, only for an app installed there; it ignores an app under a temporary or hidden folder (this checkout lives under `~/.t3/…`). Then:
@@ -107,7 +107,7 @@ shell/          the Electrobun project (not in the root typecheck; it needs the 
   src/bun/index.ts                        the main process: window, menu bar, notifications, links
   src/bun/notification-click.ts           a UNUserNotificationCenter delegate through bun:ffi
   src/bun/login-item.ts                   SMAppService's mainAppService through bun:ffi (untested until signed)
-scripts/        dev.ts, build.ts, hutch.ts (runs the Electrobun CLI), sign-adhoc.ts,
+scripts/        dev.ts, build.ts, hutch.ts (runs the Electrobun CLI), sign.ts (signing, notarization),
                 webkit-check.ts + webkit-check.swift (every screen in the system WKWebView)
 docs/           webkit-check.md and its screenshots
 spike/          ADR-0010's spike: the same minimal shell on Electron and Electrobun, and the measurements
@@ -130,7 +130,7 @@ bun run --cwd apps/mac spike:measure    # bundle size, cold/warm start, idle mem
 
 ## Known limits (see ADR-0010)
 
-- Signing is ad hoc. Notarization, Gatekeeper and auto-update need the owner's Apple Developer ID; the updater is off (`updateAuthority: "none"`).
+- A Developer ID build is signed and notarized by `scripts/sign.ts`; that path has not yet been run with a real certificate. The updater is off (`updateAuthority: "none"`).
 - Electrobun has no notification-click event. The FFI delegate can tell *that* a notification was clicked but not *which*, so the app keeps one notification at a time. A real click has not been made on this Mac (no Accessibility access to click); a Bun test sends the delegate the click message the way macOS does. No banner shows while the app is frontmost (that delegate method must answer synchronously, which a thread-safe FFI callback can't).
 - Launch at login is code only until the app is signed.
 - The GitHub App's secrets go to the Keychain on macOS once `factory` uses `platformCredentialStore` from `@agentrail/github-app` (the app runs the same `factory`).

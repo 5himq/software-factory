@@ -129,7 +129,7 @@ The release workflow is [.github/workflows/release.yml](../.github/workflows/rel
 
 ## Mac app DMG
 
-The macOS desktop app (`apps/mac`) is packaged separately from the CLI archives and is currently **Apple Silicon (`arm64`) only** and **ad-hoc signed**:
+The macOS desktop app (`apps/mac`) is packaged separately from the CLI archives and is currently **Apple Silicon (`arm64`) only**. Without a Developer ID the build is **ad-hoc signed**:
 
 ```sh
 source ~/.nvm/nvm.sh && nvm use
@@ -145,4 +145,23 @@ xattr -dr com.apple.quarantine "/Applications/Agentrail Factory.app"
 
 ## macOS notarization
 
-Notarization will require an Apple Developer account, a Developer ID Application signing certificate (`ELECTROBUN_DEVELOPER_ID` for `apps/mac`), and credentials for submitting to Apple's notarization service (`ELECTROBUN_APPLEID` / `ELECTROBUN_APPLEIDPASS` / `ELECTROBUN_TEAMID` or an App Store Connect API key).
+A signed and notarized DMG needs an Apple Developer membership, a **Developer ID Application** certificate in the login Keychain (only the Account Holder can create one), and notarization credentials. Store the credentials in the Keychain once, with an App Store Connect team API key:
+
+```sh
+xcrun notarytool store-credentials agentrail-notary --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer ID>
+```
+
+Then build with both variables set:
+
+```sh
+export ELECTROBUN_DEVELOPER_ID="Developer ID Application: Name (TEAMID)"   # security find-identity -v -p codesigning
+export MAC_NOTARY_PROFILE=agentrail-notary
+bun run --cwd apps/mac build
+```
+
+`apps/mac/scripts/sign.ts` signs every binary with the hardened runtime, has Apple notarize the DMG and staples the ticket to it. Electrobun's own `codesign` and `notarize` stay off: it signs the nested Bun under another identifier, and macOS refuses notifications from that ([ADR-0010](decisions/0010-mac-app.md)). Check the result before publishing it, then open a downloaded copy on another Mac and click a notification:
+
+```sh
+xcrun stapler validate "apps/mac/build/Agentrail Factory.dmg"
+spctl --assess --type execute --verbose "apps/mac/build/Agentrail Factory.app"
+```

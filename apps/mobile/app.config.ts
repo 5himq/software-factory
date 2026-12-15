@@ -40,15 +40,21 @@ if (
   throw new Error("APP_SERVER_ORIGIN must be a bare HTTPS origin on the default port.");
 }
 
+// The brand tile behind the white mark (apps/web/public/favicon.svg).
+const INK_NAVY = "#050D24";
+
 const config: ExpoConfig = {
   name: "AgentRail Factory",
   slug: "agentrail-factory",
-  version: "0.0.0",
+  version: "0.2.0",
   platforms: ["ios", "android"],
   scheme: MOBILE_URL_SCHEME,
   userInterfaceStyle: "automatic",
+  icon: "./assets/icon.png",
   ios: {
     bundleIdentifier: applicationId,
+    // Only HTTPS and the system Keychain, so no export compliance question on each upload.
+    config: { usesNonExemptEncryption: false },
     associatedDomains: [`applinks:${serverOrigin.hostname}`],
     entitlements: { "aps-environment": apnsEnvironment },
     privacyManifests: {
@@ -66,6 +72,11 @@ const config: ExpoConfig = {
   },
   android: {
     package: applicationId,
+    adaptiveIcon: {
+      foregroundImage: "./assets/adaptive-foreground.png",
+      monochromeImage: "./assets/adaptive-foreground.png",
+      backgroundColor: INK_NAVY,
+    },
     ...(process.env.GOOGLE_SERVICES_JSON
       ? { googleServicesFile: process.env.GOOGLE_SERVICES_JSON }
       : {}),
@@ -85,7 +96,11 @@ const config: ExpoConfig = {
       },
     ],
   },
-  plugins: ["expo-router", "expo-secure-store", "expo-notifications"],
+  plugins: [
+    "expo-router",
+    "expo-secure-store",
+    ["expo-notifications", { icon: "./assets/notification-icon.png", color: INK_NAVY }],
+  ],
   extra: { appEnvironment, serverOrigin: serverOrigin.origin },
 };
 
