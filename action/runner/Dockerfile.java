@@ -30,14 +30,25 @@ ENV JAVA_HOME=/opt/java/openjdk \
 # RUN --mount=type=bind,source=.,target=/src \
 #     cd /src && mvn -B -Dmaven.repo.local=/opt/m2/repository dependency:go-offline && \
 #     chmod -R a+rX /opt/m2
-# Gradle — fetch the wrapper distribution and resolve dependencies into /opt/gradle
-# (override GRADLE_USER_HOME for this build-time step only; at runtime GRADLE_USER_HOME
-# points at writable /tmp/gradle and the pre-populated dependency cache is read via
-# GRADLE_RO_DEP_CACHE=/opt/gradle/caches, so the image works with a read-only root fs):
+# Gradle — fetch the wrapper distribution and download the actual compile/test artifacts
+# into /opt/gradle (override GRADLE_USER_HOME for this build-time step only; at runtime
+# GRADLE_USER_HOME points at writable /tmp/gradle and the pre-populated dependency cache
+# is read via GRADLE_RO_DEP_CACHE=/opt/gradle/caches, so the image works with a read-only
+# root fs). Note `./gradlew dependencies` is not enough: it only resolves the dependency
+# graph and downloads no JARs, so the offline test gate would miss its test artifacts.
+# `testClasses` resolves and downloads the compile, runtime, and test configurations; it
+# writes build/ output, so run it in a writable copy of the sources, not the read-only
+# /src bind mount:
 # RUN --mount=type=bind,source=.,target=/src \
-#     cd /src && GRADLE_USER_HOME=/opt/gradle ./gradlew --no-daemon dependencies && \
-#     chmod -R a+rX /opt/gradle
-# Then run gates offline, e.g. `mvn -o -Dmaven.repo.local=/opt/m2/repository test` or
-# `./gradlew --offline test`. Caches live under /opt (world-readable) and writable state
-# under /tmp, so the image works as uid 65534 with a read-only root filesystem.
+#     cp -a /src /tmp/build && cd /tmp/build && \
+#     GRADLE_USER_HOME=/opt/gradle ./gradlew --no-daemon testClasses && \
+#     rm -rf /tmp/build && chmod -R a+rX /opt/gradle
+# Then run gates offline, e.g. `mvn -o -Dmaven.repo.local=/opt/m2/repository test`. For
+# Gradle, GRADLE_RO_DEP_CACHE covers dependency JARs only, not the wrapper distribution
+# under /opt/gradle/wrapper/dists, so first copy the preloaded wrapper into the writable
+# Gradle home in your runner setup step, then run the gate:
+#   mkdir -p /tmp/gradle && cp -r /opt/gradle/wrapper /tmp/gradle/wrapper
+#   ./gradlew --offline test
+# Caches live under /opt (world-readable) and writable state under /tmp, so the image
+# works as uid 65534 with a read-only root filesystem.
 ENV HOME=/tmp
