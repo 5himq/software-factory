@@ -1,4 +1,8 @@
-export { createApnsDriver, createHttp2NotificationTransport } from "./apns.ts";
+export {
+  createApnsDriver,
+  createApnsLiveActivityDriver,
+  createHttp2NotificationTransport,
+} from "./apns.ts";
 export type * from "./contract.ts";
 export { notificationChannels } from "./contract.ts";
 export {
@@ -11,6 +15,7 @@ export {
 export { createFcmDriver } from "./fcm.ts";
 export {
   createMobilePushNotifier,
+  type LiveActivityDriver,
   type MobilePushDriver,
   type MobilePushResult,
 } from "./mobile-push.ts";

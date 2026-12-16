@@ -2,6 +2,7 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import { expect, it } from "vitest";
 import {
   createApnsDriver,
+  createApnsLiveActivityDriver,
   createHttp2NotificationTransport,
   type NotificationTransport,
 } from "../src/index.ts";
@@ -144,4 +145,45 @@ it("dials the validated IP with TLS bound to the provider name", async () => {
     "test dial",
   );
   expect(peer).toEqual(["https://8.8.8.8:444", "provider.example"]);
+});
+
+it("uses the activity token and topic, reuses the JWT and reports only permanent bounces", async () => {
+  const requests: Request[] = [];
+  const driver = createApnsLiveActivityDriver({
+    ...options,
+    now: () => 123456,
+    transport: async (url, init) => {
+      requests.push(new Request(url.href, init));
+      return Response.json(
+        { reason: requests.length === 1 ? "ExpiredProviderToken" : "ExpiredToken" },
+        { status: 410 },
+      );
+    },
+  });
+  const activity = { environment: device.environment, pushToken: "test-token-activity" };
+  const state = { stage: "running", passed: 2 };
+  expect(await driver.send(activity, { event: "update", state })).toMatchObject({
+    ok: false,
+    pruneToken: false,
+  });
+  expect(await driver.send(activity, { event: "end", state, dismissalDate: 200 })).toMatchObject({
+    ok: false,
+    pruneToken: true,
+  });
+  const request = requests[0]!;
+  expect(request.url).toBe("https://api.sandbox.push.apple.com/3/device/test-token-activity");
+  expect(request.headers.get("apns-topic")).toBe("test.bundle.push-type.liveactivity");
+  expect(request.headers.get("apns-push-type")).toBe("liveactivity");
+  expect(request.headers.get("apns-priority")).toBe("10");
+  expect(request.headers.get("authorization")).toBe(requests[1]!.headers.get("authorization"));
+  expect(await request.json()).toEqual({
+    aps: { timestamp: 123, event: "update", "content-state": state },
+  });
+  expect(await requests[1]!.json()).toEqual({
+    aps: { timestamp: 123, event: "end", "content-state": state, "dismissal-date": 200 },
+  });
+  expect(
+    await driver.send(activity, { event: "update", state: { stage: "字".repeat(1500) } }),
+  ).toMatchObject({ ok: false, retryable: false });
+  expect(requests).toHaveLength(2);
 });
