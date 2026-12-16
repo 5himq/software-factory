@@ -91,14 +91,14 @@ The smoke test extracts the archive into a fresh directory outside the checkout.
 Download `SHA256SUMS` alongside the archives. From that directory, run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. If you downloaded a single archive, check just its line.
 
 ```sh
-grep '  factory-0.2.1-darwin-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -
+grep '  factory-0.3.0-darwin-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -
 ```
 
-On Windows, compare the line for your archive with `(Get-FileHash -Algorithm SHA256 factory-0.2.1-windows-x64.zip).Hash`. The installers do this check for you.
+On Windows, compare the line for your archive with `(Get-FileHash -Algorithm SHA256 factory-0.3.0-windows-x64.zip).Hash`. The installers do this check for you.
 
-Each archive also has a build provenance attestation. With the GitHub CLI, run `gh attestation verify factory-0.2.1-linux-x64.tar.gz --repo agentrail-co/software-factory`.
+Each archive also has a build provenance attestation. With the GitHub CLI, run `gh attestation verify factory-0.3.0-linux-x64.tar.gz --repo agentrail-co/software-factory`.
 
-Darwin builds are signed ad hoc. After verifying a downloaded archive, clear its quarantine attribute before extraction with `xattr -d com.apple.quarantine factory-0.2.1-darwin-arm64.tar.gz`.
+Darwin builds are signed ad hoc. After verifying a downloaded archive, clear its quarantine attribute before extraction with `xattr -d com.apple.quarantine factory-0.3.0-darwin-arm64.tar.gz`.
 
 ## Runtime sources and rebuilding
 

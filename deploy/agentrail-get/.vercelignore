@@ -1,4 +1,5 @@
-*
-!vercel.json
-!dist/
-!dist/**
+README.md
+stage.ts
+.env*
+.vercel
+.gitignore
