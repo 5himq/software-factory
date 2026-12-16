@@ -4,7 +4,9 @@ body:
     attributes:
       value: |
         Ask for setup help here. For bugs, please open an issue instead;
-        for security vulnerabilities, use the private reporting link.
+        for security vulnerabilities, report privately via
+        https://github.com/agentrail-co/software-factory/security/advisories/new
+        (see SECURITY.md) instead of posting here.
   - type: textarea
     id: question
     attributes:
