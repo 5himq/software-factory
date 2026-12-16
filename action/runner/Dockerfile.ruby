@@ -14,7 +14,7 @@ FROM ruby:3.4-slim@sha256:d1495ff8630c2f86d61f9bda1b8951851f90274aa840c7e62e9787
 
 FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
 COPY --from=ruby /usr/local /usr/local
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && \
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates libyaml-0-2 && \
     rm -rf /var/lib/apt/lists/* && \
     mkdir -p /opt/bundle
 ENV BUNDLE_PATH=/opt/bundle \
