@@ -26,6 +26,7 @@ let browser: ReturnType<Fixture["client"]>;
 beforeEach(async () => {
   const executor = simulatedExecutor();
   f = await fixture({
+    delayMs: 180,
     executor: {
       ...executor,
       async prepare(task) {
@@ -204,12 +205,33 @@ it("rejects mixed and malformed credentials and enforces workspace and method sc
     ["GET", base + "/members"],
     ["POST", base + "/select"],
     ["POST", "/api/hosted/auth/logout"],
-    ["POST", "/api/v0/work-items"],
-    ["POST", "/api/v0/estimate"],
+    ["POST", "/api/v0/config/validate"],
+    ["POST", "/api/v0/runs/r_test/session/control/unknown"],
   ] as const)
     expect((await call(method, path, undefined, headers)).status).toBe(403);
   for (const kind of ["guide", "rerun_gate", "cancel"])
-    expect((await call("POST", actions, { kind }, headers)).status).toBe(403);
+    expect((await call("POST", actions, { kind }, headers)).status).toBe(400);
+  const keyed = { ...headers, "idempotency-key": "test-key" };
+  for (const path of ["/api/v0/work-items", "/api/v0/estimate"]) {
+    expect((await call("POST", path, { title: "Work" }, headers)).status).toBe(400);
+  }
+  for (const suffix of [
+    "previews",
+    "session/control",
+    "session/control/commands",
+    "session/control/heartbeat",
+    "session/control/release",
+  ]) {
+    const path = runs + "/r_test/" + suffix;
+    expect((await call("POST", path, { key: "wrong" }, keyed)).status).toBe(400);
+    expect([404, 405]).toContain((await call("POST", path, { key: "test-key" }, keyed)).status);
+  }
+  for (const path of ["/api/v0/context", "/api/v0/context/one", "/api/v0/resources/prune"]) {
+    expect([404, 405]).toContain((await call("POST", path, {}, keyed)).status);
+  }
+  expect([404, 405]).toContain(
+    (await call("DELETE", runs + "/r_test/previews/one", undefined, headers)).status,
+  );
 });
 
 for (const tier of ["low", "medium", "high"] as const) {
@@ -240,21 +262,70 @@ for (const tier of ["low", "medium", "high"] as const) {
       bindsTo: approval.bindsTo,
     };
     const key = { "idempotency-key": "same-key" };
-    const mobile = () =>
-      call("POST", path + "/actions", action, {
-        ...bearer(session),
-        ...key,
-        [MOBILE_WORKSPACE_HEADER]: w.id,
-      });
+    const mobile = (extra = {}) =>
+      call(
+        "POST",
+        path + "/actions",
+        { ...action, channel: "web", ...extra },
+        {
+          ...bearer(session),
+          ...key,
+          [MOBILE_WORKSPACE_HEADER]: w.id,
+        },
+      );
+    const hash = approval.bindsTo.find((b) => b.name === "change")?.hash;
+    const diff = { path: "file.ts", side: "new", line: 2, body: "A note", artifactHash: hash };
     if (tier === "high") {
+      for (const kind of ["waive_gate", "resolve_gate", "revert"]) {
+        const payload = {
+          kind,
+          reason: "Test refusal",
+          ...(kind !== "revert" && { gate: "tests", artifactHash: hash }),
+          ...(kind === "resolve_gate" && { pass: true }),
+        };
+        const denied = await call("POST", path + "/actions", payload, {
+          ...bearer(session),
+          ...key,
+          [MOBILE_WORKSPACE_HEADER]: w.id,
+        });
+        expect(await denied.json()).toMatchObject({ code: "channel_not_allowed" });
+      }
       expect(await (await mobile()).json()).toMatchObject({ code: "channel_not_allowed" });
       expect((await browser.request("POST", path + "/actions", action, key)).status).toBe(202);
       expect(await (await mobile()).json()).toMatchObject({ code: "channel_not_allowed" });
     } else {
-      const response = await mobile();
+      if (tier === "medium") {
+        expect(await (await mobile()).json()).toMatchObject({ code: "channel_not_allowed" });
+        expect(
+          (
+            await call("GET", "/api/v0/blobs/" + encodeURIComponent(hash ?? ""), undefined, {
+              ...bearer(session),
+              [MOBILE_WORKSPACE_HEADER]: w.id,
+            })
+          ).status,
+        ).toBe(200);
+      }
+      expect((await mobile({ diffComments: [{ ...diff, path: "../file" }] })).status).toBe(400);
+      expect(
+        (await mobile({ attachments: [{ mediaType: "text/markdown", dataBase64: "!" }] })).status,
+      ).toBe(400);
+      expect(
+        await (
+          await mobile({ diffComments: [{ ...diff, artifactHash: "sha256:" + "0".repeat(64) }] })
+        ).json(),
+      ).toMatchObject({ code: "stale_binding" });
+      const response = await mobile({
+        diffComments: [diff],
+        attachments: [{ mediaType: "text/markdown", dataBase64: "aGk=" }],
+      });
       expect(response.status, await response.text()).toBe(202);
     }
     detail = await browser.json("GET", path);
+    if (tier !== "high") {
+      const comment = detail.events.find((e) => e.type === "approval.decided")?.payload.comment;
+      expect(comment).toContain("A note");
+      expect(comment).toContain("aGk=");
+    }
     expect(detail.events.find((e) => e.type === "approval.decided")?.payload.channel).toBe(
       tier === "high" ? "web" : "mobile_push",
     );
@@ -328,6 +399,7 @@ it("refuses mobile decisions for a legacy run without a classification", async (
         headers: {
           ...bearer(session),
           [MOBILE_WORKSPACE_HEADER]: w.id,
+          "idempotency-key": "legacy-test",
           "content-type": "application/json",
         },
         body: JSON.stringify({
@@ -402,3 +474,51 @@ it("prunes spent digests and shares registration cleanup across catalog instance
   }
   expect(await checkpoints()).toEqual({ spent: {}, devices: [] });
 });
+
+it("scopes mobile work and steering by role and preserves quoted guidance", async () => {
+  const w = await browser.workspace();
+  const root = "/api/hosted/workspaces/" + w.id;
+  await browser.json("PUT", root + "/model-keys", model);
+  await browser.json("POST", root + "/repos", repo, 201);
+  for (const role of ["viewer", "reviewer", "maintainer", "admin", "owner"]) {
+    const email = role + "@example.test";
+    if (role !== "owner") {
+      await f.client().register(email);
+      await browser.json("POST", root + "/members", { email, role }, 201);
+    }
+    const headers = {
+      ...bearer(await login({ email })),
+      [MOBILE_WORKSPACE_HEADER]: w.id,
+      "idempotency-key": role,
+    };
+    const form = { title: "Work for " + role };
+    expect((await call("POST", "/api/v0/estimate", form, headers)).status).toBe(
+      role === "viewer" ? 403 : 200,
+    );
+    const created = await call("POST", "/api/v0/work-items", form, headers);
+    if (role === "viewer") {
+      expect(created.status).toBe(403);
+      continue;
+    }
+    expect(created.status).toBe(202);
+    const { runId } = (await created.json()) as { runId: string };
+    const path = "/api/v0/runs/" + runId;
+    const action = (kind: string, fields = {}) =>
+      call("POST", path + "/actions", { kind, ...fields }, { ...headers, "idempotency-key": kind });
+    if (role === "reviewer") {
+      expect((await action("cancel")).status).toBe(403);
+      continue;
+    }
+    const guide = await action("guide", {
+      message: "Review this",
+      diffComments: [{ path: "file", line: 1, side: "old", body: "Test note" }],
+      attachments: [{ mediaType: "text/markdown", dataBase64: "aGk=" }],
+    });
+    expect(guide.status, await guide.text()).toBe(202);
+    const detail = await browser.json<RunDetailResponse>("GET", path);
+    expect(
+      detail.events.find((e) => e.type === "session.guidance_sent")?.payload.message,
+    ).toContain("Test note");
+    expect((await action("cancel")).status).toBe(202);
+  }
+}, 30000);

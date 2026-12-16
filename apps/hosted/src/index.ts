@@ -40,6 +40,7 @@ import {
   mobileIdentity,
   verifyMobileLoginPassword,
 } from "./mobile-auth.ts";
+import { actionContext, authorizeWrite } from "./mobile-scope.ts";
 import {
   callbackPath,
   completeMobileSsoTransaction,
@@ -538,12 +539,22 @@ export async function createHostedApp(options: HostedOptions = {}) {
       });
     }
     if (path.startsWith("/api/v0/")) {
-      const { user, w, role } = await catalog(false, async (s, tx) => {
-        const { user, activeId } = await who(s, tx);
+      const { user, w, role, viewed } = await catalog(false, async (s, tx) => {
+        const identity = await who(s, tx);
+        const { user, activeId } = identity;
+        const viewed =
+          "family" in identity
+            ? identity.family?.viewed?.filter((v) => v.workspaceId === activeId).map((v) => v.hash)
+            : undefined;
         if (!user) fail(401, "Sign in first");
         const w = s.workspaces.find((v) => v.id === activeId),
           role = w?.members.find((m) => m.userId === user.id)?.role;
-        return { user, w, role: role && w && directory ? directory.role(w, user.id, role) : role };
+        return {
+          user,
+          w,
+          viewed,
+          role: role && w && directory ? directory.role(w, user.id, role) : role,
+        };
       });
       if (bearer && workspaceHeader && !role) fail(403, "Workspace membership required");
       if (!w || !role)
@@ -566,39 +577,27 @@ export async function createHostedApp(options: HostedOptions = {}) {
           },
           { status: 409 },
         );
+      const write = ["GET", "HEAD"].includes(req.method)
+        ? undefined
+        : await authorizeWrite(req, path, role, !!bearer);
+      const rt = await activeRuntime(w);
+      const response = await actionContext.run(
+        { viewed, ...(write?.feedback && { feedback: write.feedback }) },
+        () => rt.forward(write?.req ?? req, user, bearer ? "mobile_push" : "web"),
+      );
       if (
-        !["GET", "HEAD"].includes(req.method) &&
-        !(
-          req.method === "POST" &&
-          role !== "viewer" &&
-          ((role !== "reviewer" &&
-            [
-              "/api/v0/work-items",
-              "/api/v0/estimate",
-              "/api/v0/config/validate",
-              "/api/v0/config/test-filter",
-            ].includes(path)) ||
-            /^\/api\/v0\/runs\/r_\w+\/actions$/.test(path))
-        )
-      )
-        fail(403, "Workspace role cannot perform this action");
-      if (bearer && req.method === "POST") {
-        const action = await body(req);
-        if (action.kind !== "decide") fail(403, "Device sessions can only decide approvals");
-        const headers = new Headers(req.headers);
-        headers.delete("content-length");
-        req = new Request(req.url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(action),
-          signal: req.signal,
+        bearer &&
+        req.method === "GET" &&
+        response.status === 200 &&
+        path.startsWith("/api/v0/blobs/")
+      ) {
+        const hash = decodeURIComponent(path.slice("/api/v0/blobs/".length));
+        await catalog(true, async (s) => {
+          const { family, activeId } = mobileIdentity(s, bearer, workspaceHeader, directory);
+          if (!family || activeId !== w.id) fail(401, "Device session expired");
+          family.viewed = [...(family.viewed ?? []).slice(-31), { workspaceId: w.id, hash }];
         });
       }
-      const response = await (await activeRuntime(w)).forward(
-        req,
-        user,
-        bearer ? "mobile_push" : "web",
-      );
       if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
         return sessionStream(
           response,

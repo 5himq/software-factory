@@ -10,6 +10,7 @@ import {
 } from "@agentrail/contracts";
 import type { MobileDeviceTokenStore } from "@agentrail/notify";
 import type { StoreTransaction } from "@agentrail/store";
+import { factoryWrite } from "./mobile-scope.ts";
 import { type Catalog, fail, id, publicUser, type User } from "./model.ts";
 import type { HostedDirectory } from "./scim.ts";
 import { dummyPasswordHash, matchesPassword } from "./security.ts";
@@ -106,6 +107,7 @@ export type DeviceFamily = {
   accessUntil: number;
   access: string;
   refresh: string;
+  viewed?: { workspaceId: string; hash: string }[];
   lastSpent?: string;
   rotationNonce?: string;
   retryUntil?: number;
@@ -381,5 +383,5 @@ export function bearerAllowed(method: string, path: string) {
   )
     return true;
   if (method === "GET" || method === "HEAD") return path.startsWith("/api/v0/");
-  return method === "POST" && /^\/api\/v0\/runs\/r_\w+\/actions$/.test(path);
+  return factoryWrite(method, path) !== undefined;
 }

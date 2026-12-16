@@ -1,4 +1,5 @@
 import type { RunDetailResponse } from "@agentrail/contracts";
+import type { StoreTransaction } from "@agentrail/store";
 import { type Change, gates, type Telemetry } from "./executor.ts";
 import { choice, fail, field, type ModelKey, runnerStatus, type Workspace } from "./model.ts";
 import { redact } from "./runner-failures.ts";
@@ -28,21 +29,18 @@ export function modelFor(
       authKind: "subscription",
     };
 }
-export function feedbackFor(r: RunDetailResponse) {
+export async function feedbackFor(r: RunDetailResponse, tx: StoreTransaction) {
   const approval = r.approvals?.at(-1);
   const last = approval?.decisions.at(-1);
   const revision = (approval?.stage.attempt ?? 0) + 1;
-  return [
-    last?.comment,
-    ...(last?.comments ?? []).map((c) => c.text),
-    ...r.events.flatMap((e) =>
-      e.type === "session.guidance_sent" && e.payload.stage.attempt === revision
-        ? [e.payload.message]
-        : [],
-    ),
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const messages = [last?.comment, ...(last?.comments ?? []).map((c) => c.text)];
+  for (const e of r.events) {
+    if (e.type !== "session.guidance_sent" || e.payload.stage.attempt !== revision) continue;
+    messages.push(
+      (await tx.get("checkpoint", "guidance/" + e.payload.guidanceId)) ?? e.payload.message,
+    );
+  }
+  return messages.filter(Boolean).join("\n");
 }
 export function reportTrace(
   input: Record<string, unknown>,
