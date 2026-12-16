@@ -29,6 +29,18 @@
  *   transient failure is retried on the next poll.
  */
 
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import {
   decisionFromGitHubReview,
   type GitHubReview,
@@ -62,8 +74,12 @@ export type ReviewBridgeOptions = {
   get: ReturnType<typeof intakeReader>["get"];
   runs: { active(): Promise<string[]>; view(runId: string): Promise<RunView | null> };
   coordinator: Pick<WorkflowCoordinator, "act" | "finishReviews" | "dismissReview">;
-  /** GitHub login (lowercased) → factory principal. Default: `user:<login>`. */
+  /** Active GitHub host used to scope numeric solo identities (`github:<host>:<id>`). */
+  host?: string;
+  /** Solo-mode mapping: `github:<host>:<id>` (or `github:<id>` without host) for numeric ids, or lowercased login when absent. */
   identities?: Record<string, Principal>;
+  /** Resolves/pins solo identities before processing reviews; returning false keeps reviews pending. */
+  ensureIdentities?: () => Promise<boolean>;
   directory?: () => DirectoryView | Promise<DirectoryView>;
   now?: () => number;
   onWarning(message: string): void;
@@ -105,16 +121,238 @@ export function currentPositions(reviews: readonly GitHubReview[]): GitHubReview
   const latest = new Map<string, GitHubReview>();
   for (const review of [...reviews].sort((a, b) => a.id - b.id)) {
     if (!SUBSTANTIVE.has(review.state.toUpperCase())) continue;
-    const who = review.user ? `user:${review.user.login.toLowerCase()}` : `review:${review.id}`;
-    latest.set(who, review);
+    if (!review.user) {
+      latest.set(`review:${review.id}`, review);
+      continue;
+    }
+    const loginKey = review.user.login.toLowerCase();
+    const hasNumericId =
+      typeof review.user.id === "number" &&
+      Number.isSafeInteger(review.user.id) &&
+      review.user.id > 0;
+    if (hasNumericId) {
+      // Supersede any earlier login-only review for the same login, while keeping distinct numeric IDs separate.
+      latest.delete(`user:${loginKey}`);
+      latest.set(`github:${review.user.id}`, review);
+    } else {
+      // A newer login-only review conservatively supersedes earlier positions under the same login.
+      for (const [key, prev] of latest) {
+        if (prev.user?.login.toLowerCase() === loginKey) latest.delete(key);
+      }
+      latest.set(`user:${loginKey}`, review);
+    }
   }
   const rank = (r: GitHubReview) => (r.state.toUpperCase() === "CHANGES_REQUESTED" ? 0 : 1);
   return [...latest.values()].sort((a, b) => rank(a) - rank(b) || a.id - b.id);
 }
 
+const SOLO_OWNER_PIN_FILE = "solo-owner-github.json";
+
+type HostPinBindings = Record<string, number>;
+type SoloOwnerPinStore = { hosts: Record<string, HostPinBindings> };
+
+function emptyRecord<T>(): Record<string, T> {
+  return Object.create(null) as Record<string, T>;
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function normalizeHost(host: string): string {
+  return host.trim().toLowerCase();
+}
+
+function readSoloOwnerPins(path: string): { ok: true; store: SoloOwnerPinStore } | { ok: false } {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT" || code === "ENOTDIR")
+      return { ok: true, store: { hosts: emptyRecord() } };
+    return { ok: false };
+  }
+  try {
+    const raw = JSON.parse(text) as { hosts?: unknown };
+    const hosts = emptyRecord<HostPinBindings>();
+    if (raw && typeof raw === "object" && raw.hosts && typeof raw.hosts === "object") {
+      for (const [host, map] of Object.entries(raw.hosts)) {
+        const hostKey = normalizeHost(host);
+        if (!hostKey || !map || typeof map !== "object") continue;
+        const bindings = emptyRecord<number>();
+        for (const [login, id] of Object.entries(map)) {
+          if (isPositiveSafeInt(id)) bindings[login.toLowerCase()] = id;
+        }
+        hosts[hostKey] = bindings;
+      }
+    }
+    // Legacy hostless `{ bindings: ... }` entries are intentionally ignored so pins re-resolve per host.
+    return { ok: true, store: { hosts } };
+  } catch {
+    return { ok: true, store: { hosts: emptyRecord() } };
+  }
+}
+
+function readPinnedId(path: string, hostKey: string, loginKey: string): number | undefined {
+  const loaded = readSoloOwnerPins(path);
+  if (!loaded.ok) return undefined;
+  if (!Object.hasOwn(loaded.store.hosts, hostKey)) return undefined;
+  const bindings = loaded.store.hosts[hostKey];
+  if (!bindings || !Object.hasOwn(bindings, loginKey)) return undefined;
+  const pinned = bindings[loginKey];
+  return isPositiveSafeInt(pinned) ? pinned : undefined;
+}
+
+function writeSoloOwnerPin(
+  stateDir: string,
+  hostKey: string,
+  loginKey: string,
+  id: number,
+): boolean {
+  const path = join(stateDir, SOLO_OWNER_PIN_FILE);
+  const loaded = readSoloOwnerPins(path);
+  if (!loaded.ok) return false;
+  const hosts = loaded.store.hosts;
+  const hostBindings = Object.hasOwn(hosts, hostKey) ? hosts[hostKey] : emptyRecord<number>();
+  if (!hostBindings) return false;
+  hostBindings[loginKey] = id;
+  hosts[hostKey] = hostBindings;
+  const payload = `${JSON.stringify({ version: 2, hosts }, null, 2)}\n`;
+  const tmpPath = join(
+    stateDir,
+    `${SOLO_OWNER_PIN_FILE}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+  );
+  let fd: number | undefined;
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    fd = openSync(tmpPath, "wx", 0o600);
+    writeFileSync(fd, payload, "utf8");
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmpPath, path);
+    return true;
+  } catch {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {}
+    }
+    try {
+      unlinkSync(tmpPath);
+    } catch {}
+    return false;
+  }
+}
+
+/**
+ * Resolves and durably pins the solo owner's numeric GitHub user ID in `stateDir` scoped to `host` so:
+ * - explicit `--owner-github-id` binds without network calls once persisted,
+ * - restarts reuse the host-scoped pin and cannot be hijacked by a recycled login or another host, and
+ * - transient GitHub or persistence failures keep reviews pending until resolution and persistence succeed.
+ */
+export function createSoloOwnerResolver(options: {
+  owner: Principal;
+  host: string;
+  ownerGithubId?: number;
+  stateDir: string;
+  get?: (
+    path: string,
+    etag?: string | null,
+    allow?: readonly number[],
+  ) => Promise<Response> | undefined;
+  warn?: (message: string) => void;
+}) {
+  const hostKey = normalizeHost(options.host);
+  const loginKey = options.owner.id.toLowerCase();
+  const identities: Record<string, Principal> = { [loginKey]: options.owner };
+  let resolved = false;
+  let pendingId: number | undefined = options.ownerGithubId;
+  let inFlight: Promise<boolean> | undefined;
+  let warnedTransient = false;
+
+  const identityKey = (id: number) => `github:${hostKey}:${id}`;
+
+  const warnOnce = (detail: string) => {
+    if (warnedTransient) return;
+    warnedTransient = true;
+    options.warn?.(
+      `Could not resolve or persist solo owner GitHub user ID for ${options.owner.id} on ${hostKey}; keeping GitHub reviews pending until it succeeds (${detail}). Pass --owner-github-id <id> to bind it explicitly.`,
+    );
+  };
+
+  const persistAndBind = (id: number): boolean => {
+    if (!writeSoloOwnerPin(options.stateDir, hostKey, loginKey, id)) {
+      warnOnce("failed to persist solo-owner-github.json");
+      return false;
+    }
+    identities[identityKey(id)] = options.owner;
+    pendingId = undefined;
+    resolved = true;
+    return true;
+  };
+
+  if (options.ownerGithubId !== undefined) {
+    persistAndBind(options.ownerGithubId);
+  } else {
+    const pinned = readPinnedId(join(options.stateDir, SOLO_OWNER_PIN_FILE), hostKey, loginKey);
+    if (pinned !== undefined) {
+      identities[identityKey(pinned)] = options.owner;
+      resolved = true;
+    }
+  }
+
+  async function ensure(): Promise<boolean> {
+    if (resolved) return true;
+    if (pendingId !== undefined) return persistAndBind(pendingId);
+    if (!options.get) {
+      resolved = true;
+      return true;
+    }
+    if (inFlight) return inFlight;
+    inFlight = (async () => {
+      try {
+        const res = await options.get?.(
+          `users/${encodeURIComponent(options.owner.id)}`,
+          null,
+          [404],
+        );
+        if (!res) return false;
+        if (res.status === 404) {
+          resolved = true;
+          return true;
+        }
+        if (!res.ok) {
+          warnOnce(`GitHub HTTP ${res.status}`);
+          return false;
+        }
+        const profile = (await res.json()) as { id?: unknown; login?: unknown };
+        if (
+          isPositiveSafeInt(profile.id) &&
+          typeof profile.login === "string" &&
+          profile.login.toLowerCase() === loginKey
+        ) {
+          pendingId = profile.id;
+          return persistAndBind(profile.id);
+        }
+        resolved = true;
+        return true;
+      } catch (error) {
+        warnOnce(error instanceof Error ? error.message : String(error));
+        return false;
+      } finally {
+        inFlight = undefined;
+      }
+    })();
+    return inFlight;
+  }
+
+  return { identities, ensure };
+}
 /** Only decisions accepted by the workflow may fill seats. A new review must go through act. */
 export function mergeReviewCheck(
-  options: Pick<ReviewBridgeOptions, "identities" | "directory"> & {
+  options: Pick<ReviewBridgeOptions, "host" | "identities" | "ensureIdentities" | "directory"> & {
     view: ReviewBridgeOptions["runs"]["view"];
     github: Pick<GitHubClient, "pages">;
   },
@@ -142,6 +380,15 @@ export function mergeReviewCheck(
       };
 
     const directory = await options.directory?.();
+    if (!directory && options.ensureIdentities && !(await options.ensureIdentities()))
+      return {
+        ok: false,
+        retryable: true,
+        error: {
+          code: "review_read_failed",
+          message: "Could not resolve the solo owner's GitHub user ID before verifying reviews.",
+        },
+      };
     // Read every page without the poller's cache, including on retries after a CI wait.
     const reviews = await options.github.pages(
       `repos/${change.git.repo}/pulls/${number}/reviews?per_page=100`,
@@ -162,6 +409,7 @@ export function mergeReviewCheck(
         approvalId: approval.approvalId,
         bindsTo: approval.bindsTo,
         change: change.git,
+        ...(options.host && { host: options.host }),
         ...(directory && { directory }),
         ...(options.identities && { identities: options.identities }),
         receivedAt: Date.now(),
@@ -177,14 +425,21 @@ export function mergeReviewCheck(
         r.state.toUpperCase() === "DISMISSED" &&
         r.commit_id?.toLowerCase() === change.git.headSha.toLowerCase(),
     );
+    const contributors = view.contributors ?? [];
     const decisions = approval.decisions.filter(
       (vote) =>
         vote.channel !== "github_review" ||
-        live.some(
-          ({ id, actor }) =>
-            (vote.githubReviewId === undefined ? !dismissedOnHead : vote.githubReviewId === id) &&
-            samePrincipal(actor, vote.actor),
-        ),
+        ((vote.githubLogin === undefined ||
+          !contributors.some((c) =>
+            directory
+              ? directory.samePerson(c, { kind: "user", id: vote.githubLogin as string })
+              : c.id.toLowerCase() === vote.githubLogin?.toLowerCase(),
+          )) &&
+          live.some(
+            ({ id, actor }) =>
+              (vote.githubReviewId === undefined ? !dismissedOnHead : vote.githubReviewId === id) &&
+              samePrincipal(actor, vote.actor),
+          )),
     );
     if (
       !quorumMet(
@@ -301,6 +556,7 @@ export function createReviewBridge(options: ReviewBridgeOptions) {
     const change = bound ? gitChangeOf(view, bound.hash) : undefined;
     const pull = pullRequestOf(view);
     if (!change || !pull) return 0;
+    if (options.ensureIdentities && !(await options.ensureIdentities())) return 0;
     const slug = change.git.repo;
     const reviews = await reviewsOf(slug, pull.number);
     // Invalidate before delivering any new vote. Older records lack the GitHub ID, so
@@ -370,6 +626,7 @@ export function createReviewBridge(options: ReviewBridgeOptions) {
           approvalId: approval.approvalId,
           bindsTo: approval.bindsTo,
           change: { headSha: change.git.headSha },
+          ...(options.host ? { host: options.host } : {}),
           ...(options.identities ? { identities: options.identities } : {}),
           ...(directory && { directory }),
           receivedAt: now(),
