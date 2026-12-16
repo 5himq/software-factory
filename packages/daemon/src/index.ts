@@ -19,4 +19,31 @@ export {
   DEFAULT_MAX_LINES,
   type RingBuffer,
 } from "./ring-buffer.ts";
+export {
+  createSessionVault,
+  type SessionVault,
+  type SessionVaultOptions,
+  type VaultDocument,
+} from "./session-vault.ts";
+export {
+  createHostRegistry,
+  type DaemonHostView,
+  type HostHealthCheck,
+  type HostInput,
+  type HostRegistry,
+  type HostStatus,
+  parseSshConfig,
+  remoteUpgradeCommand,
+  type SshHost,
+} from "./ssh-hosts.ts";
 export { detectPrompt, stripTerminal } from "./text.ts";
+export { hooksDigest, parseWorktreeConfig, WORKTREE_CONFIG_PATH } from "./worktree-config.ts";
+export {
+  type CreatedWorktree,
+  createWorktreeManager,
+  type HookConsent,
+  type HookResult,
+  type WorktreeManager,
+  type WorktreeManagerOptions,
+  type WorktreeView,
+} from "./worktree-manager.ts";
