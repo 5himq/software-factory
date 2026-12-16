@@ -68,6 +68,15 @@ export type CreatedRunnerResponse = {
   enrollExpiresAt: string;
   setupCommands: RunnerSetupCommands;
 };
+export type RunnerDevicePreview = {
+  userCode: string;
+  name?: string;
+  os?: string;
+  arch?: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
 export type RunnerSetupCommands = {
   unix: string;
   windows: string;
@@ -262,6 +271,12 @@ export function createHostedClient(fetch: FetchLike) {
       request<{ runners: LocalRunnerView[] }>("GET", `${workspacePath(id)}/runners`),
     createRunner: (id: string, body: { name: string }) =>
       request<CreatedRunnerResponse>("POST", `${workspacePath(id)}/runners`, body),
+    previewRunnerDevice: (id: string, userCode: string) =>
+      request<RunnerDevicePreview>(
+        "GET",
+        `${workspacePath(id)}/runners/device/preview?userCode=${encodeURIComponent(userCode)}`,
+        {},
+      ),
     approveRunnerDevice: (id: string, body: { userCode: string; name?: string }) =>
       request<{ runner: LocalRunnerView; workspaceName: string }>(
         "POST",

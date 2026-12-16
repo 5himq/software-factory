@@ -76,6 +76,7 @@ import {
   failureThrottle,
   logoutRunner,
   pollRunnerDevice,
+  previewRunnerDevice,
   runnerPublicRoute,
   startRunnerDevice,
 } from "./runner-enrollment.ts";
@@ -720,6 +721,10 @@ export async function createHostedApp(options: HostedOptions = {}) {
           if (w.members.length > before && w.members.at(-1)?.role !== "viewer")
             addedReviewer = w.id;
           return result;
+        }
+        if (p[2] === "runners" && p[3] === "device" && p[4] === "preview" && p.length === 5) {
+          if (method !== "GET") fail(405, "Unsupported method");
+          return previewRunnerDevice(s, role, new URL(req.url).searchParams.get("userCode"));
         }
         if (p[2] === "runners" && p[3] === "device" && p[4] === "approve" && p.length === 5) {
           if (method !== "POST") fail(405, "Unsupported method");

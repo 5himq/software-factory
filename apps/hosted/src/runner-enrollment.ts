@@ -138,9 +138,29 @@ export function startRunnerDevice(s: Catalog, b: Record<string, unknown>, origin
   return Response.json({
     deviceCode,
     userCode: code,
-    verificationUrl: `${origin}/runner/approve?code=${code}`,
+    // The code stays out of the URL: a link that arrives with a code already in it invites an
+    // approver to confirm a login they did not start (see the approve screen).
+    verificationUrl: `${origin}/runner/approve`,
     expiresIn: DEVICE_TTL_SECONDS,
     interval: DEVICE_INTERVAL_SECONDS,
+  });
+}
+
+/** What a workspace maintainer sees about a pending login before approving it. */
+export function previewRunnerDevice(s: Catalog, role: Role, userCode: unknown) {
+  if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
+  const code = normalizeUserCode(userCode);
+  if (!code) fail(400, "Invalid userCode");
+  pruneRunnerDevices(s);
+  const record = s.runnerDevices?.find((r) => r.userCode === code && !r.approved);
+  if (!record) fail(404, "Unknown or expired code");
+  return Response.json({
+    userCode: record.userCode,
+    ...(record.name && { name: record.name }),
+    ...(record.os && { os: record.os }),
+    ...(record.arch && { arch: record.arch }),
+    createdAt: record.createdAt,
+    expiresAt: record.expiresAt,
   });
 }
 
