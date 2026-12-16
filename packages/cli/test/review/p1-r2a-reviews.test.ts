@@ -1,6 +1,9 @@
+import { createEffectors } from "@agentrail/effectors";
+import { createGitHubClient } from "@agentrail/github";
+import { gitChangeOf, latestPull, type ReviewDelivery } from "@agentrail/workflow";
 import { expect, it } from "vitest";
 import { reviewer, second, setup } from "../../../workflow/test/fixture.ts";
-import { createReviewBridge } from "../../src/up-reviews.ts";
+import { createReviewBridge, mergeReviewCheck } from "../../src/up-reviews.ts";
 
 async function waitingReview() {
   const t = await setup();
@@ -183,3 +186,185 @@ it("delivers a later changes request from a reviewer whose GitHub vote was alrea
     text: "Please cover the null case.",
   });
 });
+
+it("keeps pending guidance when a dismissal invalidates an open round", async () => {
+  const { t, id, first, bridge } = await waitingForQuorum();
+  const approval = Object.values((await t.view(id)).approvals)[0];
+  if (!approval) throw Error("missing approval");
+  const message = "Cover the empty input case.";
+  const via: ReviewDelivery = { channel: "github_review", reviewApprovalId: approval.approvalId };
+  const result = await t.coordinator.act(id, { kind: "guide", message }, second, "remark", via);
+  expect(result.ok).toBe(true);
+  first.state = "DISMISSED";
+  await bridge.poll();
+  await t.drain();
+  expect(Object.values((await t.view(id)).approvals).map((a) => a.status)).toEqual([
+    "invalidated",
+    "open",
+  ]);
+  await bridge.poll();
+  await t.drain();
+  expect(t.executor.requests.at(-1)?.feedback).toEqual({ cause: "guidance", text: message });
+  expect((await t.checkLog()).matches).toBe(true);
+});
+
+async function satisfiedMerge(unavailable = false) {
+  const { t, id, first, reviews, bridge } = await waitingForQuorum();
+  reviews.push({ ...first, id: 2, user: { login: second.id, type: "User" } });
+  expect(await bridge.poll()).toBe(1);
+  const view = await t.view(id);
+  const approval = Object.values(view.approvals)[0];
+  const change = gitChangeOf(view);
+  const pull = latestPull(view);
+  if (approval?.status !== "satisfied" || !change || !pull) throw Error("missing approval or PR");
+  const writes: string[] = [];
+  const reads: string[] = [];
+  const client = createGitHubClient({
+    baseUrl: "https://forge.example",
+    tokenProvider: { getToken: async () => ({ ok: true, value: "test-token-merge" }) },
+    async fetch(url, init) {
+      if (url.pathname === "/graphql") {
+        if (String(init.body).includes("enqueuePullRequest")) {
+          writes.push("enqueue");
+          return Response.json({
+            data: { enqueuePullRequest: { mergeQueueEntry: { id: "entry" } } },
+          });
+        }
+        return Response.json({
+          data: {
+            repository: {
+              pullRequest: {
+                ...pull,
+                id: "pr",
+                headRefOid: change.git.headSha,
+                baseRefName: "main",
+                baseRefOid: change.git.baseSha,
+                merged: false,
+                isDraft: false,
+                mergeCommit: null,
+                mergeQueue: { id: "queue" },
+                mergeQueueEntry: null,
+                autoMergeRequest: null,
+              },
+            },
+          },
+        });
+      }
+      reads.push(url.pathname + url.search);
+      if (url.searchParams.has("page"))
+        return unavailable ? new Response(null, { status: 503 }) : Response.json(reviews.slice(1));
+      return Response.json([first], { headers: { link: `<${url}&page=2>; rel="next"` } });
+    },
+  });
+  const merge = createEffectors({
+    client,
+    owner: "acme",
+    botLogin: "factory[bot]",
+    runBaseUrl: "https://factory.example",
+    verifyMergeApproval: mergeReviewCheck({ github: client, view: async () => view }),
+  }).find((e) => e.name === "github.merge_pull_request");
+  if (!merge) throw Error("missing merge");
+  const submit = () =>
+    merge.apply(
+      {
+        runId: id,
+        effect: merge.name,
+        stage: { id: "merge", attempt: 1 },
+        idempotencyKey: "merge",
+        workItem: view.workItem,
+        approval,
+        change,
+        params: { number: pull.number },
+      },
+      new AbortController().signal,
+    );
+  return { submit, reviews, first, approval, writes, reads };
+}
+
+it("refuses enqueue after a counted dismissal even if an unrecorded reviewer approves", async () => {
+  const { submit, reviews, first, writes, reads } = await satisfiedMerge();
+  first.state = "DISMISSED";
+  reviews.push({ ...first, id: 3, user: { login: "third", type: "User" }, state: "APPROVED" });
+  expect(await submit()).toMatchObject({ ok: false, error: { code: "review_quorum_lost" } });
+  expect(reads).toHaveLength(2);
+  expect(writes).toEqual([]);
+});
+
+it("enqueues when a surviving GitHub vote and a recorded web vote still fill quorum", async () => {
+  const { submit, first, approval, writes } = await satisfiedMerge();
+  // Model a surplus eligible decision in the journal. The simple fixture closes at two.
+  approval.decisions.push({
+    actor: { kind: "user", id: "third" },
+    channel: "web",
+    decision: "approve",
+    at: "2026-11-25T10:00:00.000Z",
+  });
+  first.state = "DISMISSED";
+  expect(await submit()).toMatchObject({ ok: true, result: { status: "queued" } });
+  expect(writes).toEqual(["enqueue"]);
+});
+
+it("refuses a wrong-head vote or a later request for changes on another page", async () => {
+  const { submit, first, reviews, writes } = await satisfiedMerge();
+  const head = first.commit_id;
+  first.commit_id = "b".repeat(40);
+  expect(await submit()).toMatchObject({ ok: false, error: { code: "review_quorum_lost" } });
+  first.commit_id = head;
+  reviews.push({ ...first, id: 3, state: "CHANGES_REQUESTED" });
+  expect(await submit()).toMatchObject({ ok: false, error: { code: "review_quorum_lost" } });
+  expect(writes).toEqual([]);
+});
+
+it("does not consult GitHub reviews for a web-only approval", async () => {
+  const { submit, approval, reads } = await satisfiedMerge();
+  for (const vote of approval.decisions) {
+    vote.channel = "web";
+    delete vote.githubReviewId;
+  }
+  expect(await submit()).toMatchObject({ ok: true });
+  expect(reads).toEqual([]);
+});
+
+it("refuses to enqueue and retries when the last review page is unavailable", async () => {
+  const { submit, writes } = await satisfiedMerge(true);
+  expect(await submit()).toMatchObject({
+    ok: false,
+    retryable: true,
+    error: { code: "review_read_failed" },
+  });
+  expect(writes).toEqual([]);
+});
+
+it("cannot substitute an unrecorded reapproval for a dismissed legacy vote", async () => {
+  const { submit, approval, first, reviews, writes } = await satisfiedMerge();
+  const vote = approval.decisions.find((d) => d.githubReviewId === first.id);
+  if (!vote) throw Error("missing vote");
+  delete vote.githubReviewId;
+  reviews.push({ ...first, id: 3 });
+  first.state = "DISMISSED";
+  expect(await submit()).toMatchObject({ ok: false, error: { code: "review_quorum_lost" } });
+  expect(writes).toEqual([]);
+});
+
+for (const state of ["CHANGES_REQUESTED", "COMMENTED"]) {
+  it(`follows the normal stage order after ${state} sends a reopened review back to the agent`, async () => {
+    const { t, id, first, reviews, bridge } = await waitingForQuorum();
+    const merge = t.effectors.find((e) => e.name === "github.merge_pull_request");
+    if (!merge) throw Error("missing merge");
+    merge.apply = async () => ({
+      ok: false,
+      retryable: false,
+      error: { code: "review_quorum_lost", message: "The approval was dismissed." },
+    });
+    expect((await t.decide(id, "approve", second)).ok).toBe(true);
+    await t.drain();
+    expect((await t.view(id)).approvalRecheck?.effectStage).toBe("merge");
+    first.state = "DISMISSED";
+    reviews.push({ ...first, id: 3, state, body: "Please handle empty input." });
+    expect(await bridge.poll()).toBe(1);
+    const view = await t.view(id);
+    expect(view.current.kind).toBe("agent");
+    expect(view.approvalRecheck).toBeUndefined();
+    expect((await t.checkLog()).matches).toBe(true);
+  });
+}

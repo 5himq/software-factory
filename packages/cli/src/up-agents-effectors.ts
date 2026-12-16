@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { FactoryEvent } from "@agentrail/contracts";
-import { createEffectors } from "@agentrail/effectors";
+import { createEffectors, type EffectorsOptions } from "@agentrail/effectors";
 import { createGitHubClient, type GitHubClient } from "@agentrail/github";
 import type { CoreSource } from "@agentrail/server";
 import type { gitChangeSource } from "@agentrail/verify";
@@ -49,6 +49,7 @@ export function wireAgentEffectors(input: {
   stateDir: string;
   rt: AgentsRuntime;
   github: GitHubClient;
+  verifyMergeApproval: NonNullable<EffectorsOptions["verifyMergeApproval"]>;
   repoOwner: string;
   bot: BotIdentity;
   source: CoreSource;
@@ -64,6 +65,7 @@ export function wireAgentEffectors(input: {
   const real = () =>
     (built ??= createEffectors({
       client: github,
+      verifyMergeApproval: input.verifyMergeApproval,
       owner: repoOwner,
       botLogin: bot.login,
       runBaseUrl: baseUrl,

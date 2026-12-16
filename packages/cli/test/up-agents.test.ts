@@ -487,10 +487,13 @@ describe("factory up --agents: an issue to a merged pull request", () => {
     ).toBe(true);
   }, 120_000);
 
-  for (const movesHead of [false, true]) {
-    it(movesHead
-      ? "refuses a head pushed while approved CI is pending"
-      : "merges the approved head when required CI passes", async () => {
+  for (const scenario of ["approved", "pushed", "dismissed"]) {
+    const movesHead = scenario === "pushed";
+    it(scenario === "dismissed"
+      ? "reopens review when GitHub dismisses the satisfied vote while CI is pending"
+      : movesHead
+        ? "refuses a head pushed while approved CI is pending"
+        : "merges the approved head when required CI passes", async () => {
       let clockOffset = 0;
       s = await setup(dir, FIX, { now: () => Date.now() + clockOffset });
       s.forge.requireCheck("CI passed");
@@ -537,10 +540,27 @@ describe("factory up --agents: an issue to a merged pull request", () => {
         await git(s.forge.bare, ["update-ref", `refs/heads/${pull.head}`, newHead, headSha]);
         s.forge.passRequiredCheck(newHead);
       } else {
+        if (scenario === "dismissed") s.forge.dismissReview(pull.number, REVIEWER);
         s.forge.passRequiredCheck(headSha);
       }
       clockOffset += 60_000;
 
+      if (scenario === "dismissed") {
+        const reopened = await until(
+          s,
+          runId,
+          (d) => !!openApproval(d, "review") || ["succeeded", "failed"].includes(d.run.status),
+          "a fresh review round",
+        );
+        expect(pull.merged).toBe(false);
+        expect(s.forge.refSha("refs/heads/main")).toBe(s.forge.baseSha);
+        expect(
+          s.forge.requests.filter((r) => r.method === "PUT" && r.path.endsWith("/merge")),
+        ).toHaveLength(1);
+        expect(openApproval(reopened, "review")?.stage.attempt).toBe(2);
+        s.forge.review(pull.number, REVIEWER, "APPROVED");
+        await s.started.agents?.pollOnce();
+      }
       const expected = movesHead ? "failed" : "succeeded";
       const done = await until(s, runId, (d) => d.run.status === expected, expected);
       const puts = s.forge.requests.filter((r) => r.method === "PUT" && r.path.endsWith("/merge"));

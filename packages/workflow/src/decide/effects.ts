@@ -13,6 +13,7 @@ import {
 import {
   independentApproval,
   reopenForIndependence,
+  reopenForReview,
   restartApproval,
   satisfiedFor,
 } from "./approvals.ts";
@@ -328,6 +329,18 @@ export function effectResult(
     return;
   }
   if (current) {
+    if (
+      checks &&
+      error.code === "review_quorum_lost" &&
+      fx.approvalId &&
+      !TERMINAL.has(m.s.status)
+    ) {
+      const approval = m.s.approvals[fx.approvalId];
+      if (approval?.status === "satisfied") {
+        reopenForReview(m, approval, error.message);
+        return;
+      }
+    }
     if (error.code === "publication_refused") {
       block(m, "policy_denied", error.message, { stage: fx.stage });
       return;

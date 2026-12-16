@@ -9,6 +9,12 @@ export interface EffectorsOptions {
   botLogin: string;
   /** Web app origin and optional path prefix. */
   runBaseUrl: string;
+  /** Revalidate the workflow's recorded votes immediately before a new merge or enqueue. */
+  verifyMergeApproval?: (
+    request: EffectRequest,
+    pullNumber: number,
+    signal: AbortSignal,
+  ) => Promise<EffectFailure | undefined>;
 }
 
 export type EffectFailure = Extract<EffectResult, { ok: false }>;

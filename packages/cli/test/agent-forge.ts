@@ -54,7 +54,7 @@ export type ForgePull = {
 export type ForgeReview = {
   id: number;
   user: Login;
-  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
+  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED";
   commit_id: string;
   body: string;
   submitted_at: string;
@@ -455,6 +455,13 @@ export async function agentForge(options: {
       };
       issues.push(issue);
       return issue;
+    },
+    dismissReview(number: number, login: string) {
+      const vote = reviews
+        .get(number)
+        ?.findLast((r) => r.user.login === login && r.state === "APPROVED");
+      if (!vote) throw Error("Missing approval");
+      vote.state = "DISMISSED";
     },
     /** A review on a pull request, on its current head unless `commit` says otherwise. */
     review(

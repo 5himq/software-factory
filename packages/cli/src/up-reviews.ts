@@ -29,8 +29,15 @@
  *   transient failure is retried on the next poll.
  */
 
-import { decisionFromGitHubReview, type GitHubReview } from "@agentrail/approvals";
+import {
+  decisionFromGitHubReview,
+  type GitHubReview,
+  quorumMet,
+  samePrincipal,
+} from "@agentrail/approvals";
 import type { PlanComment, Principal, RunActionRequest } from "@agentrail/contracts";
+import type { EffectorsOptions } from "@agentrail/effectors";
+import type { GitHubClient } from "@agentrail/github";
 import type { reader as intakeReader } from "@agentrail/intake";
 import {
   type DirectoryView,
@@ -74,13 +81,17 @@ const nextLink = (response: Response) =>
 
 function parseReviews(data: unknown): GitHubReview[] {
   if (!Array.isArray(data)) throw Error("Invalid review list");
-  return data.filter(
+  const reviews = data.filter(
     (r): r is GitHubReview =>
       typeof r === "object" &&
       r !== null &&
-      typeof r.id === "number" &&
-      typeof r.state === "string",
+      Number.isSafeInteger(r.id) &&
+      typeof r.state === "string" &&
+      (r.user === null || typeof r.user?.login === "string") &&
+      (r.commit_id === null || typeof r.commit_id === "string"),
   );
+  if (reviews.length !== data.length) throw Error("Invalid GitHub review");
+  return reviews;
 }
 
 const SUBSTANTIVE = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
@@ -99,6 +110,105 @@ export function currentPositions(reviews: readonly GitHubReview[]): GitHubReview
   }
   const rank = (r: GitHubReview) => (r.state.toUpperCase() === "CHANGES_REQUESTED" ? 0 : 1);
   return [...latest.values()].sort((a, b) => rank(a) - rank(b) || a.id - b.id);
+}
+
+/** Only decisions accepted by the workflow may fill seats. A new review must go through act. */
+export function mergeReviewCheck(
+  options: Pick<ReviewBridgeOptions, "identities" | "directory"> & {
+    view: ReviewBridgeOptions["runs"]["view"];
+    github: Pick<GitHubClient, "pages">;
+  },
+): NonNullable<EffectorsOptions["verifyMergeApproval"]> {
+  return async (request, number, signal) => {
+    const view = await options.view(request.runId);
+    const approval = request.approval && view?.approvals[request.approval.approvalId];
+    const change = request.change;
+    if (!view || approval?.status !== "satisfied" || !change)
+      return {
+        ok: false,
+        retryable: false,
+        error: { code: "stale_approval", message: "The merge approval is no longer satisfied." },
+      };
+    if (!approval.decisions.some((d) => d.channel === "github_review" && d.decision === "approve"))
+      return;
+    if (latestPull(view)?.number !== number)
+      return {
+        ok: false,
+        retryable: false,
+        error: {
+          code: "stale_approval",
+          message: "The merge targets a different pull request from the review.",
+        },
+      };
+
+    const directory = await options.directory?.();
+    // Read every page without the poller's cache, including on retries after a CI wait.
+    const reviews = await options.github.pages(
+      `repos/${change.git.repo}/pulls/${number}/reviews?per_page=100`,
+      parseReviews,
+      { signal },
+    );
+    if (!reviews.ok)
+      return {
+        ok: false,
+        retryable: true,
+        error: {
+          code: "review_read_failed",
+          message: "Could not verify GitHub reviews before merging.",
+        },
+      };
+    const live = currentPositions(reviews.value).flatMap((review) => {
+      const mapped = decisionFromGitHubReview(review, {
+        approvalId: approval.approvalId,
+        bindsTo: approval.bindsTo,
+        change: change.git,
+        ...(directory && { directory }),
+        ...(options.identities && { identities: options.identities }),
+        receivedAt: Date.now(),
+      });
+      return mapped.kind === "decision" && mapped.decision.decision === "approve"
+        ? [{ id: review.id, actor: mapped.decision.actor }]
+        : [];
+    });
+    // As in the poller, an older vote without a review ID cannot be distinguished from
+    // a dismissal on this head. Let the bridge record any replacement in a fresh round.
+    const dismissedOnHead = reviews.value.some(
+      (r) =>
+        r.state.toUpperCase() === "DISMISSED" &&
+        r.commit_id?.toLowerCase() === change.git.headSha.toLowerCase(),
+    );
+    const decisions = approval.decisions.filter(
+      (vote) =>
+        vote.channel !== "github_review" ||
+        live.some(
+          ({ id, actor }) =>
+            (vote.githubReviewId === undefined ? !dismissedOnHead : vote.githubReviewId === id) &&
+            samePrincipal(actor, vote.actor),
+        ),
+    );
+    if (
+      !quorumMet(
+        {
+          ...approval,
+          opened: {
+            quorum: approval.quorum.map((q) => ({ ...q, eligible: q.eligible ?? [] })),
+            excluded: [...approval.excluded, ...(view.contributors ?? [])],
+            timers: [],
+          },
+          decisions: decisions.map((d) => ({ ...d, at: Date.parse(d.at) })),
+        },
+        directory,
+      )
+    )
+      return {
+        ok: false,
+        retryable: false,
+        error: {
+          code: "review_quorum_lost",
+          message: "Current GitHub reviews no longer satisfy the approval on this head.",
+        },
+      };
+  };
 }
 
 export function createReviewBridge(options: ReviewBridgeOptions) {
@@ -195,7 +305,7 @@ export function createReviewBridge(options: ReviewBridgeOptions) {
     const reviews = await reviewsOf(slug, pull.number);
     // Invalidate before delivering any new vote. Older records lack the GitHub ID, so
     // conservatively refresh their round once when we see a dismissal on this head.
-    if (approval.status === "open" && !approval.guidance?.length) {
+    if (approval.status === "open") {
       const votes = approval.decisions.filter(
         (d) => d.channel === "github_review" && d.decision === "approve",
       );
