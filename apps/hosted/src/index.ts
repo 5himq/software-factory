@@ -102,7 +102,8 @@ import {
   type TransportPeer,
   workspaceName,
 } from "./security.ts";
-import { catalogScope, kmsProvider, openStorage } from "./storage.ts";
+import { listSessions, revokeSession } from "./sessions.ts";
+import { catalogScope, digest, kmsProvider, openStorage } from "./storage.ts";
 import { type MobileLinks, wellKnown } from "./well-known.ts";
 import { widgetSnapshot } from "./widget.ts";
 
@@ -744,7 +745,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
       method = req.method;
     const b = ["POST", "PUT", "PATCH"].includes(method) ? await body(req) : {};
     const cookies: string[] = [],
-      cookie = (name: string, v: string) => cookies.push(guard.cookie(name, v, origin));
+      cookie = (name: string, v: string) => cookies.push(...guard.cookie(name, v, origin));
     if (p[0] === "workspaces" && p[2] === "governance") {
       const { w, u, role } = await catalog(false, async (s, tx) => {
         const { user: u } = await who(s, tx);
@@ -817,9 +818,37 @@ export async function createHostedApp(options: HostedOptions = {}) {
           directory,
           loginThrottle,
           clientIp(req, peer),
+          req.headers.get("user-agent") ?? undefined,
         );
       const u = whoAmI.user;
       if (!u) fail(401, "Sign in first");
+      if (p[0] === "sessions") {
+        const active = token ? digest(token) : undefined;
+        if (p.length === 1 && method === "GET") {
+          const list = await listSessions(tx, u.id, Date.now());
+          return Response.json({
+            sessions: list.map((v) => ({
+              id: v.id,
+              createdAt: v.createdAt,
+              lastSeenAt: v.lastSeenAt,
+              userAgent: v.userAgent,
+              ip: v.ip,
+              current: active !== undefined && v.recordKey === active,
+            })),
+          });
+        }
+        if (p.length === 2 && method === "DELETE") {
+          const result = await revokeSession(tx, u.id, p[1]!, { activeRecordKey: active });
+          if (!result.found) fail(404, "Unknown session");
+          if (result.wasActive) {
+            // Revoking the session the caller is signed in on also clears their cookie.
+            cookie(sessionName, "");
+            cookie(workspaceName, "");
+          }
+          return new Response(null, { status: 204 });
+        }
+        fail(405, "Unsupported method");
+      }
       if (p[0] !== "workspaces") fail(404, "Unknown route");
       if (p.length === 1) {
         if (method === "POST") return createWorkspace(s, u, b, cookie, storage.provision);

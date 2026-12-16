@@ -1,5 +1,11 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { fail } from "./model.ts";
+/**
+ * Cookie names, bare. The emitter prefixes them with `__Host-` whenever the connection would
+ * accept it (`Secure; Path=/; no Domain`). The reader looks for the prefixed form first and
+ * falls back to the bare name so a browser that still holds a pre-`__Host-` cookie from before
+ * a deploy stays signed in until its next login or logout rewrites it.
+ */
 export const sessionName = "sf_hosted_session",
   workspaceName = "sf_hosted_workspace";
 /** Constant-time comparison of two stored hash strings. */
@@ -8,6 +14,12 @@ export function sameHash(a: string, b: string) {
     y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
+/**
+ * A `__Host-` prefix pins a cookie to its origin's scheme, forbids a `Domain` attribute and
+ * requires `Path=/` and `Secure`, so a sibling or parent host cannot pin or read it. In dev, HTTP
+ * disallows `__Host-` because `Secure` cannot be set, so the bare name is used instead.
+ */
+export const cookiePrefix = "__Host-";
 export function passwordHash(password: string) {
   const salt = randomBytes(16).toString("hex");
   return `${salt}.${scryptSync(password, salt, 64).toString("hex")}`;
@@ -70,28 +82,44 @@ export function security() {
       return external;
     },
     read(req: Request, name: string) {
-      const cookie = req.headers
-        .get("cookie")
-        ?.split(/;\s*/)
-        .find((v) => v.startsWith(`${name}=`))
-        ?.slice(name.length + 1);
-      if (!cookie) return;
-      const [value, sig, ...extra] = cookie.split(".");
-      if (!value || !sig || extra.length) return;
-      const expected = Buffer.from(sign(name, value)),
-        received = Buffer.from(sig);
-      return expected.length === received.length && timingSafeEqual(expected, received)
-        ? value
-        : undefined;
+      // Try the `__Host-` form first, then fall back to the bare one so a stale cookie from
+      // before a deploy stays readable until it is rewritten. Both are signed by the same
+      // secret under the same canonical name (`sign(name, value)`), so a legacy cookie's
+      // signature is valid under the prefixed form too.
+      for (const read of [`${cookiePrefix}${name}`, name]) {
+        const cookie = req.headers
+          .get("cookie")
+          ?.split(/;\s*/)
+          .find((v) => v.startsWith(`${read}=`))
+          ?.slice(read.length + 1);
+        if (!cookie) continue;
+        const [value, sig, ...extra] = cookie.split(".");
+        if (!value || !sig || extra.length) continue;
+        const expected = Buffer.from(sign(name, value)),
+          received = Buffer.from(sig);
+        if (expected.length === received.length && timingSafeEqual(expected, received)) {
+          return value;
+        }
+      }
+      return undefined;
     },
     isHttps(req: Request) {
       if (origin) return origin.protocol === "https:";
       if (e.TRUST_PROXY === "1" && req.headers.get("x-forwarded-proto") === "https") return true;
       return new URL(req.url).protocol === "https:";
     },
-    cookie(name: string, value: string, origin: string) {
+    cookie(name: string, value: string, origin: string): string[] {
       const secure = origin.startsWith("https:") || e.NODE_ENV === "production";
-      return `${name}=${value ? `${value}.${sign(name, value)}` : ""}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 604800 : 0}${secure ? "; Secure" : ""}`;
+      const emit = secure ? `${cookiePrefix}${name}` : name;
+      const body = `=${value ? `${value}.${sign(name, value)}` : ""}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 604800 : 0}${secure ? "; Secure" : ""}`;
+      // Logout must clear whichever form the browser is still holding, so both are emitted
+      // when the value is empty. Writing a value only emits the active form: the reader prefers
+      // it, and the other one would be rewritten by the next legitimate read anyway.
+      if (value) return [`${emit}${body}`];
+      const legacy = `=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure ? "; Secure" : ""}`;
+      return secure
+        ? [`${cookiePrefix}${name}${legacy}`, `${name}${legacy}`]
+        : [`${name}${legacy}`];
     },
   };
 }

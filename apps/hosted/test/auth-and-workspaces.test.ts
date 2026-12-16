@@ -203,12 +203,18 @@ it("emits HSTS only on HTTPS responses and forces Secure cookies in production",
     process.env.NODE_ENV = "production";
     process.env.HOSTED_SESSION_SECRET = "test-production-session-secret";
     const prodGuard = security();
-    expect(prodGuard.cookie("sf_hosted_session", "tok_1", "http://127.0.0.1:7347")).toContain(
-      "; Secure",
-    );
-    expect(prodGuard.cookie("sf_hosted_session", "", "http://127.0.0.1:7347")).toContain(
-      "; Secure",
-    );
+    // cookie() returns one line per Set-Cookie header the caller must emit; logout emits two so
+    // a stale pre-`__Host-` cookie from before a deploy is cleared alongside the active one.
+    expect(
+      prodGuard
+        .cookie("sf_hosted_session", "tok_1", "http://127.0.0.1:7347")
+        .every((c) => c.includes("; Secure")),
+    ).toBe(true);
+    expect(
+      prodGuard
+        .cookie("sf_hosted_session", "", "http://127.0.0.1:7347")
+        .every((c) => c.includes("; Secure")),
+    ).toBe(true);
 
     const prodReg = await f.client().request("POST", "/api/hosted/auth/register", {
       email: "prod-cookie@example.test",

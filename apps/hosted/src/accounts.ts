@@ -22,6 +22,7 @@ import {
   sessionName,
   workspaceName,
 } from "./security.ts";
+import { forgetSession, recordSession } from "./sessions.ts";
 import { digest } from "./storage.ts";
 export type Identity = { user?: User; activeId?: string };
 export type Session = (state: Catalog, identity: Identity) => unknown;
@@ -59,9 +60,17 @@ export async function auth(
   directory?: HostedDirectory,
   throttle?: MobileLoginThrottle,
   ip?: string,
+  userAgent?: string,
 ) {
   if (route === "logout") {
-    if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
+    if (token) {
+      // Read the record before overwriting it, so we know which user's index entry to prune.
+      const record = JSON.parse(
+        (await tx.get("checkpoint", `session/${digest(token)}`)) ?? "null",
+      ) as { userId?: string } | null;
+      await tx.put("checkpoint", `session/${digest(token)}`, "null");
+      if (record?.userId) await forgetSession(tx, record.userId, token);
+    }
     cookie(sessionName, "");
     cookie(workspaceName, "");
     return Response.json({ ok: true });
@@ -96,18 +105,23 @@ export async function auth(
   // Rotate the session: a login/register burns the presented session record
   // instead of leaving a possibly fixed or stolen token valid alongside the
   // fresh one (same revocation as logout).
-  if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
+  if (token) {
+    await tx.put("checkpoint", `session/${digest(token)}`, "null");
+    await forgetSession(tx, user.id, token);
+  }
   const nonce = id(),
-    active = state.workspaces.find((w) => w.members.some((m) => m.userId === user.id));
+    active = state.workspaces.find((w) => w.members.some((m) => m.userId === user.id)),
+    until = Date.now() + 604800000;
   await tx.put(
     "checkpoint",
     `session/${digest(nonce)}`,
     JSON.stringify({
       userId: user.id,
       generation: directory?.capture(user.id),
-      until: Date.now() + 604800000,
+      until,
     }),
   );
+  await recordSession(tx, user.id, nonce, until, { now: Date.now(), ip, userAgent });
   cookie(sessionName, nonce);
   cookie(workspaceName, active?.id ?? "");
   return Response.json(
