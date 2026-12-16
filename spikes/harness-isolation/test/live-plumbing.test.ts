@@ -10,10 +10,11 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claudeInitBaseline, claudeInitRecipe, probeRecipe } from "./samples.ts";
 
-const RUN_TS = new URL("../run.ts", import.meta.url).pathname;
+const RUN_TS = fileURLToPath(new URL("../run.ts", import.meta.url));
 const REAL_KEY = "test-key-anthropic-REAL-0099";
 const hasCurl = spawnSync("curl", ["--version"]).status === 0;
 
