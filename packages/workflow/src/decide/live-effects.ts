@@ -1,5 +1,6 @@
 import type { StageInstance, VerifyLiveStage } from "@agentrail/contracts";
 import { digestOf } from "../canonical.ts";
+import { isForgeEffect } from "../forge-effects.ts";
 import type { PullState } from "../observe.ts";
 import { durationMs } from "../simple.ts";
 import {
@@ -199,8 +200,29 @@ function rollback(m: DecisionContext, stage: StageInstance, gate: string) {
       `${gate} failed after the merge, and the revert pull request couldn't be opened.`,
       { stage, blocked: { gate, retriesUsed: 0 } },
     );
+  const forge = foreignMerge(m.s);
+  if (!earlier && forge)
+    return block(
+      m,
+      "gate_failed",
+      `${gate} failed after the merge, and reverting a ${forge} merge isn't supported yet.`,
+      { stage, blocked: { gate, retriesUsed: 0 } },
+    );
   if (!earlier) requestRevert(m, `${gate} failed after the merge.`);
   setTimer(m, `${m.s.runId}:rollback:${stage.attempt}`, "wait", m.now + waitMs(m), { stage });
+}
+
+/**
+ * The forge of the run's merge when it isn't GitHub's (#94). The revert is still `github.revert`,
+ * which would act on a GitHub pull request with the same number, so such a merge isn't reverted.
+ */
+export function foreignMerge(s: DecisionContext["s"]): string | undefined {
+  const merge = Object.values(s.effects).find(
+    (fx) => isForgeEffect(fx.effect, "merge_change") && fx.status === "succeeded",
+  );
+  return merge && merge.effect !== "github.merge_pull_request"
+    ? merge.effect.split(".")[0]
+    : undefined;
 }
 
 /** The run's revert: a person's `revert` action, or a rollback. One per run. */
