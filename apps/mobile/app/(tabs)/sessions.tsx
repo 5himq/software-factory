@@ -1,363 +1,260 @@
-import type { RunStatus, RunSummary } from "@agentrail/contracts";
-import type { SemanticStatusKey } from "@agentrail/design-tokens";
-import { useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useMobileSession } from "../../src/auth/context.tsx";
 import { useMobileInbox } from "../../src/inbox/context.tsx";
-import { isTerminalRunStatus } from "../../src/model/navigation.ts";
+import { QrPairSheet } from "../../src/pairing/QrPairSheet.tsx";
+import {
+  getLanOnly,
+  pairingTransportAvailable,
+  qrScanner,
+  setLanOnly,
+  usePairing,
+} from "../../src/pairing/runtime.ts";
+import {
+  filterSessions,
+  type SessionSegment,
+  type SessionsState,
+  segmentCounts,
+} from "../../src/sessions/controller.ts";
+import { useSessionsRuntime } from "../../src/sessions/runtime.ts";
+import { SessionCard } from "../../src/sessions/SessionCard.tsx";
 import {
   Button,
   Card,
   EmptyState,
-  NativeSheet,
   SegmentedControl,
   StatusPill,
-  TabIcon,
 } from "../../src/ui/components/index.ts";
-import {
-  createMobileStyles,
-  dynamicTypeProps,
-  radii,
-  spacing,
-  tabularNums,
-  typography,
-  useMobileStyles,
-  useMobileTheme,
-} from "../../src/ui/theme.ts";
+import { dynamicTypeProps, spacing, useMobileTheme } from "../../src/ui/theme.ts";
 
-type SessionFilter = "active" | "needs_input" | "all";
-
-function formatDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return "0m";
-  const totalMinutes = Math.floor(ms / 60_000);
-  if (totalMinutes < 1) return "<1m";
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
-}
-
-function sessionStatusMeta(status: RunStatus): { label: string; key: SemanticStatusKey } {
-  switch (status) {
-    case "running":
-      return { label: "Running", key: "running" };
-    case "verifying":
-      return { label: "Verifying", key: "running" };
-    case "queued":
-      return { label: "Queued", key: "neutral" };
-    case "awaiting_approval":
-      return { label: "Needs approval", key: "waiting" };
-    case "awaiting_input":
-      return { label: "Needs input", key: "waiting" };
-    case "blocked":
-      return { label: "Blocked", key: "blocked" };
-    case "succeeded":
-      return { label: "Succeeded", key: "pass" };
-    case "failed":
-    case "rejected":
-      return { label: status === "failed" ? "Failed" : "Rejected", key: "fail" };
-    default:
-      return { label: status.replaceAll("_", " "), key: "neutral" };
-  }
-}
-
-function needsHumanInput(status: RunStatus): boolean {
-  return status === "awaiting_input" || status === "awaiting_approval" || status === "blocked";
-}
+const REFRESH_MS = 5_000;
+const NONE: SessionsState = { sessions: [], loading: false, runners: [], allowRemoteInput: {} };
+const noSubscription = () => () => {};
+const noSnapshot = () => NONE;
 
 export default function SessionsScreen() {
   const { state } = useMobileSession();
   const { inbox, controller: inboxController } = useMobileInbox();
-  const { colors, styles: baseStyles } = useMobileTheme();
-  const { styles } = useMobileStyles(sessionStyles);
+  const { colors, styles: base } = useMobileTheme();
   const router = useRouter();
-
-  const [filter, setFilter] = useState<SessionFilter>("active");
-  const [runs, setRuns] = useState<readonly RunSummary[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>();
-  const [showPairingSheet, setShowPairingSheet] = useState(false);
-
-  const session = state.status === "signed_in" ? state : null;
-  const workspaceClient = session?.signingOut ? null : (session?.workspaceClient ?? null);
-  const workspaceId = session?.activeWorkspace?.id ?? null;
-
-  const loadRuns = useCallback(async () => {
-    if (!workspaceClient) {
-      setRuns([]);
-      return;
-    }
-    setLoading(true);
-    setError(undefined);
-    const result = await workspaceClient.listRuns();
-    if (result.ok) {
-      setRuns(result.value);
-    } else {
-      setError("Couldn’t load active sessions. Pull down to retry.");
-    }
-    setLoading(false);
-  }, [workspaceClient]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Reload sessions whenever the workspace or live event cursor advances.
-  useEffect(() => {
-    void loadRuns();
-  }, [loadRuns, workspaceId, inbox.lastEventId]);
-
-  const activeRuns = useMemo(() => runs.filter((run) => !isTerminalRunStatus(run.status)), [runs]);
-
-  const needsInputRuns = useMemo(
-    () => activeRuns.filter((run) => needsHumanInput(run.status)),
-    [activeRuns],
+  const params = useLocalSearchParams<{ sessionId?: string }>();
+  const runtime = useSessionsRuntime();
+  const { state: paired, controller: pairing } = usePairing();
+  const feed = useSyncExternalStore(
+    runtime?.feed.subscribe ?? noSubscription,
+    runtime?.feed.getSnapshot ?? noSnapshot,
+    runtime?.feed.getSnapshot ?? noSnapshot,
   );
 
-  const visibleRuns = useMemo(() => {
-    if (filter === "active") return activeRuns.filter((run) => !needsHumanInput(run.status));
-    if (filter === "needs_input") return needsInputRuns;
-    return activeRuns;
-  }, [filter, activeRuns, needsInputRuns]);
+  const [segment, setSegment] = useState<SessionSegment>("active");
+  const [pairingOpen, setPairingOpen] = useState(false);
+  const [lanOnly, setLanOnlyState] = useState(getLanOnly);
+  const [pulling, setPulling] = useState(false);
 
-  if (!session) return null;
+  const refresh = useCallback(async () => {
+    await runtime?.feed.refresh();
+  }, [runtime]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+      const interval = setInterval(() => void refresh(), REFRESH_MS);
+      return () => clearInterval(interval);
+    }, [refresh]),
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Reload when the live event cursor advances.
+  useEffect(() => {
+    void refresh();
+  }, [refresh, inbox.lastEventId]);
+
+  // A deep link lands here with the session to open.
+  useEffect(() => {
+    if (!params.sessionId || !runtime) return;
+    router.setParams({ sessionId: "" });
+    router.push({ pathname: "/sessions/[sessionId]", params: { sessionId: params.sessionId } });
+  }, [params.sessionId, runtime, router]);
+
+  if (state.status !== "signed_in") return null;
+
+  const host = paired.activeHostId;
+  const sessions = filterSessions(feed.sessions, segment, host);
+  const counts = segmentCounts(feed.sessions, host);
+  const runners = feed.runners.filter((entry) => host === "all" || entry.hostId === host);
+  const hosts = [
+    { id: "all", label: "All hosts" },
+    { id: "hosted", label: "Hosted" },
+    ...paired.hosts.map(({ record, connected }) => ({
+      id: record.hostId,
+      label: connected ? record.hostName : `${record.hostName} (offline)`,
+    })),
+  ];
+
+  async function pull() {
+    setPulling(true);
+    void inboxController.resumeStream();
+    await refresh();
+    setPulling(false);
+  }
 
   return (
-    <SafeAreaView style={baseStyles.screen} edges={["top", "left", "right"]}>
+    <SafeAreaView style={base.screen} edges={["top", "left", "right"]}>
       <FlatList
-        data={visibleRuns}
-        keyExtractor={(run) => run.id}
-        contentContainerStyle={styles.listContent}
+        data={sessions}
+        keyExtractor={(session) => session.key}
+        contentContainerStyle={styles.list}
         refreshControl={
           <RefreshControl
-            refreshing={loading}
-            onRefresh={() => {
-              void loadRuns();
-              void inboxController.resumeStream();
-            }}
+            refreshing={pulling}
+            onRefresh={() => void pull()}
             tintColor={colors.accent}
             colors={[colors.accent]}
           />
         }
         ListHeaderComponent={
           <View style={styles.header}>
-            <View style={styles.headerRow}>
-              <View style={baseStyles.grow}>
+            <View style={styles.row}>
+              <View style={base.grow}>
                 <Text
                   {...dynamicTypeProps("largeTitle")}
                   accessibilityRole="header"
-                  style={baseStyles.largeTitle}
+                  style={base.largeTitle}
                 >
                   Sessions
                 </Text>
-                <Text {...dynamicTypeProps("caption")} style={baseStyles.muted}>
-                  Live agent sessions and paired fleets
+                <Text {...dynamicTypeProps("caption")} style={base.muted}>
+                  Hosted runs and paired desktops
                 </Text>
               </View>
-              <StatusPill
-                status={activeRuns.length > 0 ? "running" : "neutral"}
-                label={`${activeRuns.length} live`}
-                compact
-              />
+              <Button label="Pair Desktop" icon="qr" onPress={() => setPairingOpen(true)} />
             </View>
 
-            <Card
-              onPress={() => setShowPairingSheet(true)}
-              accessibilityLabel="Pair Desktop via QR"
-              accessibilityHint="Opens local desktop pairing instructions"
-              style={styles.pairCard}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.hosts}
             >
-              <View style={styles.pairIconBox}>
-                <TabIcon name="qr" size={22} color={colors.accent} />
-              </View>
-              <View style={baseStyles.grow}>
-                <Text {...dynamicTypeProps("subheading")} style={baseStyles.subheading}>
-                  Pair Desktop via QR
-                </Text>
-                <Text {...dynamicTypeProps("caption")} style={baseStyles.muted}>
-                  End-to-end encrypted local factory session over LAN or relay
-                </Text>
-              </View>
-              <TabIcon name="chevron" size={16} color={colors.muted} />
-            </Card>
+              {hosts.map((entry) => (
+                <Button
+                  key={entry.id}
+                  label={entry.label}
+                  variant={host === entry.id ? "primary" : "secondary"}
+                  accessibilityLabel={`Show ${entry.label}${host === entry.id ? ", selected" : ""}`}
+                  onPress={() => pairing.setActiveHost(entry.id)}
+                />
+              ))}
+            </ScrollView>
 
-            <SegmentedControl<SessionFilter>
-              accessibilityLabel="Filter live sessions"
-              value={filter}
-              onChange={setFilter}
+            <SegmentedControl<SessionSegment>
+              accessibilityLabel="Filter sessions"
+              value={segment}
+              onChange={setSegment}
               options={[
-                {
-                  value: "active",
-                  label: "Active",
-                  count: activeRuns.length - needsInputRuns.length,
-                },
-                { value: "needs_input", label: "Needs Input", count: needsInputRuns.length },
-                { value: "all", label: "All", count: activeRuns.length },
+                { value: "active", label: "Active", count: counts.active },
+                { value: "needs_input", label: "Needs Input", count: counts.needs_input },
+                { value: "idle", label: "Idle", count: counts.idle },
+                { value: "all", label: "All", count: counts.all },
               ]}
             />
 
-            {error ? (
-              <Text accessibilityRole="alert" style={baseStyles.error}>
-                {error}
+            {feed.error ? (
+              <Text accessibilityRole="alert" style={base.error}>
+                {feed.error}
+              </Text>
+            ) : null}
+            {feed.notice ? (
+              <Text accessibilityLiveRegion="polite" style={base.muted}>
+                {feed.notice}
               </Text>
             ) : null}
           </View>
         }
         ListEmptyComponent={
-          !loading ? (
+          !feed.loading ? (
             <EmptyState
               icon="sessions"
-              title={filter === "needs_input" ? "No sessions waiting on you" : "No live sessions"}
-              description={
-                filter === "needs_input"
-                  ? "Agent runs paused for human input or approvals will appear here."
-                  : "Start a new task from the Runs tab or pair a local desktop to watch live agent execution."
-              }
+              title={segment === "needs_input" ? "No sessions waiting on you" : "No sessions"}
+              description="Start a task from the Runs tab, or pair a desktop to watch its agents."
               actionLabel="Open Runs"
               onAction={() => router.push("/(tabs)/runs")}
             />
           ) : undefined
         }
-        renderItem={({ item }) => {
-          const meta = sessionStatusMeta(item.status);
-          const stageLabel =
-            item.currentStage ?? item.stages.find((s) => s.state === "running")?.id;
-          return (
-            <Card
-              onPress={() => router.push({ pathname: "/runs/[runId]", params: { runId: item.id } })}
-              accessibilityHint="Opens run details"
-              style={styles.sessionCard}
-            >
-              <View style={styles.cardTop}>
-                <StatusPill status={meta.key} label={meta.label} compact />
-                <Text {...dynamicTypeProps("monoSmall")} style={[styles.metaMono, tabularNums]}>
-                  {item.id}
-                </Text>
-              </View>
-              <Text {...dynamicTypeProps("subheading")} style={baseStyles.subheading}>
-                {item.workItem.title}
+        ListFooterComponent={
+          runners.length > 0 ? (
+            <View style={styles.header}>
+              <Text {...dynamicTypeProps("label")} style={base.label}>
+                Remote runners
               </Text>
-              {item.detail ? (
-                <Text {...dynamicTypeProps("callout")} numberOfLines={2} style={styles.detail}>
-                  {item.detail}
-                </Text>
-              ) : null}
-              <View style={styles.metaRow}>
-                <View style={styles.metaChip}>
-                  <TabIcon name="terminal" size={14} color={colors.muted} />
-                  <Text {...dynamicTypeProps("caption")} style={baseStyles.muted}>
-                    {stageLabel ? `${item.workflow.name} · ${stageLabel}` : item.workflow.name}
-                  </Text>
-                </View>
-                <Text {...dynamicTypeProps("monoSmall")} style={[styles.metaMono, tabularNums]}>
-                  {item.gates.passed}/{item.gates.total} gates ·{" "}
-                  {formatDuration(item.time.activeMs)}
-                </Text>
-              </View>
-            </Card>
-          );
-        }}
+              {runners.map(({ hostId, hostName, runner }) => (
+                <Card key={`${hostId}~${runner.id}`} style={styles.runner}>
+                  <View style={styles.row}>
+                    <Text {...dynamicTypeProps("subheading")} style={[base.subheading, base.grow]}>
+                      {runner.alias}
+                    </Text>
+                    <StatusPill
+                      status={runner.status === "online" ? "pass" : "neutral"}
+                      label={runner.status}
+                      compact
+                    />
+                  </View>
+                  <View style={styles.row}>
+                    <Text {...dynamicTypeProps("caption")} style={[base.muted, base.grow]}>
+                      {hostName}
+                      {runner.version ? ` · ${runner.version}` : ""}
+                    </Text>
+                    <Button
+                      label="Upgrade"
+                      variant="secondary"
+                      accessibilityLabel={`Upgrade runner ${runner.alias}`}
+                      disabled={!feed.allowRemoteInput[hostId]}
+                      onPress={() => void runtime?.feed.upgradeRunner(hostId, runner.id)}
+                    />
+                  </View>
+                </Card>
+              ))}
+            </View>
+          ) : undefined
+        }
+        renderItem={({ item }) => (
+          <SessionCard
+            session={item}
+            onPress={() =>
+              router.push({ pathname: "/sessions/[sessionId]", params: { sessionId: item.key } })
+            }
+          />
+        )}
       />
 
-      <NativeSheet
-        visible={showPairingSheet}
-        title="Pair Local Desktop"
-        subtitle="Encrypted desktop pairing (ADR-0031)"
-        onClose={() => setShowPairingSheet(false)}
-      >
-        <Card style={styles.sheetInfoCard}>
-          <View style={baseStyles.row}>
-            <TabIcon name="shield" size={20} color={colors.accent} />
-            <Text
-              {...dynamicTypeProps("subheading")}
-              style={[baseStyles.subheading, baseStyles.grow]}
-            >
-              Zero-trust Noise pairing
-            </Text>
-          </View>
-          <Text {...dynamicTypeProps("body")} style={styles.detail}>
-            Scan a one-time QR code shown by your local AgentRail desktop daemon to establish an
-            end-to-end encrypted X25519 + ChaCha20-Poly1305 session. Camera permission is requested
-            only when you launch the scanner, with a manual one-time code fallback.
-          </Text>
-          <StatusPill status="running" label="QR scanner ships with desktop pairing" compact />
-        </Card>
-        <Button
-          label="Got it"
-          variant="primary"
-          fullWidth
-          onPress={() => setShowPairingSheet(false)}
-        />
-      </NativeSheet>
+      <QrPairSheet
+        visible={pairingOpen}
+        controller={pairing}
+        onClose={() => setPairingOpen(false)}
+        scanner={qrScanner}
+        transportAvailable={pairingTransportAvailable}
+        lanOnly={lanOnly}
+        onLanOnlyChange={(value) => {
+          setLanOnly(value);
+          setLanOnlyState(value);
+        }}
+      />
     </SafeAreaView>
   );
 }
 
-const sessionStyles = createMobileStyles((colors) =>
-  StyleSheet.create({
-    listContent: {
-      padding: spacing[16],
-      paddingBottom: spacing[32],
-      gap: spacing[12],
-      width: "100%",
-      maxWidth: 720,
-      alignSelf: "center",
-    },
-    header: {
-      gap: spacing[12],
-      marginBottom: spacing[4],
-    },
-    headerRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: spacing[12],
-    },
-    pairCard: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: spacing[12],
-    },
-    pairIconBox: {
-      width: 40,
-      height: 40,
-      borderRadius: radii.mobile.md,
-      backgroundColor: colors.selectedBg,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    sessionCard: {
-      gap: spacing[8],
-    },
-    cardTop: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: spacing[8],
-    },
-    detail: {
-      ...typography.callout,
-      color: colors.muted,
-    },
-    metaRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      flexWrap: "wrap",
-      gap: spacing[8],
-      paddingTop: spacing[4],
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: colors.border,
-    },
-    metaChip: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: spacing[6],
-    },
-    metaMono: {
-      ...typography.monoSmall,
-      color: colors.muted,
-    },
-    sheetInfoCard: {
-      gap: spacing[12],
-      backgroundColor: colors.canvas,
-    },
-  }),
-);
+const styles = StyleSheet.create({
+  list: {
+    padding: spacing[16],
+    paddingBottom: spacing[32],
+    gap: spacing[12],
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
+  },
+  header: { gap: spacing[12], marginBottom: spacing[4] },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing[12] },
+  hosts: { gap: spacing[8] },
+  runner: { gap: spacing[8] },
+});
