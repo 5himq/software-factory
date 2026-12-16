@@ -18,7 +18,11 @@ export function isRunnerApprovalPath(path: string) {
 
 /** The form's user code, in the `XXXX-XXXX` shape the API stores. */
 export function normalizeDeviceCode(code: string) {
-  const normalized = code.toUpperCase().replace(/[\s-]/g, "");
+  const stripped = code.replace(/[\s-]/g, "");
+  // Check the typed characters, not the uppercased ones: ß uppercases to SS, so four of them would
+  // otherwise become a valid-looking code that the approver never typed.
+  if (!/^[A-Za-z0-9]{8}$/.test(stripped)) return undefined;
+  const normalized = stripped.toUpperCase();
   if (!/^[A-HJ-NP-Z2-9]{8}$/.test(normalized)) return undefined;
   return `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
 }
@@ -43,9 +47,18 @@ export async function approveDevice(
   });
 }
 
+function platform(device: RunnerDevicePreview) {
+  return [device.os, device.arch].filter(Boolean).join(" ");
+}
+
 export function deviceLabel(device: RunnerDevicePreview) {
-  const platform = [device.os, device.arch].filter(Boolean).join(" ");
-  return device.name || platform || "Unnamed device";
+  return device.name || platform(device) || "Unnamed device";
+}
+
+/** The platform, shown next to the name: a named device still reports os or arch alone. */
+export function platformSuffix(device: RunnerDevicePreview) {
+  const parts = platform(device);
+  return device.name && parts ? ` · ${parts}` : "";
 }
 
 export default function RunnerApproveScreen({
@@ -136,9 +149,7 @@ export default function RunnerApproveScreen({
                 <div className="sf-muted" role="status">
                   <p>
                     Requested by <strong>{deviceLabel(device)}</strong>
-                    {device.name && device.os && device.arch
-                      ? ` · ${device.os} ${device.arch}`
-                      : ""}
+                    {platformSuffix(device)}
                   </p>
                   <p>Requested at {device.createdAt}</p>
                   <p>The code stops working at {device.expiresAt}.</p>

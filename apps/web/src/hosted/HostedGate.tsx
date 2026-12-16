@@ -70,7 +70,8 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
   }, [client, handoff, initial.user, initial.workspaces, workspace?.id]);
 
   if (!initial.user) {
-    if (showSignIn || approvalCode !== undefined) {
+    // The approval route always needs a session first, even when the landing heuristic changes.
+    if (showSignIn || isRunnerApprovalPath(window.location.pathname)) {
       return (
         <Suspense fallback={<HostedLoading />}>
           <HostedAuthScreen

@@ -164,7 +164,9 @@ function failureMessage(status: number, body: unknown, path: string) {
   if (status === 403 && isOriginRefusal(body)) {
     return "The server refused this request. Reload the page and try again.";
   }
-  if (path.endsWith("/runners/device/approve")) {
+  // Both device routes answer 400 for a malformed code and 404 for an unknown or expired one.
+  const route = path.split("?")[0] ?? path;
+  if (route.endsWith("/runners/device/approve") || route.endsWith("/runners/device/preview")) {
     if (status === 400) return "Enter the device code shown in your terminal.";
     if (
       status === 404 &&

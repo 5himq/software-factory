@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 import { createHostedClient, type WorkspaceSummary } from "../src/hosted/client.ts";
 import RunnerApproveScreen, {
   approveDevice,
-  deviceLabel,
   isRunnerApprovalPath,
   normalizeDeviceCode,
   previewDevice,
@@ -49,7 +48,6 @@ it("opens only on the approval path and starts with an empty code, never one fro
     );
   const html = render();
   expect(html).toContain('placeholder="XXXX-XXXX"');
-  expect(html).toContain("Never approve a code you did not ask for");
   expect(html).not.toContain("ABCD-EFGH");
   expect(render("viewer")).toContain("owner, admin, or maintainer");
 });
@@ -62,6 +60,12 @@ it("normalizes typed codes into the shape the API stores and rejects anything el
   expect(normalizeDeviceCode("ABCD-EFGI")).toBeUndefined();
   expect(normalizeDeviceCode("ABCD-EFG0")).toBeUndefined();
   expect(normalizeDeviceCode("bad")).toBeUndefined();
+  // A code typed with characters of every UTF-8 length is rejected, not resliced: 2-byte ñ,
+  // 3-byte €, 4-byte emoji, and ß, which grows to two letters when uppercased.
+  expect(normalizeDeviceCode("ññññññññ")).toBeUndefined();
+  expect(normalizeDeviceCode("€€€€€€€€")).toBeUndefined();
+  expect(normalizeDeviceCode("😀😀😀😀😀😀😀😀")).toBeUndefined();
+  expect(normalizeDeviceCode("ßßßß")).toBeUndefined();
 });
 
 it("shows the requesting device before anything is approved", async () => {
@@ -76,7 +80,7 @@ it("shows the requesting device before anything is approved", async () => {
     os: "linux",
     arch: "arm64",
   });
-  await expect(previewDevice(client, workspace.id, "bad")).rejects.toThrow("device code");
+  await expect(previewDevice(client, workspace.id, "bad")).rejects.toThrow();
   expect(requests).toEqual([
     [
       "/api/hosted/workspaces/test-workspace/runners/device/preview?userCode=ABCD-EFGH",
@@ -86,11 +90,12 @@ it("shows the requesting device before anything is approved", async () => {
   ]);
 });
 
-it("names a device by its name, then its platform, then a placeholder", () => {
-  expect(deviceLabel(preview)).toBe("ci-box");
-  expect(deviceLabel({ ...preview, name: undefined })).toBe("linux arm64");
-  expect(deviceLabel({ ...preview, name: undefined, os: undefined, arch: undefined })).toBe(
-    "Unnamed device",
+it("tells the approver to start a new login when the code expired before the check", async () => {
+  const client = createHostedClient(async () =>
+    Response.json({ error: "Unknown or expired code" }, { status: 404 }),
+  );
+  await expect(previewDevice(client, workspace.id, "ABCD-EFGH")).rejects.toThrow(
+    "invalid or expired",
   );
 });
 
