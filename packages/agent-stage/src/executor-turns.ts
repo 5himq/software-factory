@@ -56,12 +56,13 @@ export async function runTurn(
   if (this.guard.leaks(prompt)) {
     return fail("secret_in_prompt", "the prompt would carry a credential into the sandbox", false);
   }
-  // Goose runs plugins from the checkout, hooks included, outside the tool policy. An earlier turn
-  // can add one, so look before each turn.
+  // Goose runs plugins from the checkout, its config root and HOME, hooks included, outside the
+  // tool policy. An earlier turn can add one, so look before each turn.
   if (this.request.harness === "goose" && this.sandbox) {
+    const dirs = [REPO_DIR, "run/goose", "run/home"].map((d) => `${d}/.agents/plugins`);
     const found = await runCommand(
       this.sandbox,
-      ["/bin/sh", "-c", `test ! -e ${REPO_DIR}/.agents/plugins`],
+      ["/bin/sh", "-c", `test ! -e ${dirs.join(" -a ! -e ")}`],
       { env: {}, signal: this.halt.signal },
     );
     if (found.code === null)
@@ -73,7 +74,7 @@ export async function runTurn(
     if (found.code !== 0)
       return fail(
         "invalid_request",
-        "the checkout has .agents/plugins, which goose would run outside the tool policy",
+        `goose would run plugins found in ${dirs.join(", ")} outside the tool policy`,
         false,
       );
   }

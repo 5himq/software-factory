@@ -64,15 +64,18 @@ export function gooseCanWrite(policy: PermissionPolicy): boolean {
 function extensions(spec: SessionSpec): string {
   const policy = spec.permissions;
   const out: Record<string, unknown> = {};
-  const tools = developerTools(policy);
-  // Empty available_tools means every tool to goose, so no tools means no extension.
-  if (tools.length > 0)
-    out.developer = { enabled: true, type: "platform", name: "developer", available_tools: tools };
+  // A caller's own developer list still applies: the policy can only narrow it.
   let configured: Rec = {};
   try {
     const parsed: unknown = JSON.parse(spec.env.EXTENSIONS ?? "{}");
     if (isRecord(parsed)) configured = parsed;
   } catch {}
+  const dev = configured.developer;
+  const ownTools = isRecord(dev) && Array.isArray(dev.available_tools) ? dev.available_tools : [];
+  const tools = developerTools(policy).filter((t) => ownTools.length === 0 || ownTools.includes(t));
+  // Empty available_tools means every tool to goose, so no tools means no extension.
+  if (tools.length > 0)
+    out.developer = { enabled: true, type: "platform", name: "developer", available_tools: tools };
   for (const [name, entry] of Object.entries(configured)) {
     if (name === "developer" || !isRecord(entry)) continue;
     const server = `mcp__${name}`;
@@ -117,7 +120,10 @@ export function gooseProtocol(): ExecProtocol {
     binary: "goose",
     capabilities: GOOSE_EXEC_CAPABILITIES,
     invocation({ spec, prompt, resumeSessionId }) {
-      const openai = isOpenAiProxy(spec);
+      // The proxy URL decides the provider, since it is the route the key and host go to.
+      const openai = spec.modelProxy
+        ? /\/openai(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)
+        : isOpenAiProxy(spec);
       const args = ["run", "--quiet", "--output-format", "stream-json", "--instructions", "-"];
       args.push(
         ...(resumeSessionId

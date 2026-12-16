@@ -116,9 +116,27 @@ describe("goose tool policy becomes EXTENSIONS", () => {
     expect(own("mcp__gh__c")).toBeUndefined();
     expect(own("mcp__gh__*")?.available_tools).toEqual(["a", "b"]);
   });
+  it("a caller's developer tool list narrows the policy list, never widens it", () => {
+    const dev = (...available_tools: string[]) =>
+      ext({
+        permissions: pol("sandbox-boundary", []),
+        env: { EXTENSIONS: JSON.stringify({ developer: { available_tools } }) },
+      }).developer?.available_tools;
+    expect(dev("shell", "nope")).toEqual(["shell"]);
+    expect(dev()).toEqual(["shell", "write", "edit", "tree"]);
+  });
 });
 
 describe("goose invocation", () => {
+  it("the proxy URL, not the model prefix, picks the provider", () => {
+    const a = inv({ model: "openai/x", modelProxy: { baseUrl: "http://p/anthropic" } });
+    expect(arg(a.args, "--provider")).toBe("anthropic");
+    expect(a.env.ANTHROPIC_HOST).toBe("http://p/anthropic");
+    expect(a.env.OPENAI_BASE_URL).toBeUndefined();
+    expect(
+      arg(inv({ model: "x", modelProxy: { baseUrl: "http://p/openai/v1/" } }).args, "--provider"),
+    ).toBe("openai");
+  });
   it("argv, env, sanitized deterministic session name, prompt on stdin, resume", () => {
     const a = inv({ model: "m1", limits: { maxTurns: 7 } }, "do it");
     expect(a.stdin).toBe("do it");
@@ -145,7 +163,7 @@ describe("goose invocation", () => {
       "claude-x",
       "anthropic",
     ],
-    [{ model: "openai/gpt-x", modelProxy: { baseUrl: "http://p/v1" } }, "gpt-x", "openai"],
+    [{ model: "openai/gpt-x", modelProxy: { baseUrl: "http://p/openai" } }, "gpt-x", "openai"],
     [{ model: "gpt-x", modelProxy: { baseUrl: "http://p/openai/v1" } }, "gpt-x", "openai"],
   ])("proxy %j uses placeholder credentials only", (o, model, provider) => {
     const i = inv(o);

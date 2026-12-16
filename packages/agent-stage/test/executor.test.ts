@@ -2517,6 +2517,13 @@ describe("runner setup", () => {
     expect(refused).toMatchObject({ retryable: false, error: { code: "invalid_request" } });
     expect(refused.error.message).toContain(".agents/plugins");
     expect(await fake.recorded()).toHaveLength(0);
+    // Goose also loads plugins from its config root and HOME, which sit beside the checkout.
+    for (const dir of ["run/goose", "run/home"]) {
+      const user = kind(await run([`mkdir -p ../${dir}/.agents/plugins/x`]), "failed");
+      expect(user).toMatchObject({ retryable: false, error: { code: "invalid_request" } });
+      expect(user.error.message).toContain(`${dir}/.agents/plugins`);
+    }
+    expect(await fake.recorded()).toHaveLength(0);
     kind(await run(["true"]), "submitted");
   });
 
