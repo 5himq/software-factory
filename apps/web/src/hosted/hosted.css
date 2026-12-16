@@ -330,3 +330,105 @@
     padding: 12px;
   }
 }
+
+/* Logged-out landing (static markup in index.html and HostedLanding.tsx) */
+.sf-hosted-landing {
+  align-content: center;
+  width: min(100%, 560px);
+  margin-inline: auto;
+  padding-block: 40px;
+}
+.sf-hosted-landing__brand {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  color: var(--sf-brand);
+  line-height: 1;
+}
+.sf-hosted-landing__brand svg {
+  display: block;
+}
+.sf-hosted-landing__brand .sf-brand__product {
+  font-size: 11px;
+}
+.sf-hosted-landing__hero {
+  display: grid;
+  gap: 8px;
+  text-align: center;
+}
+.sf-hosted-landing__hero h1 {
+  margin: 0;
+  font-family: var(--sf-display);
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.25;
+}
+.sf-hosted-landing__hero p {
+  margin: 0;
+  color: var(--sf-muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.sf-hosted-landing__actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.sf-hosted-landing__secondary {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border: 1px solid var(--sf-border-strong);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface);
+  color: var(--sf-ink);
+  font-family: var(--sf-display);
+  font-weight: 500;
+  text-decoration: none;
+}
+.sf-hosted-landing__secondary:hover {
+  border-color: var(--sf-ink);
+}
+.sf-hosted-landing__installs {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-lg);
+  background: var(--sf-tray);
+}
+.sf-hosted-landing__installs h2 {
+  margin: 0;
+  font-family: var(--sf-display);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--sf-muted);
+}
+.sf-hosted-landing__install-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+.sf-hosted-landing__install-list dt {
+  margin-bottom: 3px;
+  color: var(--sf-muted);
+  font-size: 12px;
+}
+.sf-hosted-landing__install-list dd {
+  margin: 0;
+}
+.sf-hosted-landing__install-list code {
+  display: block;
+  padding: 7px 10px;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
