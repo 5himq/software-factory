@@ -65,7 +65,7 @@ export type DesktopState = {
   platform: string;
   windowId: string;
   mode: Mode;
-  daemon: DaemonStatus;
+  daemon: Omit<DaemonStatus, "url" | "pid">;
   hosted: { signedIn: boolean; email?: string; workspaceId?: string };
   updates: UpdaterState;
   hotkey: { accelerator?: string; error?: string };

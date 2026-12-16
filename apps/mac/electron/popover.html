@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'"
+    />
+    <title>AgentRail</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body class="popover">
+    <header>
+      <h1>AgentRail</h1>
+      <select id="hosts" aria-label="Host or workspace"></select>
+    </header>
+    <main>
+      <form id="launch" class="launch">
+        <textarea id="task" rows="2" aria-label="New task" maxlength="16384"></textarea>
+        <button id="start" type="submit" class="primary">Start</button>
+        <p id="launch-status" role="status"></p>
+      </form>
+      <section aria-labelledby="needs-title">
+        <h2 id="needs-title">Needs you</h2>
+        <div id="needs"></div>
+      </section>
+      <section aria-labelledby="sessions-title">
+        <h2 id="sessions-title">Running sessions</h2>
+        <div id="sessions"></div>
+      </section>
+    </main>
+    <footer>
+      <div>
+        <p id="engine" class="health"></p>
+        <p id="daemon" class="health"></p>
+        <p id="keeps" class="muted"></p>
+      </div>
+      <button id="open" type="button">Open</button>
+      <button id="quit" type="button">Quit</button>
+    </footer>
+    <script src="popover.js"></script>
+  </body>
+</html>

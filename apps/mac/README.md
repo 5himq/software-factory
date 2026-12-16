@@ -40,11 +40,57 @@ bun run --cwd apps/mac build             # app bundle + DMG (ad-hoc signed witho
 
 The first `dev` or `build` downloads Electrobun's toolchain (Hutch 0.30.0, Bun 1.4.4, the Electrobun 2.0.7 core; ≈120 MB) from Electrobun's GitHub Releases into `apps/mac/.hutch-home/`, checking each SHA-256. Set `HUTCH_HOME` to share one copy between checkouts. Nothing is installed outside the repo, and `electrobun init` (which would install Hutch globally) is never run.
 
+## The Electron shell
+
+`electron/` is the multi-window desktop app of [ADR-0030](../../docs/decisions/0030-desktop-daemon-and-electron-shell.md). It shares all its logic (`src/`) with the Electrobun shell above, which stays the released app until this one is signed and tried.
+
+```sh
+bun run --cwd apps/mac electron:dev --demo     # this checkout's engine, web app and Electron 45.4.1
+bun run --cwd apps/mac electron:build          # only the bundles, into electron/dist
+bun run --cwd apps/mac electron:typecheck
+bun run --cwd apps/mac electron:package        # DMG and zip, signed and notarized
+bun run --cwd apps/mac electron:package --dir -c.mac.identity=- -c.mac.notarize=false  # ad hoc
+```
+
+`bunx` fetches Electron and electron-builder on first use, at the versions pinned in `scripts/electron-build.ts`. Neither is a dependency of the workspace.
+
+- **Windows.** One primary window, plus any number of workspace windows and torn-off tabs. Their positions, pages and tabs come back on the next start (`windows.json`).
+- **Menu bar.** The item shows the "Needs you" count. A click opens the popover: what needs you, running sessions, a box to start a task, and the host to work on. `Option+Space` opens it from anywhere (falls back to `Cmd+Shift+F` when another app has the key). A right click has the rest of the menu.
+- **Notifications.** One per inbox item and per session that waits for an answer, each with its own click and buttons. They leave Notification Center when the item is settled.
+- **Sessions outlive the app.** The app starts `factoryd`, the workspace daemon, next to the engine. Quitting stops the engine and leaves the daemon with its terminals; the next start attaches to it again. "Stop AgentRail and All Sessions…" ends both. `"keepSessions": false` in `settings.json`, or the menu item, makes every quit do that.
+- **Secrets** (the hosted session, the daemon's token) are encrypted with a key in the login Keychain. An old plaintext `hosted-session.json` is imported and deleted.
+- **Pages get little.** They run sandboxed and isolated with no Node. `preload.ts` gives them a fixed list of requests, checked again in the main process against the exact page that asked. Pages never see the daemon's address or token, can't name a command to run, and get no terminals at all when another machine serves them.
+
+### What the daemon needs
+
+The app runs `factory daemon --port 0 --ready-json --token-stdin --state-dir <dir> --repos-file <file>`. It writes the bearer token as one line on stdin, so it's in no argument list or environment, and expects the engine's ready line (`{"event":"ready","url":…,"port":…,"version":…}`) on stdout. `<file>` holds `[{"root":"/path","directLocal":false}]` and must be read for each request. **`factory` has no `daemon` command yet**, so for now the app says the workspace daemon is unavailable and everything else works.
+
+### Check against Electron's types
+
+`electron/electron-shim.d.ts` declares only the part of Electron's API the shell uses. After changing it, or the Electron version, check the shell against the real types:
+
+```sh
+dir=$(mktemp -d) && npm install --prefix "$dir" --ignore-scripts electron@45.4.1
+cat > "$dir/tsconfig.json" <<EOF
+{ "extends": "$PWD/apps/mac/electron/tsconfig.json",
+  "compilerOptions": { "typeRoots": ["$PWD/node_modules/@types"],
+    "paths": { "electron": ["$dir/node_modules/electron/electron.d.ts"] } },
+  "files": ["$PWD/apps/mac/electron/main.ts", "$PWD/apps/mac/electron/preload.ts"], "include": [] }
+EOF
+bunx tsc -p "$dir/tsconfig.json"
+```
+
+### Not verified yet
+
+- A Developer ID build: notifications with buttons, a notification that starts the app, launch at login, and installing an update need one.
+- The updater is off until a release build sets `AGENTRAIL_UPDATE_MANIFEST_URL` and `AGENTRAIL_UPDATE_PUBLIC_KEY`.
+- Windows and Linux: targets are in `electron-builder.json5`, never built.
+
 ## Hosted connections
 
 The Mac app connects directly to a hosted Software Factory instance (`apps/hosted`, such as `https://app.agentrail.co` or a local `http://127.0.0.1:8787` dev server) with live menu-bar inbox counts, desktop notifications, workspace switching, and one-click local runner enrollment (`agentrail://connect-runner`).
 
-- **From the menu bar:** choose **Connect to Hosted…**, enter the hosted server URL, email, and password. The app probes `GET /api/hosted/session`, signs in with a macOS device session (`POST /api/hosted/mobile/auth/login`), saves rotating tokens at mode `0600` in `~/Library/Application Support/<bundle-id>/hosted-session.json`, and persists the server URL and active workspace in `settings.json`.
+- **From the menu bar:** choose **Connect to Hosted…**, enter the hosted server URL, email, and password. The app probes `GET /api/hosted/session`, signs in with a macOS device session (`POST /api/hosted/mobile/auth/login`), saves rotating tokens (the Electrobun shell at mode `0600` in `~/Library/Application Support/<bundle-id>/hosted-session.json`, the Electron shell encrypted with a Keychain key), and persists the server URL and active workspace in `settings.json`.
 - **From the CLI (dev mode):**
   ```sh
   bun run --cwd apps/mac dev -- --hosted-url https://app.agentrail.co
@@ -101,13 +147,20 @@ src/            runtime-neutral logic, tested under Vitest (Node) and bun test
   deep-link.ts    agentrail:// links → web app paths
   present.ts      menu-bar title, menu lines, notification text
   log-file.ts     the engine log (capped, one rotation)
+  bridge.ts       what pages may ask the Electron shell, and the checks on who asks
+  window-manager.ts, tray-popover.ts, shortcuts.ts   windows and tabs, the popover's contents, keys
+  daemon-supervisor.ts, daemon-client.ts   runs `factoryd`, and the closed list of calls to it
+  keychain-session.ts, updater.ts          secrets in the Keychain; signed update manifests
 test/           tests for the above; inbox.test.ts runs against packages/server in-process
 shell/          the Electrobun project (not in the root typecheck; it needs the Hutch devkit)
   electrobun.config.ts, hutch.config.ts   pinned versions, bundle id, URL scheme, files to bundle
   src/bun/index.ts                        the main process: window, menu bar, notifications, links
   src/bun/notification-click.ts           a UNUserNotificationCenter delegate through bun:ffi
   src/bun/login-item.ts                   SMAppService's mainAppService through bun:ffi (untested until signed)
-scripts/        dev.ts, build.ts, hutch.ts (runs the Electrobun CLI), sign.ts (signing, notarization),
+electron/       the Electron shell (its own tsconfig; see above)
+  main.ts         the main process; desktop-windows.ts, panels.ts, install-update.ts are its parts
+  preload.ts      the bridge pages get; popover.*, sign-in.* are the app's own small pages
+scripts/        electron-build.ts (the Electron shell), dev.ts, build.ts, hutch.ts (runs the Electrobun CLI), sign.ts (signing, notarization),
                 webkit-check.ts + webkit-check.swift (every screen in the system WKWebView)
 docs/           webkit-check.md and its screenshots
 spike/          ADR-0010's spike: the same minimal shell on Electron and Electrobun, and the measurements
