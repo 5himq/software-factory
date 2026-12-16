@@ -12,6 +12,46 @@ Please read our [Code of Conduct](CODE_OF_CONDUCT.md) before participating, and 
 - **Domain packs.** New workflow templates, gates and artifact renderers.
 - **Harness drivers.** Drivers for more agent CLIs behind the `HarnessDriver` interface.
 
+## Your first pull request
+
+You need git, [Bun](https://bun.sh) 1.4.5 or newer, and Node.js 24. The commands below select Node with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating); if you already have Node 24 another way, skip the nvm line. This path needs no Docker, API keys or agent CLIs.
+
+1. Pick an open [`good first issue`](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or [`help wanted`](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) issue. Read its comments to see whether someone has claimed it, and search the [open pull requests](https://github.com/agentrail-co/software-factory/pulls) for its number. If it's free, comment that you're taking it.
+2. Fork the repository on GitHub, then clone your fork and create a branch:
+
+   ```sh
+   git clone https://github.com/<your-username>/software-factory.git
+   cd software-factory
+   git switch -c my-change
+   ```
+
+3. Install the dependencies and run one small test file on both runtimes. nvm reads the Node version from `.nvmrc`; run `nvm use` again in each new shell.
+
+   ```sh
+   source ~/.nvm/nvm.sh && nvm install && nvm use
+   bun install --frozen-lockfile
+   bun run test packages/harness/test/jsonl.test.ts   # Vitest on Node 24
+   bun test packages/harness/test/jsonl.test.ts       # Bun's own test runner
+   ```
+
+   Both commands should report no failures.
+4. Make your change. While you work, run the test files next to it with the same two commands.
+5. Run the full check. The focused tests are only for quick feedback; a pull request needs this to pass:
+
+   ```sh
+   bun run check
+   ```
+
+6. Commit with a [DCO sign-off](#sign-off-your-commits) and push to your fork:
+
+   ```sh
+   git add <files-you-changed>
+   git commit -s -m "Describe your change"
+   git push -u origin my-change
+   ```
+
+7. Open a pull request against `main`. Fill in the [template](.github/PULL_REQUEST_TEMPLATE.md) with what changed, why, and the commands you ran.
+
 ## Ground rules
 
 - Read [AGENTS.md](AGENTS.md); its toolchain and code-style rules apply to humans too.
