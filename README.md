@@ -10,12 +10,12 @@
 
 Zero install: the button opens a live demo run in your browser. [Run the demo locally](#try-the-demo) or [install the CLI](#install).
 
-[Download for your OS](https://github.com/agentrail-co/software-factory/releases) · [**Join Discord**](https://discord.gg/sH6g2jAQk) · [**Good first issues**](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Contributor roadmap](docs/roadmap.md)
+[Download for your OS](https://github.com/agentrail-co/software-factory/releases) · [**Join Discord**](https://discord.gg/8jQhK2pZE) · [**Good first issues**](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Contributor roadmap](docs/roadmap.md)
 
 Built by [AgentRail](https://agentrail.co/?utm_source=github&utm_medium=readme&utm_campaign=software-factory) (`factory` CLI, web app, and self-hosted server). One open-source codebase runs locally with SQLite, across a team over Tailscale/Headscale, or self-hosted with Postgres RLS.
 
 [![CI](https://github.com/agentrail-co/software-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/agentrail-co/software-factory/actions/workflows/ci.yml)
-[![License: Apache 2.0 (see NOTICE)](https://img.shields.io/badge/license-Apache%202.0%20(see%20NOTICE)-blue.svg)](NOTICE)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Status: pre-1.0](https://img.shields.io/badge/status-pre--1.0-orange.svg)](CHANGELOG.md)
 [![Runtime: Bun + Node 24](https://img.shields.io/badge/runtime-Bun%201.4.5%2B%20%7C%20Node%2024-black.svg)](#quickstart)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
@@ -80,7 +80,7 @@ Covered by a dedicated Docker red-team suite (`packages/redteam/`) that pits a s
 **Locally**, with the same sample data. No API key, Docker, or GitHub account is required.
 
 ```sh
-npx agentrail-factory@0.2.1 up --demo     # Node 18+; or, after installing below: factory up --demo
+npx agentrail-factory@0.3.0 up --demo     # Node 18+; or, after installing below: factory up --demo
 ```
 
 Or from a release archive:
@@ -95,7 +95,7 @@ Or from a release archive:
 | --- | --- |
 | macOS and Linux | `curl -fsSL https://get.agentrail.co \| sh` |
 | Windows (PowerShell) | `irm https://get.agentrail.co/install.ps1 \| iex` |
-| npm (Node 18+) | `npm i -g agentrail-factory`, or run once with `npx agentrail-factory@0.2.1 up --demo` |
+| npm (Node 18+) | `npm i -g agentrail-factory`, or run once with `npx agentrail-factory@0.3.0 up --demo` |
 | Release archives | [GitHub Releases](https://github.com/agentrail-co/software-factory/releases) with `SHA256SUMS` ([verify](docs/release.md#verify-downloaded-archives)) |
 
 The installers verify the archive against `SHA256SUMS` before installing. Read [Release & install channels](docs/release.md) for options such as `--version`, enrollment and running as a service. Then run `factory doctor` in your repository to check its prerequisites.
@@ -188,7 +188,7 @@ Every transition is recorded in an **append-only event log**, so any run can be 
 
 | Capability | Software Factory | Warp Factories | OpenAI Symphony | OpenHands | GitHub `gh-aw` |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **Open-source control plane** | Yes (Apache-2.0; see [NOTICE](NOTICE)) | No: Warp hosts the control plane; [self-hosted workers](https://docs.warp.dev/factories/self-hosting/) run the workloads (Enterprise plan) | Spec + reference implementation ([SPEC](https://github.com/openai/symphony/blob/main/SPEC.md)) | Yes | Yes |
+| **Open-source control plane** | Yes (Apache-2.0) | No: Warp hosts the control plane; [self-hosted workers](https://docs.warp.dev/factories/self-hosting/) run the workloads (Enterprise plan) | Spec + reference implementation ([SPEC](https://github.com/openai/symphony/blob/main/SPEC.md)) | Yes | Yes |
 | **Multi-harness** (Claude Code, Codex, Gemini, OpenCode, Pi) | Yes | Yes | Codex app-server | Own agent, plus Claude Code and Codex via [ACP](https://docs.openhands.dev/) | Yes |
 | **No upstream model keys, forge write tokens, or SSH keys in the agent sandbox** | Yes (only a scoped per-run `sfrun_` proxy token) | Partial: on self-hosted workers, Claude Code and Codex call their providers from the execution environment | Left to implementations (the spec keeps tracker secrets out of the agent process) | Partial | Yes ([safe-outputs](https://github.github.com/gh-aw/reference/safe-outputs/)) |
 | **Offline (`--network=none`) verifier sandbox** | Yes (fail-closed) | Advisory / CI | Left to implementations | Own sandbox | Actions runner |
@@ -226,7 +226,7 @@ Coming from Symphony, Attractor, or custom agent loops? Read [Moving from Sympho
 
 ## Project Status
 
-Software Factory is **pre-1.0** (version `0.2.1`). The `factory/v1beta1` configuration schemas may still evolve before freeze.
+Software Factory is **pre-1.0** (version `0.3.0`). The `factory/v1beta1` configuration schemas may still evolve before freeze.
 
 **Live verification status:** The full issue → agent → offline verifier → GitHub App Check Runs → human approval → merged PR loop has **not** yet been verified end-to-end with a real GitHub App (live agent execution through Draft PR creation has been exercised with a personal token, where separation of duties blocks self-approval). Slack, Linear, Sentry, PagerDuty, web push, MCP OAuth, OpenCode/Pi live runs, multi-attempt fanout, and multi-machine tailnet sync are covered by automated tests on recorded fixtures and fakes, not yet live services. See [`CHANGELOG.md`](CHANGELOG.md) for the complete status table.
 
@@ -293,4 +293,4 @@ Star the repository to save it. To get release notifications, choose **Watch →
 
 ## License
 
-[Apache License 2.0](LICENSE). Code copied from other projects keeps its own license, listed in [THIRD_PARTY.md](THIRD_PARTY.md). The affectUI Pro components in `apps/web/src/components/ui/` are licensed by affectUI, not under Apache 2.0, and may not be copied out of this project; see [NOTICE](NOTICE) for details.
+[Apache License 2.0](LICENSE). Code copied from other projects keeps its own license, listed in [THIRD_PARTY.md](THIRD_PARTY.md).

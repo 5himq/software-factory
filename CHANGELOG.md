@@ -2,6 +2,47 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.3.0 — 2026-12-16
+
+The whole repository, including the web app's UI components, is now Apache-2.0. This release also adds `factory doctor`, broadens stack detection in `factory init`, and closes a set of security findings in merging, gates, the GitHub Action and hosted mode.
+
+### Added
+
+- Run `factory doctor` for preflight diagnostics of the local toolchain and setup (#152).
+- Detect JVM (Maven, Gradle) and Ruby (Bundler) projects in `factory init` (#137).
+- Ship a starter offline verifier Dockerfile for Rust projects with the GitHub Action (#143).
+- Use Agentrail simulation verdicts as Factory gates (#90).
+- Turn on PostHog session replay for hosted users who opt in (#88).
+- Prepare TestFlight, Android APK and notarized Mac release builds (#161).
+- Walk new contributors through their first pull request in the contributing guide (#142).
+- Add SEO metadata, Open Graph tags, `robots.txt`, a sitemap and `llms.txt` to the web app (#139).
+- Add `.github/CODEOWNERS` and link the live interactive browser demo from the README (#185).
+
+### Changed
+
+- Replace the 14 affectUI Pro UI components with our own clean-room Apache-2.0 implementations. No part of the repository or its packages carries a separate license any more (#184).
+- Route OpenCode and Pi by model provider (`openai/*` goes to `/openai/v1`) and normalize a trailing `/v1` on upstream proxy URLs (#183).
+- Reject gate flags that the selected mode would silently ignore (#78, #108).
+- Leave out frozen-lockfile installs when the repository has no lockfile (#80, #84, #106).
+- Enforce the JSONL line limit in UTF-8 bytes rather than characters (#83, #107).
+- Document the Phase 4 operator commands in `factory --help` (#185).
+
+### Security
+
+- Recheck the live GitHub review quorum before merging or enqueuing, so a dismissed review blocks the merge. Ambiguous legacy votes are invalidated and merge resumption is cleared on rework (#113, #182).
+- Read `.factory/` from the base revision in a local `factory gate run --base` (#153).
+- Pin Docker base images by digest and drop `curl | bash` from `Dockerfile.runner` (#155).
+- Key cached gate results by the digest of the runner environment they ran in (#154).
+- Enforce multiset equality for workflow bindings and check `simpleApprovalPolicies` (#156).
+- Send HSTS on HTTPS responses and require Secure cookies in production (#157).
+- Refuse Docker disk quotas that the containerd image store would ignore (#159).
+- Scrub runner credentials from the preisolated agent environment (#109).
+- Harden the GitHub Action under `pull_request_target`, stop persisting checkout credentials, and pass the config fetch token through the environment rather than argv or git config (#111).
+- Throttle hosted web login and registration, equalize unknown-account timing, and reject malformed stored password hashes (#110).
+- Enforce restricted-content authorization in hosted forwarding (#140).
+- Render external links in the web app only for `http` and `https` URLs (#151).
+- Remove backtracking regexes from CODEOWNERS matching (#149), SCIM filters and authorization header redaction (#120).
+
 ## 0.2.1 — 2026-12-13
 
 This is the first public release. The 0.2.0 build stopped during Windows packaging, before any release was published. This version fixes Windows archive checks and adds a native Windows build and smoke test to pull request CI.
