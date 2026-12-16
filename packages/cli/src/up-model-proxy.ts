@@ -477,7 +477,16 @@ export function workflowModelGrant(
       workflow.factoryDefaults.model ??
       workflow.harnessModels?.[harness] ??
       (restricted ? undefined : defaultHarnessModel(harness));
-    if (model === undefined) continue;
+    // A harness like Gemini CLI has a fixed route even when no stage pins its model: the
+    // CLI uses its installed default, so without pinning the grant authorises the whole route
+    // with a wildcard. Under a policy that restricts models no wildcard is granted; the decider
+    // refuses the unpinned stage for the same reason (`restricted ? undefined`: above).
+    if (model === undefined) {
+      if (restricted) continue;
+      const fixedRoute = harnessModelProvider(harness);
+      if (fixedRoute !== undefined) wanted.add(`${fixedRoute}/*`);
+      continue;
+    }
     const route = harnessModelProvider(harness, model);
     if (route && model.startsWith(`${route}/`)) wanted.add(model);
   }
@@ -656,9 +665,16 @@ export async function startModelProxy(options: ModelProxyOptions): Promise<Model
   async function handler(request: Request) {
     if (!enterLane) return modelHandler(request);
     const key = request.headers.get("x-api-key");
+    const goog = request.headers.get("x-goog-api-key");
     const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-    if (key && bearer && key !== bearer) return new Response(null, { status: 401 });
-    const token = key ?? bearer;
+    // Any two forms that disagree is a bug in the client, not a credential to pick between.
+    const candidates = [key, goog, bearer].filter(
+      (v): v is string => v !== null && v !== undefined,
+    );
+    if (candidates.length > 1 && candidates.some((v) => v !== candidates[0])) {
+      return new Response(null, { status: 401 });
+    }
+    const token = candidates[0];
     const grant = token && (await registry.lookup(token));
     return grant && grant.ok && grant.lease
       ? credentialRequest(request, enterLane, grant.lease.leaseId, "model", modelHandler)
