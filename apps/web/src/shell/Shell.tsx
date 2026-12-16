@@ -115,6 +115,13 @@ function navIconPaths(to: NavPath) {
           <path d="M6.7 5.7L10.3 8l-3.6 2.3V5.7z" />
         </>
       );
+    case "/workspace":
+      return (
+        <>
+          <rect x="2.5" y="3" width="11" height="10" rx="2" />
+          <path d="M8.8 3v10M4.8 6.3L6.5 8l-1.7 1.7" />
+        </>
+      );
     case "/work-items":
       return <path d="M4 4h8M4 8h8M4 12h5" />;
     case "/workflows":

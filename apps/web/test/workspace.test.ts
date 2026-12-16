@@ -9,8 +9,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { DecideInput, RunAction } from "../src/data/client.ts";
 import { FactoryProvider } from "../src/data/react.tsx";
+import type { FleetDispatchPlan, FleetVariantPlan } from "../src/fleet/index.ts";
 import { soloViewer } from "../src/model/access.ts";
 import type { FileChange, RunDetail, RunSummary } from "../src/model/types.ts";
+import { buildDesignModePrompt } from "../src/preview/index.ts";
 import { navItems } from "../src/shell/nav.ts";
 import {
   CodeDiffPane,
@@ -90,7 +92,21 @@ import {
   rowText,
   runs,
 } from "../src/workspace/terminal-screen.ts";
-import { PaneTree, quickOpenGroups } from "../src/workspace/WorkspaceScreen.tsx";
+import {
+  agentGuide,
+  connectorStatuses,
+  contractRun,
+  designTarget,
+  launchFleet,
+  PaneTree,
+  parseFailover,
+  pastedElement,
+  quickOpenGroups,
+  searchTranscripts,
+  sendDesignPrompt,
+  sessionHit,
+  WorkspaceTools,
+} from "../src/workspace/WorkspaceScreen.tsx";
 import { WorktreeSidebar } from "../src/workspace/WorktreeSidebar.tsx";
 
 const session = (over: Partial<DaemonPtySessionView> = {}): DaemonPtySessionView => ({
@@ -1012,5 +1028,318 @@ describe("the workspace in the app", () => {
     expect(html).toContain("body of session-a");
     expect(html).toContain("body of diff-r_1");
     expect(html).toContain('aria-label="Resize the panes"');
+  });
+});
+
+describe("the tools beside the panes", () => {
+  it("has a button for each, and says which is open", () => {
+    const html = renderToStaticMarkup(
+      createElement(WorkspaceTools, { tool: "vault", onTool() {}, onLaunch() {} }),
+    );
+    for (const label of [
+      "Launch fleet…",
+      "Preview",
+      "Agents",
+      "Session Vault",
+      "Skills &amp; hooks",
+    ])
+      expect(html).toContain(label);
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/aria-pressed="true"[^>]*aria-keyshortcuts="Meta\+Shift\+F/);
+  });
+
+  it("gives the panels runs in the contract's shape", () => {
+    const summary = contractRun(
+      detail({
+        startedAt: 0,
+        updatedAt: 60_000,
+        agentMinutes: 2,
+        childRunIds: ["r_2"],
+        gates: { passed: 2, total: 4, advisoryFindings: 1, failing: 1 },
+        stages: [{ id: "implement", kind: "agent", state: "running" }],
+      }),
+    );
+    expect(summary).toMatchObject({
+      id: "r_1",
+      currentStage: "implement",
+      gates: { passed: 2, failed: 1, pending: 1, total: 4, advisory: 1 },
+      time: { activeMs: 120_000 },
+      childRunIds: ["r_2"],
+      createdAt: "1970-01-01T00:00:00.000Z",
+      updatedAt: "1970-01-01T00:01:00.000Z",
+    });
+    // A run without a time is still a run
+    expect(contractRun(detail({ stages: [], updatedAt: Number.NaN })).updatedAt).toMatch(/^1970/);
+  });
+});
+
+describe("Design Mode in the workspace", () => {
+  const picked = {
+    selector: "#save",
+    tagName: "button",
+    textSnippet: "Save",
+    url: "http://127.0.0.1:5173/settings",
+    rect: { x: 1, y: 2, width: 30, height: 10 },
+    computedStyles: { color: "rgb(0, 0, 0)" },
+  };
+  const prompt = () => {
+    const element = pastedElement(JSON.stringify(picked));
+    if (!element.ok) throw new Error(element.error);
+    const built = buildDesignModePrompt(element.value, "Make it wider");
+    if (!built.ok) throw new Error(built.error);
+    return built;
+  };
+  const answering = (result: { ok: true; value: unknown } | { ok: false; error: string }) => {
+    const calls: DaemonCall[] = [];
+    const host = {
+      kind: "desktop",
+      daemon: {
+        call: async (call: DaemonCall) => {
+          calls.push(call);
+          return result;
+        },
+      },
+    } as unknown as WorkspaceHost;
+    return { host, calls };
+  };
+
+  it("takes what the picker copied, and nothing less", () => {
+    expect(pastedElement(JSON.stringify(picked))).toMatchObject({
+      ok: true,
+      value: { selector: "#save", textExcerpt: "Save", boundingBox: picked.rect },
+    });
+    expect(pastedElement("#save").ok).toBe(false);
+    expect(pastedElement(JSON.stringify({ ...picked, url: "javascript:alert(1)" })).ok).toBe(false);
+    expect(pastedElement("{").ok).toBe(false);
+  });
+
+  it("goes to the agent in the tab on show", () => {
+    const from = { sessions: [session()], runs: [run(), run({ id: "r_2", state: "succeeded" })] };
+    expect(designTarget(sessionTab(session()).content, from)).toMatchObject({
+      kind: "session",
+      id: "s1",
+    });
+    expect(designTarget(diffTab(run()).content, from)).toMatchObject({ id: "r_1", running: true });
+    // A finished run has no agent to hear it
+    expect(designTarget(chatTab(run({ id: "r_2" })).content, from)).toBeUndefined();
+    expect(designTarget(compareTab("r_1").content, from)).toBeUndefined();
+    expect(designTarget(undefined, from)).toBeUndefined();
+  });
+
+  it("is a session's next prompt, or guidance for a run", async () => {
+    const acted: [string, RunAction][] = [];
+    const client = {
+      act: async (id: string, action: RunAction) => {
+        acted.push([id, action]);
+        return { ok: true as const, value: undefined };
+      },
+    };
+    const { host, calls } = answering({ ok: true, value: {} });
+    const target = { kind: "session" as const, id: "s1", title: "Fix" };
+    await sendDesignPrompt({ client, host, target, prompt: prompt() });
+    expect(calls[0]).toMatchObject({
+      op: "sessions.frame",
+      frame: {
+        kind: "queue_prompt",
+        sessionId: "s1",
+        prompt: expect.stringContaining("Untrusted page capture"),
+      },
+    });
+    expect(acted).toEqual([]);
+    await sendDesignPrompt({
+      client,
+      target: { kind: "run", id: "r_1", title: "Fix", running: true },
+      prompt: prompt(),
+    });
+    await sendDesignPrompt({
+      client,
+      target: { kind: "run", id: "r_1", title: "Fix", running: false },
+      prompt: prompt(),
+    });
+    expect(acted[0]).toMatchObject(["r_1", { kind: "guide", live: "next_turn" }]);
+    expect(acted[1]?.[1]).not.toHaveProperty("live");
+  });
+
+  it("says why when nobody got it", async () => {
+    const client = { act: async () => ({ ok: false as const, error: "not now" }) };
+    const send = (target: Parameters<typeof sendDesignPrompt>[0]["target"], host?: WorkspaceHost) =>
+      sendDesignPrompt({ client, target, prompt: prompt(), ...(host ? { host } : {}) }).then(
+        () => "sent",
+        (e: Error) => e.message,
+      );
+    const toSession = { kind: "session" as const, id: "s1", title: "Fix" };
+    expect(await send(undefined)).toContain("No agent");
+    expect(await send(toSession)).toContain("another computer");
+    expect(await send(toSession, answering({ ok: false, error: "gone" }).host)).toBe("gone");
+    expect(await send({ kind: "run", id: "r_1", title: "Fix", running: true })).toBe("not now");
+  });
+});
+
+describe("launching a fleet from the workspace", () => {
+  const variant = (index: number, over: Partial<FleetVariantPlan> = {}): FleetVariantPlan => ({
+    index,
+    label: "Codex",
+    harness: "codex",
+    model: "gpt-5.3-codex",
+    mode: "sandbox",
+    branch: `fleet/task-${index}`,
+    worktreeSlug: `task-${index}`,
+    estimatedCostUsd: 1,
+    ...over,
+  });
+  const plan = (variants: FleetVariantPlan[], repo = "acme/billing"): FleetDispatchPlan => ({
+    prompt: "Fix the export\nwith tests",
+    repo,
+    baseBranch: "main",
+    copyCaches: true,
+    variants,
+    estimatedTotalUsd: 1,
+    hasDirectLocal: variants.some((v) => v.mode === "local_byos"),
+    warnings: [],
+  });
+  type Request = Parameters<Parameters<typeof launchFleet>[0]["client"]["createWorkItem"]>[0];
+  const factory = (fail: (request: Request) => boolean = () => false) => {
+    const asked: Request[] = [];
+    const client = {
+      createWorkItem: async (request: Request) => {
+        asked.push(request);
+        return fail(request)
+          ? { ok: false as const, error: "refused" }
+          : {
+              ok: true as const,
+              value: {
+                workItemId: "w",
+                runId: `r_${asked.length}`,
+                duplicate: false,
+              },
+            };
+      },
+    };
+    return { client, asked };
+  };
+  const failure = (launch: Promise<unknown>) =>
+    launch.then(
+      () => "launched",
+      (e: Error) => e.message,
+    );
+
+  it("asks the factory for one governed run per agent, each its own work item", async () => {
+    const { client, asked } = factory();
+    const done = await launchFleet({ client, plan: plan([variant(0), variant(1)]) });
+    expect(done).toMatchObject({ started: ["r_1", "r_2"], problems: [] });
+    expect(new Set(asked.map((r) => r.title)).size).toBe(2);
+    expect(asked[0]).toMatchObject({
+      repo: "acme/billing",
+      body: "Fix the export\nwith tests",
+      params: { harness: "codex", model: "gpt-5.3-codex" },
+    });
+  });
+
+  it("keeps what started when a part fails, and throws when nothing did", async () => {
+    const some = factory((r) => r.title.includes("(2:"));
+    expect(
+      await launchFleet({ client: some.client, plan: plan([variant(0), variant(1)]) }),
+    ).toMatchObject({ started: ["r_1"], problems: ["Codex: refused"] });
+    const none = factory(() => true);
+    expect(await failure(launchFleet({ client: none.client, plan: plan([variant(0)]) }))).toBe(
+      "Codex: refused",
+    );
+  });
+
+  it("starts Direct Local agents in worktrees of their own, and never as governed runs", async () => {
+    const { client, asked } = factory();
+    const host = demoHost();
+    const local = { mode: "local_byos" as const };
+    const before = await listSessions(host);
+    const done = await launchFleet({
+      client,
+      host,
+      plan: plan([variant(0, local), variant(1, { ...local, harness: "claude" })]),
+    });
+    expect(done.problems).toEqual([]);
+    expect(asked).toEqual([]);
+    const after = await listSessions(host);
+    if (!before.ok || !after.ok) throw new Error("no sessions");
+    const made = after.value.slice(before.value.length);
+    expect(made.map((s) => [s.harness, s.mode])).toEqual([
+      ["codex", "local_byos"],
+      ["claude-code", "local_byos"],
+    ]);
+    expect(new Set(made.map((s) => s.worktreePath)).size).toBe(2);
+  });
+
+  it("refuses before anything starts", async () => {
+    const { client, asked } = factory();
+    const local = variant(1, { mode: "local_byos" });
+    const launch = (p: FleetDispatchPlan, host?: WorkspaceHost) =>
+      failure(launchFleet({ client, plan: p, ...(host ? { host } : {}) }));
+    expect(await launch(plan([variant(0)], "/src/billing"))).toContain("owner/name");
+    expect(await launch(plan([variant(0), local]))).toContain("desktop app");
+    expect(await launch(plan([local], "acme/other"), demoHost())).toContain("Add acme/other");
+    expect(await launch(plan([{ ...local, harness: "pi" }]), demoHost())).toContain("Direct Local");
+    const closed = demoHost();
+    closed.repos.list = async () => [{ root: "/src/billing", directLocal: false }];
+    expect(await launch(plan([local]), closed)).toContain("Allow Direct Local");
+    expect(asked).toEqual([]);
+  });
+
+  it("reads back only accounts it can use", () => {
+    const profile = { id: "a", label: "Main", provider: "anthropic", priority: 1, enabled: true };
+    const text = JSON.stringify({
+      profiles: [profile, null, { id: 1 }],
+      policy: { enabled: false },
+    });
+    expect(parseFailover(text)).toMatchObject({ profiles: [profile], policy: { enabled: false } });
+    for (const bad of [null, "", "{", "null", "[]"])
+      expect(parseFailover(bad).profiles).toEqual([]);
+  });
+});
+
+describe("the vault and the studio in the workspace", () => {
+  const hostWith = (reply: unknown) =>
+    ({ kind: "desktop", daemon: { call: async () => reply } }) as unknown as WorkspaceHost;
+
+  it("lists live sessions, and searches transcripts through the daemon", async () => {
+    expect(sessionHit(session({ branch: "fix/export" }))).toMatchObject({
+      source: "pty",
+      sessionId: "s1",
+      repo: "billing",
+      snippet: "idle · fix/export · /src/billing",
+    });
+    const hit = { id: "h", source: "pty", title: "t", snippet: "s", updatedAt: "2026-11-24" };
+    expect(
+      await searchTranscripts(
+        hostWith({ ok: true, value: { hits: [hit, null, { ...hit, source: "x" }] } }),
+        "export",
+      ),
+    ).toEqual({ ok: true, value: [hit] });
+    expect((await searchTranscripts(hostWith({ ok: true, value: {} }), "x")).ok).toBe(false);
+    expect((await searchTranscripts(hostWith({ ok: false, error: "off" }), "x")).ok).toBe(false);
+  });
+
+  it("describes an agent by its front matter", () => {
+    const text = '---\nname: implement\ndescription: "Writes the change"\n---\n# Implement\n';
+    expect(agentGuide("agents/implement.md", text)).toMatchObject({
+      name: "implement",
+      path: ".factory/agents/implement.md",
+      description: "Writes the change",
+      previewMarkdown: "# Implement",
+    });
+    expect(agentGuide("agents/x.md", "Plain")).toMatchObject({
+      description: "No description",
+      previewMarkdown: "Plain",
+    });
+  });
+
+  it("shows a connector as connected only when someone connected it", () => {
+    const servers = [
+      { name: "linear", resource: "https://mcp.linear.app/mcp" },
+      { name: "errors", resource: "https://mcp.sentry.dev/mcp" },
+      { name: "internal", resource: "not a url" },
+    ];
+    expect(connectorStatuses(servers, [{ server: "linear", scope: "team" }])).toEqual([
+      { id: "linear", status: "connected", scope: "team" },
+      { id: "sentry", status: "needs_auth" },
+    ]);
   });
 });

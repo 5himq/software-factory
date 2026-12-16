@@ -1,5 +1,5 @@
 /**
- * Orca-style inline diff review component.
+ * Inline diff annotations: the review component.
  *
  * Click any line in a file diff to anchor a Markdown comment, collect comments across multiple
  * files, and submit the entire batch in one shot as either a formal `request_changes` approval

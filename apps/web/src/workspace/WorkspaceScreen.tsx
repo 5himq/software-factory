@@ -3,9 +3,18 @@
  * on the right. In the desktop app it works on this computer through the workspace daemon; in a
  * browser it shows the factory's runs only.
  */
+import {
+  type ContextSearchHit,
+  type RunSummary as ContractRunSummary,
+  type DaemonPtySessionView,
+  type DesignModeElementPayload,
+  parseDesignModeElementPayload,
+  type SessionVaultHit,
+} from "@agentrail/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   type DragEvent,
+  type FormEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -25,14 +34,45 @@ import {
   ResizablePanelGroup,
 } from "../components/ui/resizable.tsx";
 import { toast } from "../components/ui/toaster.tsx";
+import type { FactoryClient } from "../data/client.ts";
 import { useFactory, useRun, useRuns } from "../data/react.tsx";
+import {
+  AccountFailoverPanel,
+  type AccountFailoverPolicy,
+  type AccountProfile,
+  CoordinatorDagView,
+  type CoordinatorTreeNode,
+  DEFAULT_ACCOUNT_FAILOVER_POLICY,
+  type FleetDispatchPlan,
+  FleetLauncherModal,
+  type FleetVariantPlan,
+} from "../fleet/index.ts";
+import { DESIGN_MODE_PICKER_SNIPPET, parseDesignCapture } from "../model/design-mode.ts";
 import { isFinal } from "../model/states.ts";
-import type { RunDetail } from "../model/types.ts";
+import type { RunDetail, RunSummary } from "../model/types.ts";
+import {
+  BrowserPreviewPane,
+  buildPreviewTargets,
+  type DesignAnnotation,
+  type DesignModePromptResult,
+  type PreviewTarget,
+} from "../preview/index.ts";
+import {
+  CONNECTOR_CATALOG,
+  type ConnectorStatusView,
+  type RankedVaultHit,
+  SessionVaultPanel,
+  type SkillEntry,
+  SkillsHooksStudio,
+} from "../vault/index.ts";
 import { CodeDiffPane, ComparePane } from "./CodeDiffPane.tsx";
 import {
   type AgentrailDesktop,
+  type DaemonCall,
   type DesktopState,
   desktopBridge,
+  type LaunchProfile,
+  type RepoView,
   type WindowTab,
 } from "./desktop.ts";
 import type { DiffAnnotationDraft } from "./diff-model.ts";
@@ -41,6 +81,7 @@ import {
   createWorktree,
   demoHost,
   removeWorktree,
+  sendFrame,
   type WorkspaceHost,
 } from "./host.ts";
 import {
@@ -165,6 +206,9 @@ function Workspace({
   const [finding, setFinding] = useState(false);
   const [sideOpen, setSideOpen] = useState(true);
   const [file, setFile] = useState<{ runId: string; path: string }>();
+  const [tool, setTool] = useState<Tool>();
+  const [launching, setLaunching] = useState(false);
+  const [vaultAsks, setVaultAsks] = useState(0);
 
   const sessions = useMemo(() => data.sessions ?? [], [data.sessions]);
   const { reloadSessions, reloadWorktrees } = data;
@@ -261,7 +305,10 @@ function Workspace({
           : l;
       });
     else if (name === "find-file" || name === "new-tab") setFinding(true);
-    else if (name === "command-palette")
+    else if (name === "vault") {
+      setTool("vault");
+      setVaultAsks((n) => n + 1);
+    } else if (name === "command-palette")
       // The shell owns the palette and listens for its key
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }));
   };
@@ -279,11 +326,27 @@ function Workspace({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [desktop]);
+  useEffect(() => {
+    // Not in the desktop app's menu, so the page listens in both places
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        run.current("vault");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const open = (tab: PaneTab) => {
     setLayout((l) => openTab(l, tab));
-    if (narrow) setSideOpen(false);
+    if (narrow) {
+      setSideOpen(false);
+      setTool(undefined);
+    }
   };
+  const openRun = (id: string, title?: string) =>
+    open(chatTab(runs.data?.find((r) => r.id === id) ?? { id, title: title ?? id }));
   const local = host && {
     onAddRepo: async () => {
       const result = await host.repos.add();
@@ -321,6 +384,26 @@ function Workspace({
       : content && content.kind !== "compare"
         ? content.runId
         : undefined;
+  const shownRun = runs.data?.find(
+    (r) =>
+      r.id ===
+      (content?.kind === "session"
+        ? sessions.find((s) => s.id === content.sessionId)?.runId
+        : content?.kind === "compare"
+          ? undefined
+          : content?.runId),
+  );
+  const launch = async (plan: FleetDispatchPlan) => {
+    const launched = await launchFleet({ client, plan, ...(host ? { host } : {}) });
+    const count = launched.started.length;
+    const some = `${count} of ${plan.variants.length} agents started`;
+    if (launched.problems.length > 0)
+      toast.error(some, { description: launched.problems.join(" ") });
+    else toast.success(some, { description: launched.note });
+    setTool("fleet");
+    reloadSessions();
+    reloadWorktrees();
+  };
   const remote = search.host ? sessions.filter((s) => s.hostId === search.host) : [];
 
   const renderTab = (pane: Pane, tab: PaneTab): ReactNode => {
@@ -414,14 +497,68 @@ function Workspace({
     />
   );
 
+  const close = () => setTool(undefined);
+  const docked =
+    tool === "preview" ? (
+      <PreviewTool
+        client={client}
+        {...(shownRun ? { run: shownRun } : {})}
+        target={designTarget(content, { sessions, runs: runs.data ?? [] })}
+        {...(host ? { host } : {})}
+        onRun={openRun}
+        onClose={close}
+      />
+    ) : tool === "fleet" ? (
+      <AgentsTool
+        runs={runs.data ?? []}
+        sessions={sessions}
+        selected={selected}
+        onOpenRun={openRun}
+        onOpenSession={(s) => open(sessionTab(s))}
+        onCompare={(left, right) => open(compareTab(left, right))}
+        onLaunch={() => setLaunching(true)}
+        onClose={close}
+      />
+    ) : tool === "vault" ? (
+      <VaultTool
+        client={client}
+        {...(host ? { host } : {})}
+        runs={runs.data ?? []}
+        sessions={sessions}
+        asks={vaultAsks}
+        onOpen={(hit) => {
+          const session = sessions.find((s) => s.id === hit.sessionId);
+          if (hit.source === "pty" && session) open(sessionTab(session));
+          else if (hit.source === "pty")
+            toast.error("This session has ended", { description: hit.title });
+          else if (hit.source === "run" && hit.runId) openRun(hit.runId, hit.title);
+          else void navigate({ to: "/context" });
+        }}
+        onClose={close}
+      />
+    ) : tool === "studio" ? (
+      <StudioTool
+        client={client}
+        onConnect={() => void navigate({ to: "/connections" })}
+        onClose={close}
+      />
+    ) : undefined;
+
   return (
     <div className="ws" data-testid="workspace">
+      <style href="ws-tools" precedence="default">
+        {toolCss}
+      </style>
       <header className="ws-bar">
         <Button
           size="sm"
           variant="ghost"
-          aria-expanded={sideOpen}
-          onClick={() => setSideOpen(!sideOpen)}
+          aria-expanded={sideOpen && !(narrow && tool)}
+          onClick={() => {
+            // A narrow window shows one thing at a time
+            setSideOpen(narrow && tool ? true : !sideOpen);
+            if (narrow) setTool(undefined);
+          }}
         >
           Worktrees
         </Button>
@@ -431,6 +568,11 @@ function Workspace({
         <Button size="sm" variant="ghost" onClick={() => open(compareTab())}>
           Compare attempts
         </Button>
+        <WorkspaceTools
+          tool={tool}
+          onTool={(next) => (next === "vault" ? command("vault") : setTool(next))}
+          onLaunch={() => setLaunching(true)}
+        />
         <span className="ws-grow" />
         {host?.kind === "demo" && (
           <Badge tone="warning" title="These sessions and worktrees are made up. Nothing runs.">
@@ -472,7 +614,9 @@ function Workspace({
       )}
       <div className="ws-body">
         {narrow ? (
-          sideOpen ? (
+          docked ? (
+            docked
+          ) : sideOpen ? (
             sidebar
           ) : (
             tree
@@ -488,9 +632,29 @@ function Workspace({
             <ResizablePanel id="ws-main" defaultSize={76}>
               {tree}
             </ResizablePanel>
+            {docked && <ResizableHandle aria-label="Resize the tool" />}
+            {docked && (
+              <ResizablePanel id="ws-tool" defaultSize={60} minSize={20} maxSize={75}>
+                {docked}
+              </ResizablePanel>
+            )}
           </ResizablePanelGroup>
         )}
       </div>
+      {launching && (
+        <FleetLauncherModal
+          open
+          onOpenChange={setLaunching}
+          defaultRepo={
+            shownRun?.workItem.repo ??
+            runs.data?.find((r) => r.workItem.repo)?.workItem.repo ??
+            data.repos[0]?.root ??
+            ""
+          }
+          allowDirectLocal={data.repos.some((r) => r.directLocal)}
+          onLaunch={launch}
+        />
+      )}
       {finding && (
         <QuickOpen
           groups={quickOpenGroups({
@@ -705,6 +869,883 @@ function RunChat({ run, onDiff }: { run: RunDetail; onDiff: () => void }) {
     </div>
   );
 }
+
+// ---- tools beside the panes -------------------------------------------------------------
+
+type Tool = "preview" | "fleet" | "vault" | "studio";
+
+const TOOLS: readonly { id: Tool; label: string; title: string }[] = [
+  { id: "preview", label: "Preview", title: "Preview an app and comment on it in Design Mode" },
+  { id: "fleet", label: "Agents", title: "Coordinators, their agents and account failover" },
+  { id: "vault", label: "Session Vault", title: "Search runs, terminals and context (⌘⇧F)" },
+  { id: "studio", label: "Skills & hooks", title: "Skills, hooks, plugins and connectors" },
+];
+
+/** The toolbar's buttons for what opens beside the panes. A second press closes it. */
+export function WorkspaceTools({
+  tool,
+  onTool,
+  onLaunch,
+}: {
+  tool?: Tool | undefined;
+  onTool: (tool: Tool | undefined) => void;
+  onLaunch: () => void;
+}) {
+  return (
+    <>
+      <Button size="sm" variant="ghost" aria-haspopup="dialog" onClick={onLaunch}>
+        Launch fleet…
+      </Button>
+      {TOOLS.map(({ id, label, title }) => (
+        <Button
+          key={id}
+          size="sm"
+          variant="ghost"
+          title={title}
+          aria-pressed={tool === id}
+          {...(id === "vault" ? { "aria-keyshortcuts": "Meta+Shift+F Control+Shift+F" } : {})}
+          onClick={() => onTool(tool === id ? undefined : id)}
+        >
+          {label}
+        </Button>
+      ))}
+    </>
+  );
+}
+
+function ToolPane({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="ws-tool" aria-label={title}>
+      <header className="ws-session__bar">
+        <strong>{title}</strong>
+        <span className="ws-grow" />
+        <Button size="sm" variant="ghost" aria-label={`Close ${title}`} onClick={onClose}>
+          Close
+        </Button>
+      </header>
+      <div className="ws-tool__body">{children}</div>
+    </section>
+  );
+}
+
+// ---- preview and Design Mode ------------------------------------------------------------
+
+type DesignPrompt = Extract<DesignModePromptResult, { ok: true }>;
+/** Who hears a Design Mode prompt: the agent in the tab on show. */
+export type DesignTarget =
+  | { kind: "session"; id: string; title: string }
+  | { kind: "run"; id: string; title: string; running: boolean };
+
+export function designTarget(
+  content: PaneTab["content"] | undefined,
+  from: {
+    sessions: readonly Pick<DaemonPtySessionView, "id" | "title">[];
+    runs: readonly Pick<RunSummary, "id" | "title" | "state">[];
+  },
+): DesignTarget | undefined {
+  if (content?.kind === "session") {
+    const session = from.sessions.find((s) => s.id === content.sessionId);
+    return session && { kind: "session", id: session.id, title: session.title };
+  }
+  if (content?.kind !== "chat" && content?.kind !== "diff") return undefined;
+  const run = from.runs.find((r) => r.id === content.runId);
+  return run && !isFinal(run.state)
+    ? { kind: "run", id: run.id, title: run.title, running: run.state === "running" }
+    : undefined;
+}
+
+/** A session takes a prompt of this length at most. */
+const MAX_PROMPT = 16_384;
+
+/** Sends a Design Mode prompt on. It throws what went wrong, for the preview to show. */
+export async function sendDesignPrompt(input: {
+  client: Pick<FactoryClient, "act">;
+  host?: WorkspaceHost;
+  target: DesignTarget | undefined;
+  prompt: Pick<DesignPrompt, "markdown" | "guideAction">;
+}): Promise<void> {
+  const { client, host, target, prompt } = input;
+  if (!target)
+    throw new Error("No agent is on show. Open its session or run, or create a work item.");
+  if (target.kind === "session" && !host) throw new Error("The session is on another computer.");
+  const result =
+    target.kind === "session"
+      ? await sendFrame(host as WorkspaceHost, {
+          kind: "queue_prompt",
+          sessionId: target.id,
+          prompt:
+            prompt.markdown.length <= MAX_PROMPT ? prompt.markdown : prompt.guideAction.message,
+        })
+      : await client.act(target.id, {
+          kind: "guide",
+          text: prompt.guideAction.message,
+          // An agent at work hears it when its turn ends
+          ...(target.running ? { live: "next_turn" } : {}),
+        });
+  if (!result.ok) throw new Error(result.error);
+}
+
+/**
+ * What a person pasted from the picker, as a Design Mode capture. The page it comes from isn't
+ * trusted; the contract's own parser decides what passes.
+ */
+export function pastedElement(
+  raw: string,
+): { ok: true; value: DesignModeElementPayload } | { ok: false; error: string } {
+  const read = parseDesignCapture(raw);
+  if (!read.ok) return read;
+  const { url, selector, tagName, textSnippet, rect, computedStyles } = read.value;
+  const value = parseDesignModeElementPayload({
+    url,
+    selector,
+    tagName,
+    ...(textSnippet ? { textExcerpt: textSnippet } : {}),
+    htmlSnippet: "<!-- The picker copies no HTML -->",
+    computedStyles: computedStyles ?? {},
+    boundingBox: rect,
+  });
+  return value
+    ? { ok: true, value }
+    : { ok: false, error: "Paste everything the picker copied: it says which page and element." };
+}
+
+function PreviewTool({
+  client,
+  host,
+  run,
+  target,
+  onRun,
+  onClose,
+}: {
+  client: FactoryClient;
+  host?: WorkspaceHost;
+  /** The run of the tab on show. */
+  run?: RunSummary;
+  target: DesignTarget | undefined;
+  onRun: (id: string, title: string) => void;
+  onClose: () => void;
+}) {
+  // The preview stays while the person goes to the session that should hear about it
+  const [shown, setShown] = useState(run);
+  const [targets, setTargets] = useState<PreviewTarget[]>([]);
+  const [current, setCurrent] = useState<PreviewTarget>();
+  const [problem, setProblem] = useState<string>();
+  const [designing, setDesigning] = useState(false);
+  const [selected, setSelected] = useState<DesignModeElementPayload | null>(null);
+  const [annotations, setAnnotations] = useState<DesignAnnotation[]>([]);
+  const runId = shown?.id;
+
+  useEffect(() => {
+    setTargets([]);
+    setCurrent(undefined);
+    if (!runId) return;
+    let gone = false;
+    void client.listPreviews(runId).then((result) => {
+      if (gone) return;
+      setProblem(result.ok ? undefined : result.error);
+      if (!result.ok) return;
+      const agents = result.value.previews.map(
+        (p): PreviewTarget => ({
+          kind: p.url.startsWith("https://") ? "review_preview" : "local_dev",
+          url: p.url,
+          label: `${p.stage.id}, port ${p.port}`,
+        }),
+      );
+      setTargets(buildPreviewTargets(agents, result.value.reviews ?? [], Date.now()));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [client, runId]);
+
+  const at = current ?? targets[0];
+  const select = (element: DesignModeElementPayload | null) => {
+    setSelected(element);
+    setAnnotations([]);
+  };
+  return (
+    <ToolPane title="Preview" onClose={onClose}>
+      <p className="ws-tool__note" role="status">
+        {target ? (
+          <>
+            Send to Agent goes to <strong>{target.title}</strong>
+            {target.kind === "session" ? " as its next prompt." : " as guidance."}
+          </>
+        ) : (
+          "No agent is on show: open its session or run to send it a prompt."
+        )}{" "}
+        {at && (
+          <a href={at.url} target="_blank" rel="noopener noreferrer" className="ws-link">
+            Open the page in a browser
+          </a>
+        )}{" "}
+        {run && run.id !== runId && (
+          <button type="button" className="ws-link" onClick={() => setShown(run)}>
+            Show the previews of {run.title}
+          </button>
+        )}
+      </p>
+      {problem && (
+        <p className="ws-problem" role="alert">
+          The run's previews could not be read: {problem}
+        </p>
+      )}
+      {designing && !selected && <PasteCapture onCapture={select} />}
+      <BrowserPreviewPane
+        key={runId}
+        targets={targets}
+        selectedElement={selected}
+        annotations={annotations}
+        onNavigate={setCurrent}
+        onDesignModeChange={setDesigning}
+        onSelectElement={select}
+        onAnnotate={(a) => setAnnotations((all) => [...all, a])}
+        onSendToAgent={(prompt) =>
+          sendDesignPrompt({ client, target, prompt, ...(host ? { host } : {}) })
+        }
+        onCreateWorkItem={async (prompt) => {
+          const repo = shown?.workItem.repo;
+          const made = await client.createWorkItem({
+            ...prompt.workItemRequest,
+            ...(repo ? { repo } : {}),
+          });
+          if (!made.ok) throw new Error(made.error);
+          onRun(made.value.runId, prompt.workItemRequest.title);
+        }}
+        {...(at && targets.some((t) => t.url === at.url)
+          ? {
+              // A run's preview refuses every frame (ADR-0020)
+              renderViewport: () => (
+                <EmptyState
+                  bare
+                  title="This preview opens on its own"
+                  text="It is the sandbox's page and refuses to be shown inside another."
+                  action={
+                    <a href={at.url} target="_blank" rel="noopener noreferrer" className="ws-link">
+                      Open the preview
+                    </a>
+                  }
+                />
+              ),
+            }
+          : {})}
+      />
+    </ToolPane>
+  );
+}
+
+/** No page can be inspected from here yet, so its own console picks the element. */
+function PasteCapture({ onCapture }: { onCapture: (element: DesignModeElementPayload) => void }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string>();
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const read = pastedElement(text);
+    if (read.ok) onCapture(read.value);
+    else setError(read.error);
+  };
+  return (
+    <form className="ws-tool__paste" onSubmit={submit}>
+      <p className="sf-muted">
+        Open the page in a browser, run the picker in its console and click an element. Then paste
+        what it copied.
+      </p>
+      <textarea
+        aria-label="Picker capture"
+        rows={2}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setError(undefined);
+        }}
+        spellCheck={false}
+      />
+      {error && (
+        <p className="ws-problem" role="alert">
+          {error}
+        </p>
+      )}
+      <span>
+        <Button
+          size="sm"
+          variant="secondary"
+          type="button"
+          onClick={() =>
+            void navigator.clipboard.writeText(DESIGN_MODE_PICKER_SNIPPET).then(
+              () => toast.success("Picker copied"),
+              () => toast.error("The picker could not be copied"),
+            )
+          }
+        >
+          Copy picker
+        </Button>{" "}
+        <Button size="sm" variant="primary" type="submit" disabled={!text.trim()}>
+          Use capture
+        </Button>
+      </span>
+    </form>
+  );
+}
+
+// ---- fleets -----------------------------------------------------------------------------
+
+const PROFILE_OF: Partial<Record<FleetVariantPlan["harness"], LaunchProfile>> = {
+  claude: "claude-code",
+  codex: "codex",
+  gemini: "gemini",
+  opencode: "opencode",
+};
+const lastPart = (path: string) => path.split("/").findLast(Boolean);
+
+/** The added repository a fleet names: by its path, or as owner/name when only one fits. */
+function localRepo(repos: readonly RepoView[], named: string): RepoView | undefined {
+  const exact = repos.find((r) => r.root === named);
+  if (exact) return exact;
+  const alike = repos.filter((r) => lastPart(r.root) === lastPart(named));
+  return alike.length === 1 ? alike[0] : undefined;
+}
+
+export type FleetLaunch = { started: string[]; problems: string[]; note: string };
+
+/**
+ * Starts each of a fleet's agents: a governed run through the factory, or a Direct Local session
+ * in a worktree of its own. When some started, what failed comes back beside them, so that nobody
+ * launches the first ones twice. When none did, it throws.
+ */
+export async function launchFleet(input: {
+  client: Pick<FactoryClient, "createWorkItem">;
+  host?: WorkspaceHost;
+  plan: FleetDispatchPlan;
+}): Promise<FleetLaunch> {
+  const { client, host, plan } = input;
+  const local = plan.variants.filter((v) => v.mode === "local_byos");
+  const governed = plan.variants.length > local.length;
+  if (governed && !/^[^/\s]+\/[^/\s]+$/.test(plan.repo))
+    throw new Error("A Governed Sandbox run needs the repository as owner/name.");
+  const repo = local.length > 0 && host && localRepo(await host.repos.list(), plan.repo);
+  if (local.length > 0) {
+    if (!host) throw new Error("Direct Local agents start from the desktop app only.");
+    if (!repo) throw new Error(`Add ${plan.repo} to the workspace first, or name its folder.`);
+    if (!repo.directLocal) throw new Error(`Allow Direct Local for ${repo.root} first.`);
+    const none = local.find((v) => !PROFILE_OF[v.harness]);
+    if (none) throw new Error(`${none.label} can't run Direct Local from here.`);
+  }
+
+  const summary = (plan.prompt.split("\n").find((l) => l.trim()) ?? "Task").trim().slice(0, 120);
+  const started: string[] = [];
+  const problems: string[] = [];
+  for (const variant of plan.variants) {
+    // One open work item per title: each agent needs a title of its own
+    const title = `${summary} (${variant.index + 1}: ${variant.label})`;
+    const result =
+      variant.mode === "local_byos"
+        ? await startLocal(host as WorkspaceHost, (repo as RepoView).root, plan, variant, title)
+        : await client
+            .createWorkItem({
+              title,
+              body: plan.prompt,
+              repo: plan.repo,
+              labels: ["fleet"],
+              params: { harness: variant.harness, model: variant.model },
+            })
+            .then((r) => (r.ok ? { ok: true as const, value: r.value.runId } : r));
+    if (result.ok) started.push(result.value);
+    else problems.push(`${variant.label}: ${result.error}`);
+  }
+  if (started.length === 0) throw new Error(problems.join(" "));
+  return {
+    started,
+    problems,
+    note: governed
+      ? "Each run starts from the repository's default branch."
+      : "Each CLI uses the model in its own settings.",
+  };
+}
+
+async function startLocal(
+  host: WorkspaceHost,
+  repoRoot: string,
+  plan: FleetDispatchPlan,
+  variant: FleetVariantPlan,
+  title: string,
+): Promise<{ ok: true; value: string } | { ok: false; error: string }> {
+  const worktree = await createWorktree(host, {
+    repoRoot,
+    branch: variant.branch,
+    baseRef: plan.baseBranch,
+    copyCaches: plan.copyCaches,
+    taskTitle: title,
+  });
+  if (!worktree.ok) return worktree;
+  const session = await createSession(host, {
+    profile: PROFILE_OF[variant.harness] as LaunchProfile,
+    repoRoot,
+    worktreePath: worktree.value.path,
+    mode: "local_byos",
+    title,
+  });
+  if (!session.ok) return session;
+  const sent = await sendFrame(host, {
+    kind: "queue_prompt",
+    sessionId: session.value.id,
+    prompt: plan.prompt,
+  });
+  return sent.ok
+    ? { ok: true, value: session.value.id }
+    : { ok: false, error: `it started without its prompt: ${sent.error}` };
+}
+
+const iso = (ms: number) => new Date(Number.isFinite(ms) ? ms : 0).toISOString();
+
+/** A run as this app models it, in the contract's shape the fleet and vault panels read. */
+export function contractRun(run: RunSummary): ContractRunSummary {
+  const { passed, total, failing, advisoryFindings } = run.gates;
+  const detail = [run.statusDetail, run.workItem.repo].filter(Boolean).join(" · ");
+  const stage = run.stages.find((s) => s.state === "running" || s.state === "waiting")?.id;
+  return {
+    id: run.id,
+    workItem: { id: run.workItem.id, title: run.title },
+    workflow: run.template,
+    status: run.state,
+    ...(detail ? { detail } : {}),
+    stages: run.stages,
+    ...(stage ? { currentStage: stage } : {}),
+    gates: {
+      total,
+      passed,
+      failed: failing,
+      advisory: advisoryFindings,
+      inconclusive: 0,
+      error: 0,
+      waived: 0,
+      pending: Math.max(0, total - passed - failing),
+    },
+    cost: { usd: run.costUsd },
+    time: { activeMs: run.agentMinutes * 60_000, wallMs: run.wallMinutes * 60_000 },
+    ...(run.parentRunId ? { parentRunId: run.parentRunId } : {}),
+    ...(run.childRunIds ? { childRunIds: run.childRunIds } : {}),
+    createdAt: iso(run.startedAt),
+    updatedAt: iso(run.updatedAt),
+  };
+}
+
+const DAY_MS = 86_400_000;
+
+function AgentsTool({
+  runs,
+  sessions,
+  selected,
+  onOpenRun,
+  onOpenSession,
+  onCompare,
+  onLaunch,
+  onClose,
+}: {
+  runs: readonly RunSummary[];
+  sessions: readonly DaemonPtySessionView[];
+  selected: string | undefined;
+  onOpenRun: (id: string, title: string) => void;
+  onOpenSession: (session: DaemonPtySessionView) => void;
+  onCompare: (left: string, right: string) => void;
+  onLaunch: () => void;
+  onClose: () => void;
+}) {
+  const recent = useMemo(
+    () =>
+      runs
+        .filter((r) => !isFinal(r.state) || r.updatedAt > Date.now() - DAY_MS)
+        .map((r) => contractRun(r)),
+    [runs],
+  );
+  const pick = (node: CoordinatorTreeNode) => {
+    const session = node.attachedSessions[0];
+    if (node.runId) onOpenRun(node.runId, node.title);
+    else if (session) onOpenSession(session);
+  };
+  return (
+    <ToolPane title="Agents" onClose={onClose}>
+      <p className="ws-tool__note sf-muted">Active runs, those of the last day, and sessions.</p>
+      <CoordinatorDagView
+        runs={recent}
+        sessions={sessions}
+        selectedNodeId={
+          selected && sessions.some((s) => s.id === selected) ? `session:${selected}` : selected
+        }
+        onSelectNode={pick}
+        onCompareNodes={(left, right) => {
+          if (left.runId && right.runId) onCompare(left.runId, right.runId);
+          else toast.error("Only two runs can be compared, not a terminal session");
+        }}
+        onOpenLauncher={onLaunch}
+      />
+      <Failover />
+    </ToolPane>
+  );
+}
+
+const FAILOVER_STORE = "agentrail.workspace.failover";
+type Failovers = { profiles: AccountProfile[]; policy: AccountFailoverPolicy };
+
+/** The accounts a person listed. What can't be read is dropped. */
+export function parseFailover(text: string | null): Failovers {
+  let value: { profiles?: unknown; policy?: Partial<AccountFailoverPolicy> } = {};
+  try {
+    value = JSON.parse(text ?? "{}") ?? {};
+  } catch {
+    // Start again
+  }
+  const isProfile = (p: AccountProfile | null) =>
+    typeof p?.id === "string" &&
+    typeof p.label === "string" &&
+    typeof p.provider === "string" &&
+    typeof p.priority === "number" &&
+    typeof p.enabled === "boolean";
+  const { enabled, defaultCooldownMs } = value.policy ?? {};
+  return {
+    profiles: Array.isArray(value.profiles) ? value.profiles.filter(isProfile) : [],
+    policy: {
+      ...DEFAULT_ACCOUNT_FAILOVER_POLICY,
+      ...(typeof enabled === "boolean" ? { enabled } : {}),
+      ...(typeof defaultCooldownMs === "number" && defaultCooldownMs > 0
+        ? { defaultCooldownMs }
+        : {}),
+    },
+  };
+}
+
+function Failover() {
+  const [state, setState] = useState(() => {
+    try {
+      return parseFailover(localStorage.getItem(FAILOVER_STORE));
+    } catch {
+      return parseFailover(null);
+    }
+  });
+  const change = (next: Partial<Failovers>) =>
+    setState((old) => {
+      const all = { ...old, ...next };
+      try {
+        localStorage.setItem(FAILOVER_STORE, JSON.stringify(all));
+      } catch {
+        // It lasts until the page closes
+      }
+      return all;
+    });
+  return (
+    <>
+      <p className="ws-tool__note sf-muted">
+        A draft kept in this browser. Nothing switches accounts by itself yet.
+      </p>
+      <AccountFailoverPanel
+        {...state}
+        onProfilesChange={(profiles) => change({ profiles })}
+        onPolicyChange={(policy) => change({ policy })}
+      />
+    </>
+  );
+}
+
+// ---- the Session Vault ------------------------------------------------------------------
+
+const VAULT_DELAY_MS = 250;
+
+/** A live session as the vault lists it, found before anything is searched for. */
+export const sessionHit = (s: DaemonPtySessionView): SessionVaultHit => ({
+  id: s.id,
+  source: "pty",
+  sessionId: s.id,
+  title: s.title || "Terminal",
+  snippet: [s.status.replaceAll("_", " "), s.branch, s.worktreePath].filter(Boolean).join(" · "),
+  repo: lastPart(s.repoRoot) ?? s.repoRoot,
+  ...(s.harness ? { harness: s.harness } : {}),
+  ...(s.runId ? { runId: s.runId } : {}),
+  updatedAt: s.lastActivityAt,
+});
+
+/** Transcripts are searched by the daemon on this computer; they never leave it. */
+export async function searchTranscripts(
+  host: WorkspaceHost,
+  q: string,
+): Promise<{ ok: true; value: SessionVaultHit[] } | { ok: false; error: string }> {
+  // The desktop app's bridge takes this call; desktop.ts doesn't list it yet
+  const reply = await host.daemon
+    .call({ op: "vault.search", q } as unknown as DaemonCall)
+    .catch(() => ({ ok: false as const, error: "The desktop app did not answer" }));
+  if (!reply.ok) return reply;
+  const hits = (reply.value as { hits?: unknown } | undefined)?.hits;
+  if (!Array.isArray(hits))
+    return { ok: false, error: "The workspace daemon answered with something unexpected" };
+  return {
+    ok: true,
+    value: hits.filter(
+      (h: SessionVaultHit | null) =>
+        !!h &&
+        ["run", "pty", "context"].includes(h.source) &&
+        [h.id, h.title, h.snippet, h.updatedAt].every((v) => typeof v === "string"),
+    ),
+  };
+}
+
+function VaultTool({
+  client,
+  host,
+  runs,
+  sessions,
+  asks,
+  onOpen,
+  onClose,
+}: {
+  client: FactoryClient;
+  host?: WorkspaceHost;
+  runs: readonly RunSummary[];
+  sessions: readonly DaemonPtySessionView[];
+  /** Goes up each time the shortcut asks for the vault. */
+  asks: number;
+  onOpen: (hit: RankedVaultHit) => void;
+  onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<{
+    transcripts: SessionVaultHit[];
+    context: ContextSearchHit[];
+    problems: string[];
+  }>({ transcripts: [], context: [], problems: [] });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each ask moves the focus again
+  useEffect(() => box.current?.querySelector("input")?.focus(), [asks]);
+
+  useEffect(() => {
+    const q = query.trim();
+    let gone = false;
+    const timer = setTimeout(async () => {
+      const [transcripts, context] = await Promise.all([
+        q && host?.kind === "desktop" ? searchTranscripts(host, q) : undefined,
+        // Context records belong to a team
+        client.viewer().mode === "team"
+          ? client.searchContext({ limit: 50, ...(q ? { q } : {}) })
+          : undefined,
+      ]);
+      if (gone) return;
+      setFound({
+        transcripts: transcripts?.ok ? transcripts.value : [],
+        context: context?.ok ? context.value.hits : [],
+        problems: [
+          ...(transcripts && !transcripts.ok ? [`Terminals: ${transcripts.error}`] : []),
+          ...(context && !context.ok ? [`Context: ${context.error}`] : []),
+        ],
+      });
+    }, VAULT_DELAY_MS);
+    return () => {
+      gone = true;
+      clearTimeout(timer);
+    };
+  }, [client, host, query]);
+
+  const contractRuns = useMemo(() => runs.map(contractRun), [runs]);
+  const daemonHits = useMemo(
+    () => [...sessions.map(sessionHit), ...found.transcripts],
+    [sessions, found.transcripts],
+  );
+  return (
+    <ToolPane title="Session Vault" onClose={onClose}>
+      {!host && (
+        <p className="ws-tool__note sf-muted">
+          Terminal transcripts stay on the computer they ran on: search them in the desktop app.
+        </p>
+      )}
+      {found.problems.map((problem) => (
+        <p key={problem} className="ws-problem" role="status">
+          {problem}
+        </p>
+      ))}
+      {/* The panel keeps its query to itself; its search field's changes pass through here */}
+      <div
+        ref={box}
+        onChange={(e) => {
+          if (e.target instanceof HTMLInputElement) setQuery(e.target.value);
+        }}
+      >
+        <SessionVaultPanel
+          daemonHits={daemonHits}
+          runs={contractRuns}
+          contextHits={found.context}
+          onSelectHit={onOpen}
+        />
+      </div>
+    </ToolPane>
+  );
+}
+
+// ---- skills, hooks and plugins ----------------------------------------------------------
+
+const MAX_GUIDES = 50;
+
+/** An agent's definition in `.factory/agents/`, with the description from its front matter. */
+export function agentGuide(path: string, content: string, name?: string): SkillEntry {
+  const [, head = "", body = content] =
+    /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(content) ?? [];
+  const said = /^description:[ \t]*(\S.*)$/m.exec(head)?.[1]?.replace(/^(["'])(.*)\1$/, "$2");
+  return {
+    id: path,
+    name: name ?? lastPart(path)?.replace(/\.md$/, "") ?? path,
+    path: `.factory/${path}`,
+    description: said ?? "No description",
+    source: "factory_agents",
+    previewMarkdown: body.trim().slice(0, 4000),
+  };
+}
+
+/** The catalog's connectors this factory has a server for, and whether anyone connected them. */
+export function connectorStatuses(
+  servers: readonly { name: string; resource: string }[],
+  connections: readonly { server: string; scope: "own" | "team"; connectedAt?: string }[],
+): Partial<ConnectorStatusView>[] {
+  return CONNECTOR_CATALOG.flatMap(({ id }) => {
+    const server = servers.find(
+      (s) =>
+        s.name.toLowerCase() === id ||
+        (URL.canParse(s.resource) && new URL(s.resource).hostname.split(".").includes(id)),
+    );
+    if (!server) return [];
+    const made = connections.find((c) => c.server === server.name);
+    return [
+      made
+        ? {
+            id,
+            status: "connected" as const,
+            scope: made.scope,
+            ...(made.connectedAt ? { connectedAt: made.connectedAt } : {}),
+          }
+        : { id, status: "needs_auth" as const },
+    ];
+  });
+}
+
+function StudioTool({
+  client,
+  onConnect,
+  onClose,
+}: {
+  client: FactoryClient;
+  onConnect: () => void;
+  onClose: () => void;
+}) {
+  const [guides, setGuides] = useState<SkillEntry[]>([]);
+  const [hooks, setHooks] = useState(false);
+  const [connectors, setConnectors] = useState<Partial<ConnectorStatusView>[]>([]);
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    let gone = false;
+    const load = async () => {
+      const studio = client.configStudio;
+      const tree = await studio?.tree();
+      if (gone || !studio || !tree) return;
+      if (!tree.ok) return setProblem(tree.error);
+      setHooks(tree.value.entries.some((e) => e.path === "worktree.yaml"));
+      const agents = tree.value.entries
+        .filter((e) => e.category === "agents" && e.format === "markdown")
+        .slice(0, MAX_GUIDES);
+      const read = await Promise.all(agents.map((e) => studio.readFile(e.path)));
+      if (gone) return;
+      setGuides(
+        read.flatMap((file, i) =>
+          file.ok ? [agentGuide(file.value.path, file.value.content, agents[i]?.name)] : [],
+        ),
+      );
+    };
+    void load();
+    void client.listConnections().then((result) => {
+      if (!gone && result.ok)
+        setConnectors(connectorStatuses(result.value.servers, result.value.connections));
+    });
+    return () => {
+      gone = true;
+    };
+  }, [client]);
+  return (
+    <ToolPane title="Skills, hooks and plugins" onClose={onClose}>
+      {problem && (
+        <p className="ws-problem" role="status">
+          {problem}
+        </p>
+      )}
+      <p className="ws-tool__note sf-muted">
+        This shows the agents in <code>.factory/agents/</code> and the factory's connections. Skills
+        and plugins aren't read from the repository yet.
+        {hooks && (
+          <>
+            {" "}
+            The Worktree Hooks tab can't read{" "}
+            <Link to="/config" className="ws-link">
+              .factory/worktree.yaml
+            </Link>{" "}
+            yet, and this repository has one.
+          </>
+        )}
+      </p>
+      <SkillsHooksStudio
+        key={guides.length}
+        skills={guides}
+        hooks={[]}
+        plugins={[]}
+        connectors={connectors}
+        defaultTab="guides"
+        onConnectConnector={onConnect}
+      />
+    </ToolPane>
+  );
+}
+
+const toolCss = /* css */ `
+.ws .ws-bar button[aria-pressed="true"] {
+  background: var(--sf-neutral-bg);
+  color: var(--sf-ink);
+}
+.ws-tool {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--sf-surface);
+}
+.ws-tool__body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px;
+  overflow: auto;
+}
+.ws-tool__note {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.ws-tool__paste {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.ws-tool__paste p {
+  margin: 0;
+}
+.ws-tool__paste textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--sf-border-strong);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface);
+  color: var(--sf-ink);
+  font-family: var(--sf-mono);
+  font-size: 12px;
+}
+`;
 
 // ---- quick open -------------------------------------------------------------------------
 
