@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { SandboxError } from "@agentrail/sandbox";
 import { createDockerProvider, dockerCapabilities } from "@agentrail/sandbox/docker";
 import { sandboxConformance } from "@agentrail/sandbox/testkit";
 import { afterEach, describe, it } from "vitest";
@@ -94,4 +95,26 @@ with socket.socket() as client:
       },
     },
   },
+);
+
+(process.env.SANDBOX_REFERENCE_TESTS === "1" ? it : it.skip)(
+  "Docker refuses a required disk quota it cannot enforce",
+  async () => {
+    const provider = createDockerProvider({
+      image: "python:3.12-alpine",
+      containerNamePrefix: "sf-p2-10-quota",
+    });
+    const box = await provider
+      .create({ ttlMs: 60_000, resources: { diskGiB: 0.0625 } })
+      .catch((error: SandboxError) => assert.equal(error.code, "unsupported"));
+    if (!box) return;
+    try {
+      const proc = await box.exec(["sh", "-c", "head -c 134217728 /dev/zero > /fill"]);
+      const [exit] = await Promise.all([proc.exit, drain(proc.stdout), drain(proc.stderr)]);
+      assert.notEqual(exit.code, 0, "wrote 128 MiB past a 64 MiB quota");
+    } finally {
+      await box.destroy();
+    }
+  },
+  60_000,
 );

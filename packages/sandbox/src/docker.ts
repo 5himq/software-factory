@@ -83,11 +83,19 @@ export function createDockerProvider(options: {
       },
       () => undefined,
     ));
+  // The containerd image store accepts `--storage-opt size=` and does not enforce it.
+  let quotaIgnored: Promise<boolean> | undefined;
+  const dockerIgnoresQuota = () =>
+    (quotaIgnored ??= capture(docker(["info", "--format", "{{json .DriverStatus}}"])).then(
+      (out) => out.toString("utf8").includes("io.containerd.snapshotter"),
+      () => false,
+    ));
   let quotaUnsupported = false;
   async function startContainer(args: string[], resources: SandboxSpec["resources"]) {
     const quota = resources?.diskGiB ?? resources?.defaultDiskGiB;
     if (quota !== undefined) {
       positiveNumber(quota, "diskGiB", false);
+      if (!quotaUnsupported && (await dockerIgnoresQuota())) quotaUnsupported = true;
       if (!quotaUnsupported) {
         try {
           await execDocker(
