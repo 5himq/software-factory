@@ -831,7 +831,8 @@ function verifyOnlyPr(ctx: Ctx): RunDetail {
     wallMinutes: 7,
     ctx,
   });
-  const reproduce = (cmd: string) => `factory gate run --pr 934 --gate ${cmd}`;
+  // `factory gate run` re-runs every gate of the PR's workflow; it has no per-gate flag.
+  const reproduce = "factory gate run --pr 934 --repo acme/api";
   const evidence: GateEvidence[] = [
     card(hash, "required_checks", "external_check", "hard_mandatory", "pass", "CI 4/4 green", {
       durationMs: 2_000,
@@ -864,7 +865,7 @@ function verifyOnlyPr(ctx: Ctx): RunDetail {
     ),
     card(hash, "secret_scan", "builtin.secret_scan", "hard_mandatory", "pass", "clean", {
       durationMs: 4_100,
-      reproduce: reproduce("secret_scan"),
+      reproduce,
       evidence: [link("findings", "Scanner report")],
     }),
     card(hash, "tests", "command", "hard_mandatory", "pass", "538 passed · 1 flaky", {
@@ -892,7 +893,7 @@ function verifyOnlyPr(ctx: Ctx): RunDetail {
       "3 new tests fail on base, pass on head",
       {
         durationMs: 96_000,
-        reproduce: reproduce("fail_to_pass"),
+        reproduce,
         evidence: [link("junit", "Base and head JUnit")],
       },
     ),

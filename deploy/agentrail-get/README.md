@@ -10,7 +10,7 @@
 | `https://schemas.agentrail.co/packs/perf/v1/<file>` | [packs/perf/skills/perf/schemas/](../../packs/perf/skills/perf/schemas/)`<file>` |
 | `https://schemas.agentrail.co/packs/design/<file>` | [packs/design/skills/design/schemas/](../../packs/design/skills/design/schemas/)`<file>` |
 
-Only the two scripts and the top-level JSON schemas are staged. Both domains can serve the static paths directly. Only `get.agentrail.co` rewrites its root to `/install.sh`. Changes take effect on redeployment.
+Only the two scripts and the top-level JSON schemas are staged. Both domains can serve the static paths directly. Only `get.agentrail.co` rewrites its root to `/install.sh`. Every `.json` file is served as `application/schema+json; charset=utf-8` with `Access-Control-Allow-Origin: *`, so editors and browser-based validators can fetch the schemas from other origins. Changes take effect on redeployment.
 
 ## Deploy
 

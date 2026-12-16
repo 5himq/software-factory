@@ -342,7 +342,7 @@ bun packages/cli/src/bin.ts up --demo      # in-memory store with five sample ve
 |---|---|---|
 | `--port <n>` | `7347` | `0` picks a free port. A port in use exits 1 |
 | `--state-dir <dir>` | `.factory-local/` next to the nearest `.factory/` | Created `0700`, with a `.gitignore` of `*`. A second `up` on the same store exits 1 |
-| `--web-dir <dir>` | `apps/web/dist` in this checkout | Without a built web app the API still runs. The compiled binary needs this flag |
+| `--web-dir <dir>` | The installed web app (`share/factory/web/` beside the binary), else `apps/web/dist` in this checkout | Without a built web app the API still runs |
 | `--demo` | off | In-memory store, seeded; the last run finishes live |
 
 Details (routes, SSE resume, Host/Origin checks, static serving): [packages/server/README.md](../server/README.md).
@@ -355,16 +355,21 @@ Starts the local server and polls pull requests every 30 seconds, verifying each
 
 Runs agent work in the same process: a labelled issue, a `schedule.cron` source, the web app's New work item form or `factory run` can start a run of the factory's workflows (the built-in `dev.issue-to-pr`, or the repository's overlay of it). The wiring is `src/up-agents.ts` and its header lists each piece.
 
+The supported path runs each agent in a Docker sandbox whose only network is the egress gateway (it reaches just the model proxy and the git proxy). Build the gateway image and an agent runner image for your repository first, as the [Solo Quickstart](../../docs/quickstart.md) shows:
+
 ```sh
+docker build -t agentrail-egress-gateway:local "$FACTORY_HOME/share/factory/gateway"
 export ANTHROPIC_API_KEY=…        # read by the model proxy only; never written or passed to a sandbox
-bun packages/cli/src/bin.ts up --agents --owner <your-github-login> --dev-unsafe-local-sandbox
+factory up --agents --owner <your-github-login>
 ```
+
+To try agents without GitHub at all, use [`factory up --agents --local`](#factory-up---agents---local) below.
 
 | Flag | |
 |---|---|
 | `--agents` | Starts the workflow engine, scheduler and coordinator over the event store; the model proxy on `127.0.0.1` (one `sfrun_` token per run, with the run's budget, revoked when the run ends); `factory-net git-proxy` as a supervised subprocess (`FACTORY_NET_BIN`, else `go/factory-net/bin/factory-net`, else `PATH`); the agent stage executor (Claude Code and Codex); the GitHub effectors with the App's bot login; issue and schedule intake (rejections answered with a comment); GitHub reviews on the bound head as approval decisions; OTLP spans when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Combines with `--verify` |
 | `--owner <login>` | Your GitHub login, so the labels you apply, your GitHub reviews and your web-app decisions are one person. Without it the owner is your OS user name |
-| `--dev-unsafe-local-sandbox` | Development only. Agents run on this machine **without isolation**, as you, with your files and network. Docker sandboxes need the egress gateway (a per-run network that reaches only the two proxies), which this build doesn't have, so without this flag a pool of Docker or local providers is refused at startup |
+| `--dev-unsafe-local-sandbox` | Development of the factory itself only. Agents run on this machine **without isolation**, as you, with your files and network. Without it, agents run only in Docker (through the egress gateway image) or SSH pools |
 | `--repo`, `--app`, `--github-token` | As for `--verify`. Repositories default to `filter.repos` of the issue intake sources; all must belong to the App installation's owner |
 
 Gates run in the 1a verifier (`@agentrail/verify`'s `createGatePassRunner`): the pushed change is read with local git, each `gate.*` event is recorded through the engine, waivers and resolutions in the run's log count, and a failed pass goes back to the agent as structured feedback. The pass is published as the "Factory gates" check run once the draft pull request exists. Blobs (plans, triage results, transcripts, gate evidence) live in `<state-dir>/evidence/`.
@@ -499,19 +504,18 @@ bun run smoke    # builds it and runs it: golden fixtures, examples/, every inva
 
 `smoke` checks that the compiled binary validates every example and rejects every invalid fixture with the expected keyword and position: exit criterion 3 and end-to-end check step 4. It is a script, not a test, so `bun run check` stays fast. `bun run ci` runs it as the factory-binary hook.
 
-On macOS the build script signs the binary again with an ad-hoc signature (`codesign --sign -`). Bun's own linker signature gets the binary killed on exec (exit 137) on the macOS build this was developed on. Cross-compiling for other platforms is P0-09's question.
+On macOS the build script signs the binary again with an ad-hoc signature (`codesign --sign -`). Bun's own linker signature gets the binary killed on exec (exit 137) on the macOS build this was developed on. Release archives for the other platforms are built by `scripts/release/`; see [docs/release.md](../../docs/release.md).
 
-## Open questions
+## Design notes
 
-Decided here to keep going; please confirm or correct.
+Choices this package made where the plan was silent, and what `validate` does not check yet.
 
 1. **Approval policies in `.factory/approvals/*.yaml`.** The plan's §3.1 layout has no such directory (its approvals are inline under `spec.approvals`), but P0-01's schemas and examples have both. Both are supported.
 2. **Pack templates are invisible offline.** `extends: dev.issue-to-pr@7` resolves only against `.factory/workflows/` (and, for a nested overlay `.factory/`, the one around it), plus the templates built into the engine (`dev.issue-to-pr@1`, unless the repository defines that name and version). `factory explain` attributes a built-in value to `builtin:dev.issue-to-pr@1` with a line in the embedded copy, not the template's YAML source. Packs are pinned in `factory.lock` and installed elsewhere. An unresolved base is a warning (`extends-unresolved`), and for that workflow the references that could come from the base (gates, approvals, stages, artifacts) are not checked. Profile and runner references still are.
 3. **Overlay edits.** An overlay stage with the same `id` as a base stage patches it (maps merge, scalars and plain lists replace). `{ add: [...], remove: [...] }` edits a list. A stage with a new `id` is appended. There is no syntax to delete a whole stage or gate.
-4. **Team-policy floors (§3.3, "validate rejects a repo config that loosens a floor")** are not checked. Floors live on the coordinator, which `validate` doesn't talk to. They need a floor file as input; Phase 2.
-5. **CEL scopes are this package's reading of the plan** (table above). In particular: risk rules see every declared artifact; a shared gate or approval policy sees only what every workflow and stage that uses it provides; `run`, `change`, `event` and `approver` are hand-declared in `@agentrail/cel`'s `builtinVariables`, since no schema describes them; the gate result shapes (`gateResultVariables`) cover `builtin.bench_compare` and `llm_judge` only.
-6. **Open schema fields are `dyn`.** Where a schema leaves a type open, the field is declared `dyn` (or a map or list of `dyn`). Expressions can read it; type errors on it surface when the expression runs, not in `validate`. See `@agentrail/cel`'s README.
-7. **`spec.approvals.*.binds_to` → `spec.artifacts`** is a warning, because the plan's own sketch binds to outputs its `artifacts` block doesn't declare.
-8. **Positions inside templates and CEL.** Problems point at the start of the YAML value, not at the character inside the expression. A CEL offset is quoted in the message.
-9. **Not read yet:** `factory.lock`, `policy/protected-paths.txt` and rubric contents. Only the rubric's existence is checked.
-10. **Dependency:** `yaml` 2.8.1 (ISC, by Eemeli Aro) for parsing with source positions, from npm, so `THIRD_PARTY.md` has no entry.
+4. **CEL scopes are this package's reading of the plan** (table above). In particular: risk rules see every declared artifact; a shared gate or approval policy sees only what every workflow and stage that uses it provides; `run`, `change`, `event` and `approver` are hand-declared in `@agentrail/cel`'s `builtinVariables`, since no schema describes them; the gate result shapes (`gateResultVariables`) cover `builtin.bench_compare` and `llm_judge` only.
+5. **Open schema fields are `dyn`.** Where a schema leaves a type open, the field is declared `dyn` (or a map or list of `dyn`). Expressions can read it; type errors on it surface when the expression runs, not in `validate`. See `@agentrail/cel`'s README.
+6. **`spec.approvals.*.binds_to` → `spec.artifacts`** is a warning, because the plan's own sketch binds to outputs its `artifacts` block doesn't declare.
+7. **Positions inside templates and CEL.** Problems point at the start of the YAML value, not at the character inside the expression. A CEL offset is quoted in the message.
+8. **Not read by `validate` yet:** `factory.lock`, `policy/protected-paths.txt` and rubric contents. Only the rubric's existence is checked.
+9. **Dependency:** `yaml` 2.8.1 (ISC, by Eemeli Aro) for parsing with source positions, from npm, so `THIRD_PARTY.md` has no entry.

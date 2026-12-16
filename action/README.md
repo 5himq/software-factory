@@ -16,7 +16,7 @@ Your repository needs a `.factory/` directory on its default branch with:
 
 ## Add the workflow
 
-Save this as `.github/workflows/factory-gates.yml` in your repository. Replace `<full commit SHA>` with a commit of `agentrail-co/software-factory`, and point `runner-dockerfile` at the Dockerfile for your runner image (or remove it if the image already exists on the runner).
+Save this as `.github/workflows/factory-gates.yml` in your repository. Point `runner-dockerfile` at the Dockerfile for your runner image (or remove it if the image already exists on the runner). The action is pinned to the `v0.2.1` release; to pin an immutable commit instead, use `agentrail-co/software-factory/action@ee4ef554d6d57e4e561542069845747e3af7ece8 # v0.2.1`.
 
 ```yaml
 name: Factory gates
@@ -47,14 +47,14 @@ jobs:
           persist-credentials: false
 
       - name: Run the factory's gates
-        uses: agentrail-co/software-factory/action@<full commit SHA>
+        uses: agentrail-co/software-factory/action@v0.2.1
         with:
           # Built from the base checkout. The tag must match your runner's environment.image.
           runner-dockerfile: .factory/runner.Dockerfile
           runner-image: my-app-factory-runner:latest
 ```
 
-This is the same workflow as [`examples/factory-gates.yml`](examples/factory-gates.yml), which this repository uses on itself with `uses: ./action` and `runner-dockerfile: action/runner/Dockerfile`.
+[`examples/factory-gates.yml`](examples/factory-gates.yml) is the same workflow as a file you can copy. It still names `runner-dockerfile: action/runner/Dockerfile`, Software Factory's own runner image, so replace that path with your runner's Dockerfile. This repository's own CI (`.github/workflows/`) does not run this workflow.
 
 **Why `pull_request_target`:** the workflow file, the checkout and the action all come from the base branch, so a pull request cannot edit the job that judges it. The pull request's code never runs on the Actions runner. The verifier fetches the head commit into a Docker container with no network and no credentials. Do not add steps that check out or run the pull request's head, and do not use `isolation: local` with this trigger (the action refuses that combination and exits 2).
 

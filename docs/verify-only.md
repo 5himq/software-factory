@@ -14,11 +14,9 @@ There are three ways to run it:
 
 ## Set up a repository
 
-From a software-factory checkout (until release archives are published, define the shell function as the [README](../README.md) shows):
+Install the CLI (`curl -fsSL https://get.agentrail.co | sh`, `irm https://get.agentrail.co/install.ps1 | iex` on Windows, or `npm i -g agentrail-factory`; see [Install](../README.md#install)). To run from a source checkout instead, define the shell function the [README](../README.md#quickstart) shows.
 
 ```sh
-factory_root="$PWD"
-factory() { bun "$factory_root/packages/cli/src/bin.ts" "$@"; }
 cd /path/to/your-repo
 factory init --verify-only     # writes .factory/ with a verify workflow and gates
 factory baseline               # runs the command gates once on your current commit

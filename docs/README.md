@@ -6,7 +6,7 @@ Software Factory is an open-source, local-first orchestration and verification p
 
 | Guide | What it covers |
 | --- | --- |
-| [README](../README.md) | Overview, 2-minute demo, local gate run, security model, and comparison |
+| [README](../README.md) | Overview, [live browser demo](https://factory.agentrail.co/runs/r_v913?data=fixtures&tab=gates), install, local gate run, security model, and comparison |
 | [Contributor roadmap](roadmap.md) | Find a first issue, explore upcoming work, and prepare a pull request |
 | [Solo Quickstart](quickstart.md) | `factory init`, Docker verifier/agent runner images, egress gateway, GitHub App, and your first live agent PR |
 | [Team Quickstart](team-quickstart.md) | Team coordinator + peer workers over Tailscale/Headscale, directory, policies, Slack/Linear/Sentry/PagerDuty intake, and read-only replicas |
@@ -26,9 +26,9 @@ Software Factory is an open-source, local-first orchestration and verification p
 
 | Guide | What it covers |
 | --- | --- |
-| [Security Model (Rule of Two)](security-model.md) | Trust boundaries, zero credentials in agent sandboxes, offline `--network=none` verifier, exact-commit approvals, and the Docker red-team suite |
+| [Security Model (Rule of Two)](security-model.md) | Trust boundaries, no upstream model keys or forge write tokens in agent sandboxes (only a scoped per-run proxy token), offline `--network=none` verifier, exact-commit approvals, and the Docker red-team suite |
 | [Config Examples](../examples/README.md) | Validated `factory/v1beta1` examples: issue-to-PR, split-feature fanout, Pareto performance optimization, SRE investigation, DevOps plan/apply, and verify-only |
-| [CLI Reference](../packages/cli/README.md) | All `factory` subcommands (`init`, `baseline`, `gate`, `validate`, `plan`, `explain`, `simulate`, `replay`, `findings`, `up`, `github-app`, `worker`, `runner`, `replica`, `relay`, `team`, `pack`) and CEL scopes |
+| [CLI Reference](../packages/cli/README.md) | `init`, `baseline`, `schemas`, `plan`, `explain`, `validate`, `doctor`, `simulate`, `run`, `change-group`, `replay`, `findings`, `up` and `github-app`, plus CEL scopes. `factory --help` lists every command, including `worker`, `runner`, `replica`, `relay`, `team`, `pack` and the `autonomy` operator commands |
 | [Architecture Plan](architecture-plan.md) | Full system design, event log, coordinator/worker model, and phase history |
 | [Architecture Decision Records (ADRs)](decisions/) | Individual design decisions and trade-offs |
 
@@ -38,5 +38,5 @@ Software Factory is an open-source, local-first orchestration and verification p
 | --- | --- |
 | [Mac App](../apps/mac/README.md) | Native macOS desktop and menu-bar shell for a local engine, team coordinator, or hosted server |
 | [Deploy on Render](deploy-render.md) | Running `apps/hosted` locally or on Render with SQLite or Postgres RLS |
-| [Release & Install Channels](release.md) | Binary packaging targets, planned installers, Mac DMG, and runner image distribution |
+| [Release & Install Channels](release.md) | `get.agentrail.co` installers (`curl -fsSL https://get.agentrail.co \| sh`, `irm https://get.agentrail.co/install.ps1 \| iex`), `npm i -g agentrail-factory`, verified release archives, Mac DMG, and runner images |
 | [Operator Runbooks](runbooks/) | Coordinator restarts, offline workers, backups, upgrades, and hosted operations |

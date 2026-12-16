@@ -10,12 +10,13 @@ Check the issue for current status, linked PRs and test commands. If someone is 
 
 | If you like… | Start here | What improves |
 | --- | --- | --- |
-| Documentation | [Walk a new contributor through a first PR](https://github.com/agentrail-co/software-factory/issues/82) | A fresh checkout leads to a passing test on both runtimes. |
 | TypeScript and CLI output | [Show validation hints](https://github.com/agentrail-co/software-factory/issues/81) | A mistyped stage name comes with a suggested fix in the terminal. |
-| Argument parsing | [Reject ignored gate flags](https://github.com/agentrail-co/software-factory/issues/78) | Users find out immediately when their chosen mode cannot save a ledger. |
-| Sandbox tests | [Cover empty input](https://github.com/agentrail-co/software-factory/issues/79) | Every adapter has to close stdin even when there is nothing to send. |
-| Project setup | [Handle npm projects without a lockfile](https://github.com/agentrail-co/software-factory/issues/80) | The generated runner instructions match the files a user has. |
-| Streaming parsers | [Count UTF-8 bytes in JSONL](https://github.com/agentrail-co/software-factory/issues/83) | A multibyte line has the same limit regardless of chunk boundaries. This one takes a little more experience. |
+| CLI ergonomics | [Shell completions](https://github.com/agentrail-co/software-factory/issues/102) | `factory completion <bash\|zsh\|fish>` completes commands and flags. |
+| Project setup | [Rust (Cargo) stack detection](https://github.com/agentrail-co/software-factory/issues/99) | `factory init` writes working gates for a Cargo project. |
+| Verifier images | [Starter Dockerfiles for Rust, Java, and Ruby](https://github.com/agentrail-co/software-factory/issues/95) | More stacks get a digest-pinned offline verifier image to start from. |
+| Gate examples | [Semgrep, Trivy, and license-check gates](https://github.com/agentrail-co/software-factory/issues/96) | Teams can copy a ready gate definition for common scanners. |
+| CI integrations | [GitLab CI template for verify-only mode](https://github.com/agentrail-co/software-factory/issues/104) | GitLab users can run `factory gate run` on merge requests. |
+| Migration tooling | [`factory import-symphony`](https://github.com/agentrail-co/software-factory/issues/93) | A Symphony `WORKFLOW.md` converts into `.factory/` config. This one takes a little more experience. |
 
 ## What to explore next
 

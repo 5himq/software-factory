@@ -1,6 +1,6 @@
 # Moving from Symphony, Attractor, or Custom Agent Loops
 
-Start with the [README](../README.md) and [Solo Quickstart](quickstart.md) to install from source (and set `alias factory="bun $PWD/packages/cli/src/bin.ts"` until release archives are published).
+Start with the [README](../README.md) and [Solo Quickstart](quickstart.md). Install the CLI with `curl -fsSL https://get.agentrail.co | sh` (macOS and Linux), `irm https://get.agentrail.co/install.ps1 | iex` (Windows) or `npm i -g agentrail-factory`, or try it first with `npx agentrail-factory@0.2.1 up --demo`.
 
 If you have experimented with **OpenAI Symphony**, **StrongDM Attractor**, **Mastra's factory template**, **Vercel Eve**, or custom Claude Code / Codex scripts, you already know the outer loop: turn issues into isolated agent runs and pull requests.
 

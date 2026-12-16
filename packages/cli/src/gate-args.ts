@@ -188,9 +188,11 @@ export const GATE_USAGE_LINE =
 export const GATE_USAGE = `gate run  Verify a pull request (--pr) or a local git diff (--base).
           In --pr mode: reads .factory/ at the PR's base revision, runs the matched workflow's
           gates in a verifier sandbox, and publishes the evidence card as a GitHub check run.
-          In --base mode: runs all local deterministic and command gates (protected_paths,
-          diff_limits, secret_scan, tests, lint, typecheck, fail_to_pass) on base..head without
-          needing a GitHub App or pull request. Review the working tree policy before running.
+          In --base mode: reads .factory/ at the base commit (not the working tree or the head,
+          so a change cannot weaken its own gates), then runs all local deterministic and command
+          gates (protected_paths, diff_limits, secret_scan, tests, lint, typecheck, fail_to_pass)
+          on base..head without needing a GitHub App or pull request. Commit .factory/ on the
+          base branch first; only committed changes are checked.
           In either mode, configured Agentrail simulations use AGENTRAIL_API_KEY and workspace
           quota to check the deployed product.
 
@@ -213,7 +215,7 @@ gate run options (options are rejected, not ignored, when used in the wrong mode
     --app <slug>          Which stored GitHub App to use when several are stored.
 
   Local (--base) mode only:
-    --workflow <name>     Workflow name (default: verify.pull-request).
+    --workflow <name>     Workflow name, read at the base commit (default: verify.pull-request).
 
 gate run exit codes: 0 satisfied, or skipped (not matched, draft, closed, head moved);
 1 a mandatory gate failed; 2 usage or credentials; 3 a gate error, an inconclusive gate,
