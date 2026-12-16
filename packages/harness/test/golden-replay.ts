@@ -19,7 +19,7 @@ export function goldenReplay(scenario: FixtureScenario, turnIndex: number): Repl
     for (let i = 0; i < turnIndex; i++) {
       const { state } = goldenReplay(scenario, i);
       usage = addUsage(usage, state.usage);
-      cost = state.cost.usd === null ? cost : addCost(cost, state.cost);
+      cost = addCost(cost, state.cost);
     }
   return replayTurn({
     harness: scenario.harness,

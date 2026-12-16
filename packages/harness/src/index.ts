@@ -42,7 +42,7 @@ export { addCost, addUsage, harnessError, UNKNOWN_COST, ZERO_USAGE } from "./eve
 export type { ExecDriverOptions } from "./exec-driver.ts";
 export { createExecDriver } from "./exec-driver.ts";
 export { createGeminiDriver, createGeminiMapper, geminiCapabilities } from "./gemini.ts";
-export { GOOSE_EXEC_CAPABILITIES, gooseProtocol } from "./goose.ts";
+export { GOOSE_EXEC_CAPABILITIES, gooseCanWrite, gooseProtocol } from "./goose.ts";
 export type { IsolatedLayout, IsolatedLayoutInput } from "./isolation.ts";
 export { isolatedLayout } from "./isolation.ts";
 export type { LineSplitter, ParsedLine } from "./jsonl.ts";

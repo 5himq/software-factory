@@ -92,6 +92,11 @@ describe("goose tool policy becomes EXTENSIONS", () => {
     [pol("sandbox-boundary", [], ["mcp__gh"]), ["factory"]],
     [pol("sandbox-boundary", [], ["mcp__gh__delete_repo"]), ["factory"]],
     [pol("allowlist", ["mcp__gh__a"], ["mcp__gh__a"]), []],
+    [pol("allowlist", ["mcp__gh__*(path*)"]), []],
+    [pol("allowlist", ["mcp__gh(path*)"]), []],
+    [pol("allowlist", ["mcp__gh__*", "mcp__factory__ask"], ["mcp__*__delete_repo"]), ["factory"]],
+    [pol("allowlist", ["mcp__gh__a"], ["mcp__*__a"]), []],
+    [pol("sandbox-boundary", [], ["mcp__g*__delete_repo"]), ["factory"]],
   ])("MCP servers kept for %j -> %j", (p, kept) => {
     const e = mcp(p);
     delete e.developer;

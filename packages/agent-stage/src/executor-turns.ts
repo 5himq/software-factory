@@ -1,9 +1,11 @@
 import type { HarnessEvent, TurnResult } from "@agentrail/harness";
 import type { AgentStageOutcome } from "@agentrail/workflow";
+import { runCommand } from "./commands.ts";
 import { fail, ok, type Step } from "./errors.ts";
 import type { Attempt } from "./executor-attempt.ts";
 import { minDefined } from "./executor-harness.ts";
 import { wallMs } from "./executor-lease.ts";
+import { REPO_DIR } from "./git.ts";
 import { questionIdFor } from "./hash.ts";
 import { QUESTION_FILE } from "./outputs.ts";
 import { followUpPrompt, questionFollowUpPrompt } from "./prompt.ts";
@@ -53,6 +55,21 @@ export async function runTurn(
   if (!session) return fail("internal_error", "no harness session", false);
   if (this.guard.leaks(prompt)) {
     return fail("secret_in_prompt", "the prompt would carry a credential into the sandbox", false);
+  }
+  // Goose runs plugins from the checkout, hooks included, outside the tool policy. An earlier turn
+  // can add one, so look before each turn.
+  if (this.request.harness === "goose" && this.sandbox) {
+    const found = await runCommand(
+      this.sandbox,
+      ["/bin/sh", "-c", `test ! -e ${REPO_DIR}/.agents/plugins`],
+      { env: {}, signal: this.halt.signal },
+    );
+    if (found.code !== 0)
+      return fail(
+        "invalid_request",
+        "the checkout has .agents/plugins, which goose would run outside the tool policy",
+        false,
+      );
   }
   const sent = session.sendTurn({ prompt });
   if (!sent.ok) return fail(sent.error.code, sent.error.message, sent.error.retryable);

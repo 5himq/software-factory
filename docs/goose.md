@@ -26,8 +26,8 @@ model: anthropic/claude-sonnet-5-5 # the default
 
 | Provider | Variables |
 | --- | --- |
-| Anthropic (what `factory up` uses) | `ANTHROPIC_HOST=<proxy>/anthropic`, `ANTHROPIC_API_KEY=factory-proxy-placeholder` |
-| OpenAI-compatible | `OPENAI_BASE_URL=<proxy>/openai/v1`, `OPENAI_API_KEY=factory-proxy-placeholder` |
+| Anthropic (the default) | `ANTHROPIC_HOST=<proxy>/anthropic`, `ANTHROPIC_API_KEY=factory-proxy-placeholder` |
+| OpenAI-compatible (an `openai/…` model) | `OPENAI_BASE_URL=<proxy>/openai/v1`, `OPENAI_API_KEY=factory-proxy-placeholder` |
 
 When you use `@agentrail/harness` directly, the base URL selects the provider:
 
@@ -62,7 +62,8 @@ Enforcement is per tool. A rule with an argument, such as `Write(./docs/**)`, is
 
 ## Limits
 
-- **Read-only stages:** goose reads text files through `shell`. Without `Bash`, it can list files but not read them, so use goose for `workspace_write` stages.
-- **Repository plugins:** goose loads plugins from `.agents/plugins/` in the checkout, including their hooks and MCP servers, and v1.63.0 has no switch that turns them off and keeps the tool policy. They run inside the sandbox but outside the tool policy. Review that directory before running goose on a repository you don't trust.
+- **Read-only stages:** goose reads text files through `shell`. Without `Bash`, it can list files but not read them, so use goose for `workspace_write` stages. A stage that must write an output file is refused unless goose has `Write` or `Bash` without a pattern.
+- **Repository plugins:** goose runs plugins from `.agents/plugins/` in the checkout, including their hooks and MCP servers, outside the tool policy. The factory refuses to start a goose turn while that directory exists.
+- **Cost limit:** goose has no cost flag, so a stage's cost limit is checked between turns, not during one. The model proxy's run limits still apply to every request.
 - **Skills:** the factory writes profile skills to `~/.agents/skills`, where goose looks for them. Whether goose offers them to the model in this mode is not confirmed.
 - **Resume:** follow-up turns continue the session. A new attempt in another sandbox starts a fresh one, because goose keeps sessions in a local SQLite database.

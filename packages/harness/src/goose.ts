@@ -55,6 +55,11 @@ function developerTools(policy: PermissionPolicy): string[] {
     .map(([tool]) => tool);
 }
 
+/** Whether goose can write a file under this policy. It can't limit `write` or `shell` to a path. */
+export function gooseCanWrite(policy: PermissionPolicy): boolean {
+  return developerTools(policy).some((tool) => tool === "write" || tool === "shell");
+}
+
 /** The EXTENSIONS config goose reads: policy-filtered developer tools plus the run's MCP servers. */
 function extensions(spec: SessionSpec): string {
   const policy = spec.permissions;
@@ -73,20 +78,25 @@ function extensions(spec: SessionSpec): string {
     const server = `mcp__${name}`;
     const whole = (rule: string) => matches(rule, server) || matches(rule, `${server}__`);
     if (policy.denyTools.some(whole)) continue;
-    const allowAll = policy.mode === "sandbox-boundary" || policy.allowTools.some(whole);
+    const allowAll =
+      policy.mode === "sandbox-boundary" || policy.allowTools.some((r) => !hasArgs(r) && whole(r));
     // Only exact names can be listed; a pattern can't be expanded without the server's tool list.
     const exact = policy.allowTools.filter(
       (r) => !hasArgs(r) && r.startsWith(`${server}__`) && !r.includes("*"),
     );
-    const denied = policy.denyTools.filter((r) => nameOf(r).startsWith(`${server}__`));
+    // A deny that could name one of this server's tools: compare up to its first wildcard.
+    const denied = policy.denyTools.some((r) => {
+      const [head = "", ...rest] = nameOf(r).split("*");
+      return head.startsWith(`${server}__`) || (rest.length > 0 && `${server}__`.startsWith(head));
+    });
     if (allowAll) {
       // A single denied tool can't be expressed against "all tools".
-      if (denied.length === 0) out[name] = entry;
+      if (!denied) out[name] = entry;
       continue;
     }
     const listed = exact
       .map((r) => r.slice(server.length + 2))
-      .filter((t) => !denied.some((d) => matches(d, `${server}__${t}`)));
+      .filter((t) => !policy.denyTools.some((d) => matches(d, `${server}__${t}`)));
     if (listed.length > 0) out[name] = { ...entry, available_tools: listed };
   }
   return JSON.stringify(out);

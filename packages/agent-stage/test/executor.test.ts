@@ -1844,6 +1844,7 @@ describe("failures", () => {
       [{ outputs: [{ name: "change", type: "git/change" }] }, "invalid_request"],
       [{ pushRef: "refs/heads/main", permissions: "workspace_write" }, "invalid_request"],
       [{ harness: "opencode" }, "harness_unknown"],
+      [{ harness: "goose" }, "invalid_request"],
       [
         { pool: { name: "cloud", spec: { providers: [{ type: "e2b", isolation: "microvm" }] } } },
         "no_sandbox_provider",
@@ -2503,6 +2504,20 @@ describe("runner setup", () => {
       expect.stringMatching(/^Runner setup ran 2 commands in \d+(\.\d)? s\.$/),
     ]);
     expectCleanedUp();
+  });
+
+  test("goose never starts on a checkout with plugins, which it would run outside the policy", async () => {
+    const fake = await implementHarness(change);
+    const run = (setup: string[]) =>
+      createAgentStageExecutor(deps(fake.factory, { harnesses: { goose: fake.factory } })).run(
+        withSetup(implementRequest({ harness: "goose" }), setup),
+        hooks(),
+      );
+    const refused = kind(await run(["mkdir -p .agents/plugins/x"]), "failed");
+    expect(refused).toMatchObject({ retryable: false, error: { code: "invalid_request" } });
+    expect(refused.error.message).toContain(".agents/plugins");
+    expect(await fake.recorded()).toHaveLength(0);
+    kind(await run(["true"]), "submitted");
   });
 
   test("a failing command ends the attempt, and the harness never starts", async () => {
