@@ -351,8 +351,31 @@ export async function scanWorktreesAndDisk(input: {
 }
 
 /**
+ * Whether a worktree holds uncommitted or untracked files (ignored files don't count).
+ * Rejects when Git can't tell, so a caller about to delete the worktree fails closed.
+ */
+export async function isWorktreeDirty(path: string): Promise<boolean> {
+  const { stdout } = await execFileAsync(
+    "git",
+    [
+      "--no-optional-locks",
+      // Never walk up to an enclosing repository when this worktree's own `.git` is missing.
+      "--git-dir=.git",
+      "status",
+      "--porcelain",
+      // Explicit, because `status.showUntrackedFiles=no` would hide a person's new files.
+      "--untracked-files=normal",
+      "--ignore-submodules=none",
+    ],
+    { cwd: resolve(path), timeout: 30_000, maxBuffer: 64 * 1024 * 1024 },
+  );
+  return stdout.trim() !== "";
+}
+
+/**
  * Safely prunes stale (non-main, non-active) Git worktrees. Never touches the main checkout or
- * any worktree bound to an active run lease.
+ * any worktree bound to an active run lease. A worktree with uncommitted or untracked files is
+ * skipped, in a dry run too, unless `includeDirty` is true (ADR-0030, condition 4).
  */
 export async function pruneStaleWorktrees(input: {
   repoRoot: string;
@@ -360,6 +383,8 @@ export async function pruneStaleWorktrees(input: {
   activeRunPaths?: ReadonlyMap<string, string>;
   staleAfterMs?: number;
   dryRun?: boolean;
+  /** Also remove worktrees with uncommitted changes, losing that work. */
+  includeDirty?: boolean;
   now?: number;
 }): Promise<PruneResourcesResponse> {
   const scan = await scanWorktreesAndDisk({
@@ -370,6 +395,7 @@ export async function pruneStaleWorktrees(input: {
   });
   const requested = input.targetPaths ? new Set(input.targetPaths.map(canonicalPath)) : null;
   const dryRun = input.dryRun === true;
+  const includeDirty = input.includeDirty === true;
   const pruned: string[] = [];
   const skipped: Array<{ path: string; reason: string }> = [];
   let reclaimedBytes = 0;
@@ -385,13 +411,32 @@ export async function pruneStaleWorktrees(input: {
       continue;
     }
     if (!requested && !wt.stale) continue;
+    const exists = existsSync(wt.path);
+    if (exists && !includeDirty) {
+      let dirty: boolean;
+      try {
+        dirty = await isWorktreeDirty(wt.path);
+      } catch (err) {
+        skipped.push({
+          path: wt.path,
+          reason: `could not check for uncommitted changes: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        continue;
+      }
+      if (dirty) {
+        skipped.push({ path: wt.path, reason: "worktree has uncommitted changes" });
+        continue;
+      }
+    }
     if (!dryRun) {
       try {
-        if (existsSync(wt.path)) {
-          await execFileAsync("git", ["worktree", "remove", "--force", wt.path], {
-            cwd: scan.repoRoot,
-            timeout: 30_000,
-          });
+        if (exists) {
+          // Without --force Git repeats the check itself, which covers a file written since ours.
+          await execFileAsync(
+            "git",
+            ["worktree", "remove", ...(includeDirty ? ["--force"] : []), wt.path],
+            { cwd: scan.repoRoot, timeout: 30_000 },
+          );
         }
       } catch (err) {
         skipped.push({
