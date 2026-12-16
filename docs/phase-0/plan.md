@@ -2,7 +2,7 @@
 
 **Status:** complete, pending the v1beta1 freeze (see the [Phase 0 report](report.md)) · **Date:** 2026-11-22, closed 2026-11-24 · **Owner:** maintainers, reviewing and integrating all work
 
-Phase 0 comes from [architecture-plan.md §9](../architecture-plan.md#phase-0-contracts-and-spikes-23-weeks). It produces three things:
+Phase 0 comes from [architecture-plan.md §9](../architecture-plan.md#phase-0-contracts-and-spikes-23-weeks--built-2026-11-24-live-checks--v1beta1-freeze-still-open). It produces three things:
 - **the contracts** everything else builds on
 - **the core engine skeleton**
 - **one go/no-go decision record per open technical question**

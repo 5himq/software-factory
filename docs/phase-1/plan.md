@@ -2,7 +2,7 @@
 
 **Status:** Milestone 1a (PRs #2–#9), Milestone 1c prototype (PR #12), Milestone 1b (PRs #13–#17), and Wave 9 release groundwork (PR #18) are **merged to `main`** on fixtures. **Exit still open:** live checks (1a real repo, 1b first live Claude Code/Codex run, ADR-0001/0002), 2 weeks / 50+ dogfooding runs (`.factory/` agent workflow remains inert), Milestone 1c Developer ID signing/notarization/license audit and team-mode support, and release `0.1.0` publication. All carried-over engineering and release items are tracked in [docs/phase-3/plan.md](../phase-3/plan.md).
 
-The goal, scope and exit criteria are in [architecture-plan §9](../architecture-plan.md#phase-1-solo-factory-release-01-8-weeks). This file is the task board. The lead (Opus 5.5) owns it: writes the shared contracts, briefs every task, reviews and merges each branch through a pull request, and runs the end-to-end checks.
+The goal, scope and exit criteria are in [architecture-plan §9](../architecture-plan.md#phase-1-solo-factory-release-01-8-weeks--code-built-on-fixtures-prs-218-live-checks-1c-signing--dogfooding-still-open). This file is the task board. The lead (Opus 5.5) owns it: writes the shared contracts, briefs every task, reviews and merges each branch through a pull request, and runs the end-to-end checks.
 
 ## Kickoff decisions
 
