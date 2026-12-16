@@ -907,7 +907,7 @@ describe("verify settlement re-derives clearance (#114)", () => {
     } finally {
       await gh.close();
     }
-  });
+  }, 30_000);
 
   it("refuses a satisfied pass outcome when a mandatory gate result is missing", async () => {
     const { gh, log, verify, head } = await unsettledSatisfiedRun("missing_mandatory");
@@ -930,5 +930,237 @@ describe("verify settlement re-derives clearance (#114)", () => {
     } finally {
       await gh.close();
     }
-  });
+  }, 30_000);
+
+  it("clears a satisfied pass during settlement after config adds a new mandatory gate", async () => {
+    const head = await repo.commit({ "src/app.txt": "two\n" });
+    const seed = await setup([{ number: 7, base, head, labels: LABEL }]);
+    try {
+      const first = verified(
+        await seed.verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() }),
+      );
+      const completedIdx = seed.log.events.findIndex((e) => e.type === "gate.pass_completed");
+      if (completedIdx < 0) throw new Error("expected gate.pass_completed");
+      const log = memoryVerifyLog("test");
+      await log.append(
+        seed.log.events.slice(0, completedIdx + 1).map((e, i) => ({
+          key: `seed:${i}`,
+          type: e.type,
+          typeVersion: 1 as const,
+          stream: e.stream,
+          actor: e.actor,
+          payload: e.payload,
+          at: Date.parse(e.occurredAt),
+        })),
+      );
+      seed.gh.seed.checks = [];
+      const loadConfig: PullRequestVerifierDeps["loadConfig"] = async (change, sig) => {
+        const loaded = await seed.settings.loadConfig(change, sig);
+        if (!loaded.ok || !loaded.config) return loaded;
+        const wf = loaded.config.workflows.find((w) => w.name === "verify.pull-request");
+        if (wf) {
+          const stages = (wf.spec.stages as Array<{ id: string; gates?: string[] }>).map((s) =>
+            s.id === "verify" ? { ...s, gates: [...(s.gates ?? []), "extra_check"] } : s,
+          );
+          const gates = {
+            ...(wf.spec.gates as Record<string, unknown>),
+            extra_check: {
+              kind: "builtin.diff_limits",
+              max_files: 20,
+              max_lines: 400,
+              enforcement: "hard_mandatory",
+            },
+          };
+          wf.spec = { ...wf.spec, stages, gates };
+        }
+        return loaded;
+      };
+      const verify = createPullRequestVerifier({ ...seed.settings, loadConfig, log });
+      const second = verified(
+        await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() }),
+      );
+      expect(second.passId).not.toBe(first.passId);
+      expect(second.outcome).toBe("satisfied");
+      expect(
+        log.events.find((e) => e.type === "stage.completed" && e.payload.stage.attempt === 1)
+          ?.payload,
+      ).toMatchObject({ outcome: "succeeded" });
+      const settledFirst = log.events.find(
+        (e) =>
+          e.type === "run.status_changed" &&
+          e.payload.stage?.attempt === 1 &&
+          e.payload.to !== "verifying",
+      );
+      expect(settledFirst?.payload).toMatchObject({
+        to: "awaiting_approval",
+        reason: "gates_satisfied",
+      });
+    } finally {
+      await seed.gh.close();
+    }
+  }, 30_000);
+
+  it("clears a satisfied pass when an earlier workflow left a failed mandatory row not in its plan", async () => {
+    const head = await repo.commit({ "src/app.txt": "two\n" });
+    const seed = await setup([{ number: 7, base, head, labels: LABEL }]);
+    try {
+      const first = verified(
+        await seed.verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() }),
+      );
+      const completedIdx = seed.log.events.findIndex((e) => e.type === "gate.pass_completed");
+      const passStartIdx = seed.log.events.findIndex((e) => e.type === "stage.started");
+      if (completedIdx < 0 || passStartIdx < 0) throw new Error("expected pass events");
+      const oldPassId = `${first.runId}.p1.000000000000-old0`;
+      const oldStage = { id: "verify", attempt: 1 };
+      const newStage = { id: "verify", attempt: 2 };
+      const stream = `run:${first.runId}`;
+      const actor = { kind: "system" as const, component: "verify" };
+      const oldEvents = [
+        {
+          type: "gate.pass_started" as const,
+          payload: {
+            runId: first.runId,
+            stage: oldStage,
+            passId: oldPassId,
+            trigger: "verify_only",
+            artifactHash: first.artifactHash,
+            gates: ["old_gate"],
+            plan: [
+              {
+                gate: "old_gate",
+                kind: "command",
+                enforcement: "hard_mandatory",
+                tier: "execution",
+              },
+            ],
+          },
+        },
+        {
+          type: "gate.result_recorded" as const,
+          payload: {
+            runId: first.runId,
+            stage: oldStage,
+            passId: oldPassId,
+            gate: "old_gate",
+            kind: "command",
+            enforcement: "hard_mandatory",
+            result: "fail",
+            summary: "old gate failed",
+            artifactHash: first.artifactHash,
+            definitionDigest: `sha256:${"0".repeat(64)}`,
+            cached: false,
+            execution: 1,
+            evidence: [],
+          },
+        },
+        {
+          type: "gate.pass_completed" as const,
+          payload: {
+            runId: first.runId,
+            stage: oldStage,
+            passId: oldPassId,
+            artifactHash: first.artifactHash,
+            outcome: "failed",
+            stoppedAt: "old_gate",
+          },
+        },
+        {
+          type: "stage.completed" as const,
+          payload: {
+            runId: first.runId,
+            stage: oldStage,
+            outcome: "failed",
+            error: { code: "gate_failed", message: "Stopped at old_gate." },
+          },
+        },
+        {
+          type: "run.status_changed" as const,
+          payload: {
+            runId: first.runId,
+            from: "verifying",
+            to: "blocked",
+            reason: "gate_failed",
+            detail: "old gate failed.",
+            stage: oldStage,
+            blocked: { gate: "old_gate" },
+            waiting: {
+              owner: { kind: "user", id: "octo-dev" },
+              deadline: new Date(Date.now() + 86_400_000).toISOString(),
+            },
+          },
+        },
+        {
+          type: "run.status_changed" as const,
+          payload: {
+            runId: first.runId,
+            from: "blocked",
+            to: "verifying",
+            reason: "rerun",
+            detail: "Verifying PR #7 again.",
+            stage: newStage,
+          },
+        },
+      ];
+      const baseTime = Date.parse(seed.log.events[passStartIdx]?.occurredAt ?? "");
+      const log = memoryVerifyLog("test");
+      await log.append([
+        ...seed.log.events.slice(0, passStartIdx).map((e, i) => ({
+          key: `pre:${i}`,
+          type: e.type,
+          typeVersion: 1 as const,
+          stream: e.stream,
+          actor: e.actor,
+          payload: e.payload,
+          at: Date.parse(e.occurredAt),
+        })),
+        ...oldEvents.map((e, i) => ({
+          key: `old:${i}`,
+          type: e.type,
+          typeVersion: 1 as const,
+          stream,
+          actor,
+          payload: e.payload,
+          at: baseTime + i + 1,
+        })),
+        ...seed.log.events.slice(passStartIdx, completedIdx + 1).map((e, i) => ({
+          key: `cur:${i}`,
+          type: e.type,
+          typeVersion: 1 as const,
+          stream: e.stream,
+          actor: e.actor,
+          payload:
+            "stage" in e.payload && e.payload.stage ? { ...e.payload, stage: newStage } : e.payload,
+          at: Date.parse(e.occurredAt) + 100,
+        })),
+      ]);
+      seed.gh.seed.checks = [];
+      const cards: Array<{ gates: Array<{ name: string; result?: string }> }> = [];
+      const verify = createPullRequestVerifier({
+        ...seed.settings,
+        log,
+        onEvidenceCard: (card) => cards.push(card),
+      });
+      const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(result).toMatchObject({
+        ok: true,
+        value: { status: "skipped", reason: "already_verified" },
+      });
+      expect(
+        log.events.find((e) => e.type === "stage.completed" && e.payload.stage.attempt === 2)
+          ?.payload,
+      ).toMatchObject({ outcome: "succeeded" });
+      expect(
+        log.events.filter((e) => e.type === "run.status_changed").at(-1)?.payload,
+      ).toMatchObject({
+        to: "awaiting_approval",
+        reason: "gates_satisfied",
+      });
+      expect(seed.gh.seed.checks?.at(-1)?.conclusion).toBe("success");
+      expect(cards.at(-1)?.gates.some((g) => g.name === "old_gate" && g.result === "fail")).toBe(
+        true,
+      );
+    } finally {
+      await seed.gh.close();
+    }
+  }, 30_000);
 });

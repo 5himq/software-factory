@@ -614,13 +614,7 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
       const done = pass.completed;
       if (!done) return;
       const rows = rowsOf(pass);
-      const { outcome, mismatchGate } = effectiveOutcome(
-        done.outcome,
-        rows,
-        plan,
-        run.waivers,
-        pass.artifactHash,
-      );
+      const { outcome, mismatchGate } = effectiveOutcome(done.outcome, pass, rows, run.waivers);
       const stoppedAt = done.stoppedAt ?? mismatchGate;
       const facts: VerifyFact[] = [];
       if (!pass.stageCompleted && outcome !== "inconclusive") {
@@ -647,7 +641,7 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
           fact(`${pass.passId}:settled`, runStream, SYSTEM.verify, "run.status_changed", {
             runId,
             from: currentStatus(),
-            ...settlement(outcome, stoppedAt, rows, plan, who(), run.waivers, pass.artifactHash),
+            ...settlement(outcome, stoppedAt, pass, rows, who(), run.waivers),
             stage: pass.stage,
           }),
         );
@@ -673,21 +667,14 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
         await reread();
       }
       const rows = rowsOf(pass);
-      const { outcome, mismatchGate } = effectiveOutcome(
-        done.outcome,
-        rows,
-        plan,
-        run.waivers,
-        pass.artifactHash,
-      );
+      const { outcome, mismatchGate } = effectiveOutcome(done.outcome, pass, rows, run.waivers);
       const target = settlement(
         outcome,
         done.stoppedAt ?? mismatchGate,
+        pass,
         rows,
-        plan,
         who(),
         run.waivers,
-        pass.artifactHash,
       );
       if (run.statusPass !== pass.passId || run.status !== target.to) {
         await deps.log.append([
@@ -726,13 +713,7 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
     ): Promise<VerifyResult> {
       const done = pass.completed as NonNullable<LoggedPass["completed"]>;
       const rows = rowsOf(pass);
-      const { outcome: derived } = effectiveOutcome(
-        done.outcome,
-        rows,
-        plan,
-        run.waivers,
-        pass.artifactHash,
-      );
+      const { outcome: derived } = effectiveOutcome(done.outcome, pass, rows, run.waivers);
       const outcome: Verified = {
         status: "verified",
         runId,
@@ -840,29 +821,26 @@ function rowCleared(row: GateRow | undefined, enforcement: string, waived: Reado
 
 /**
  * Re-derives pass clearance from recorded gate rows and waivers when a pass reports `satisfied`.
- * Any failed or missing mandatory gate fails closed to `error`.
+ * Judges only the pass's recorded plan (falling back to `pass.gates` on pre-plan logs) and
+ * fails closed to `error` on any failed or missing mandatory gate.
  */
 function effectiveOutcome(
   recorded: GatePassOutcome,
+  pass: Pick<LoggedPass, "plan" | "gates" | "artifactHash">,
   rows: readonly GateRow[],
-  plan: VerifyPlan,
   waivers: readonly GateWaiver[] = [],
-  artifactHash?: string,
 ): { outcome: GatePassOutcome; mismatchGate?: string } {
   if (recorded !== "satisfied") return { outcome: recorded };
   const waived = new Set(
-    waivers
-      .filter((w) => artifactHash === undefined || w.artifactHash === artifactHash)
-      .map((w) => w.gate),
+    waivers.filter((w) => w.artifactHash === pass.artifactHash).map((w) => w.gate),
   );
-  for (const g of plan.gates) {
-    const row = rows.find((r) => r.name === g.name);
-    if (!rowCleared(row, row?.enforcement ?? g.spec.enforcement, waived))
-      return { outcome: "error", mismatchGate: g.name };
-  }
-  for (const row of rows) {
-    if (!rowCleared(row, row.enforcement, waived))
-      return { outcome: "error", mismatchGate: row.name };
+  const recordedPlan: ReadonlyArray<{ gate: string; enforcement?: string }> =
+    pass.plan.length > 0 ? pass.plan : pass.gates.map((gate) => ({ gate }));
+  for (const entry of recordedPlan) {
+    const row = rows.find((r) => r.name === entry.gate);
+    const enforcement = entry.enforcement ?? row?.enforcement ?? "hard_mandatory";
+    if (!rowCleared(row, enforcement, waived))
+      return { outcome: "error", mismatchGate: entry.gate };
   }
   return { outcome: recorded };
 }
@@ -871,19 +849,12 @@ function effectiveOutcome(
 function settlement(
   recordedOutcome: GatePassOutcome,
   stoppedAt: string | undefined,
+  pass: LoggedPass,
   rows: readonly GateRow[],
-  plan: VerifyPlan,
   who: { requester: Principal; maintainers: Principal; deadline: string },
   waivers: readonly GateWaiver[] = [],
-  artifactHash?: string,
 ) {
-  const { outcome, mismatchGate } = effectiveOutcome(
-    recordedOutcome,
-    rows,
-    plan,
-    waivers,
-    artifactHash,
-  );
+  const { outcome, mismatchGate } = effectiveOutcome(recordedOutcome, pass, rows, waivers);
   const blocking = rows.find(
     (r) =>
       r.state === "done" &&
@@ -891,7 +862,8 @@ function settlement(
       r.result !== "pass" &&
       r.result !== "waived",
   );
-  const gate = stoppedAt ?? mismatchGate ?? blocking?.name ?? plan.gates[0]?.name ?? "verify";
+  const gate =
+    stoppedAt ?? mismatchGate ?? blocking?.name ?? pass.plan[0]?.gate ?? pass.gates[0] ?? "verify";
   const row = rows.find((r) => r.name === gate);
   const why = row?.summary ? `${gate}: ${row.summary}` : gate;
   switch (outcome) {
