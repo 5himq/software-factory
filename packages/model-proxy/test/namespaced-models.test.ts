@@ -81,6 +81,37 @@ describe("pricing a namespaced model", () => {
   });
 });
 
+describe("pricing a model whose owner shares a provider's name", () => {
+  it("prices the raw upstream id under its route, not as an already-qualified selector", () => {
+    // The configured selector is `openai/openai/gpt-4o`; the harness sends the raw id
+    // `openai/gpt-4o`. Both must reach the same entry, or the startup check and the proxy
+    // disagree about whether the model is priced at all.
+    const prices: PriceTable = { "openai/openai/gpt-4o": { inputPerMTok: 5, outputPerMTok: 15 } };
+    expect(priceFor(prices, "openai/gpt-4o", "openai")?.inputPerMTok).toBe(5);
+    // The provider-less lookup the startup check performs on the configured selector.
+    expect(priceFor(prices, "openai/openai/gpt-4o")?.inputPerMTok).toBe(5);
+  });
+
+  it("still honours a selector the provider already qualifies", () => {
+    const prices: PriceTable = { "openai/gpt-4o": { inputPerMTok: 2, outputPerMTok: 8 } };
+    expect(priceFor(prices, "gpt-4o", "openai")?.inputPerMTok).toBe(2);
+    expect(priceFor(prices, "openai/gpt-4o", "openai")?.inputPerMTok).toBe(2);
+  });
+
+  it("never prices one vendor's model from another vendor's entry", () => {
+    // `anthropic/claude-x` is Anthropic's key. A model owned by "anthropic" served on the
+    // openai route must not borrow it, or the run is billed at the wrong vendor's rate.
+    const prices: PriceTable = { "anthropic/claude-x": { inputPerMTok: 99, outputPerMTok: 99 } };
+    expect(priceFor(prices, "anthropic/claude-x", "openai")).toBeUndefined();
+    expect(priceFor(prices, "anthropic/claude-x", "anthropic")?.inputPerMTok).toBe(99);
+  });
+
+  it("keeps a provider-independent entry working for a bare model", () => {
+    const prices: PriceTable = { "gpt-4o": { inputPerMTok: 1, outputPerMTok: 4 } };
+    expect(priceFor(prices, "gpt-4o", "openai")?.inputPerMTok).toBe(1);
+  });
+});
+
 describe("granting a namespaced model to a run", () => {
   it("matches an exact namespaced selector", () => {
     expect(modelMatches([`openai/${QWEN}`], QWEN, "openai")).toBe(true);
