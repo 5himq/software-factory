@@ -252,6 +252,7 @@ Full index: [docs/README.md](docs/README.md)
 | --- | --- |
 | [Solo Quickstart](docs/quickstart.md) | `factory init`, Docker runner & egress gateway, GitHub App, and your first live agent PR |
 | [Team Quickstart](docs/team-quickstart.md) | Coordinator + workers over Tailscale/Headscale, Slack/Linear/Sentry/PagerDuty intake, directory & policies |
+| [Choose Your Agent and Model](docs/agents-and-models.md) | Harness and model configuration, environment variables, local OpenAI-compatible servers, prices and token caps, and live-verification status |
 | [Security Model (Rule of Two)](docs/security-model.md) | Trust boundaries, credential isolation, offline verifier, and Docker red-team suite |
 | [From Symphony / Attractor / DIY Loops](docs/from-symphony.md) | Concept mapping, example workflow catalog, and local gate setup |
 | [GitHub Action & verify-only mode](action/README.md) | Deterministic gates and `.factory/` config diffs on pull requests in GitHub Actions |
