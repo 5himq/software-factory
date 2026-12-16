@@ -94,8 +94,11 @@ function extensions(spec: SessionSpec): string {
       if (!denied) out[name] = entry;
       continue;
     }
+    // The extension's own list still applies: the policy can only narrow it.
+    const own = Array.isArray(entry.available_tools) ? entry.available_tools : [];
     const listed = exact
       .map((r) => r.slice(server.length + 2))
+      .filter((t) => own.length === 0 || own.includes(t))
       .filter((t) => !policy.denyTools.some((d) => matches(d, `${server}__${t}`)));
     if (listed.length > 0) out[name] = { ...entry, available_tools: listed };
   }

@@ -108,6 +108,14 @@ describe("goose tool policy becomes EXTENSIONS", () => {
     expect(mcp(some).gh?.available_tools).toEqual(["b"]);
     expect(mcp(pol("allowlist", ["mcp__factory__*"])).factory?.available_tools ?? []).toEqual([]);
   });
+  it("an extension's own tool list is narrowed, never replaced", () => {
+    const gh = { type: "streamable_http", available_tools: ["a", "b"] };
+    const own = (...allow: string[]) =>
+      ext({ permissions: pol("allowlist", allow), env: { EXTENSIONS: JSON.stringify({ gh }) } }).gh;
+    expect(own("mcp__gh__b", "mcp__gh__c")?.available_tools).toEqual(["b"]);
+    expect(own("mcp__gh__c")).toBeUndefined();
+    expect(own("mcp__gh__*")?.available_tools).toEqual(["a", "b"]);
+  });
 });
 
 describe("goose invocation", () => {

@@ -2520,6 +2520,32 @@ describe("runner setup", () => {
     kind(await run(["true"]), "submitted");
   });
 
+  test("a goose plugin check the sandbox can't run stops the turn but stays retryable", async () => {
+    const fake = await implementHarness(change);
+    const base = deps(fake.factory, { harnesses: { goose: fake.factory } });
+    const local = base.sandboxes.local;
+    if (!local) throw Error("Local sandbox fixture missing");
+    const create: typeof provider.create = async (spec) => {
+      const box = await provider.create(spec);
+      const wrapped: typeof box = Object.create(box);
+      wrapped.exec = async (argv, options) => {
+        if (argv.join(" ").includes(".agents/plugins")) throw Error("exec service down");
+        return box.exec(argv, options);
+      };
+      return wrapped;
+    };
+    const outcome = kind(
+      await createAgentStageExecutor({
+        ...base,
+        sandboxes: { local: { ...local, provider: { ...provider, create } } },
+      }).run(implementRequest({ harness: "goose" }), hooks()),
+      "failed",
+    );
+    expect(outcome).toMatchObject({ retryable: true, error: { code: "sandbox_failed" } });
+    expect(outcome.error.message).toContain("exec service down");
+    expect(await fake.recorded()).toHaveLength(0);
+  });
+
   test("a failing command ends the attempt, and the harness never starts", async () => {
     const fake = await countedHarness();
     const later = join(dir, "third-command-ran");

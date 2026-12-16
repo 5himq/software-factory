@@ -64,6 +64,12 @@ export async function runTurn(
       ["/bin/sh", "-c", `test ! -e ${REPO_DIR}/.agents/plugins`],
       { env: {}, signal: this.halt.signal },
     );
+    if (found.code === null)
+      return fail(
+        "sandbox_failed",
+        `can't check the checkout for goose plugins: ${found.error ?? found.reason}`,
+        true,
+      );
     if (found.code !== 0)
       return fail(
         "invalid_request",
