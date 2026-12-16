@@ -5,10 +5,12 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./pairing": "./src/pairing.ts"
   },
   "dependencies": {
     "@agentrail/contracts": "workspace:*",
+    "@agentrail/relay": "workspace:*",
     "@agentrail/sandbox": "workspace:*"
   }
 }

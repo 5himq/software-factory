@@ -1,4 +1,15 @@
 export {
+  createPairingHost,
+  type DeviceLink,
+  type DeviceLinkOptions,
+  type PairedDevice,
+  type PairedTerminals,
+  type PairingConfirmation,
+  type PairingHost,
+  type PairingHostOptions,
+  type RunnerUpgrades,
+} from "./pairing.ts";
+export {
   type PtyProcess,
   type PtySpawner,
   type PtySpawnOptions,
