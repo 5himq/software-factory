@@ -2,7 +2,12 @@
 # `.env` file next to this file (never commit it), then: docker compose up -d
 services:
   runner:
-    image: ghcr.io/agentrail-co/factory-runner:latest
+    # Pinned to the newest published release (0.2.1; the release workflow publishes
+    # the tag without the "v" prefix). The ghcr.io/agentrail-co/factory-runner
+    # repository is private, so its digest cannot be resolved from here: append
+    # @sha256:<index-digest> to the tag at deploy time, resolved with
+    # `docker buildx imagetools inspect ghcr.io/agentrail-co/factory-runner:0.2.1`.
+    image: ghcr.io/agentrail-co/factory-runner:0.2.1
     container_name: sf-runner
     environment:
       FACTORY_URL: ${FACTORY_URL:?set FACTORY_URL in .env}

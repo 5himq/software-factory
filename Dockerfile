@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.20
-FROM oven/bun:1.4.5-alpine AS manifests
+# oven/bun:1.4.5-alpine multi-arch index digest, resolved from registry-1.docker.io.
+FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS manifests
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY --parents ./apps/*/package.json ./packages/*/package.json ./spikes/*/package.json ./
@@ -14,7 +15,7 @@ RUN bun run web:build
 FROM manifests AS production-deps
 RUN bun install --frozen-lockfile --production
 
-FROM oven/bun:1.4.5-alpine AS runtime
+FROM oven/bun:1.4.5-alpine@sha256:da816670775f4c2b4e990b6b1847cf5540dcdc721a42033dd331ce7a88ba6a3b AS runtime
 WORKDIR /app
 RUN addgroup -g 10001 app && \
     adduser -D -u 10001 -G app app && \

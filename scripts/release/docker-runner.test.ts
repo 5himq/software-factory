@@ -49,7 +49,9 @@ describe("Dockerfile.runner", () => {
   it("drops back to the runner user after with-agents installs Node 24", () => {
     const agents = stage("with-agents");
     expect(dockerfile).toMatch(/^FROM runtime AS with-agents$/m);
-    expect(agents).toMatch(/NODE_VERSION/);
+    expect(dockerfile).toMatch(/^FROM node:24-bookworm-slim@sha256:[0-9a-f]{64} AS node$/m);
+    expect(agents).toMatch(/^COPY --from=node \/usr\/local\/bin\/node \/usr\/local\/bin\/node$/m);
+    expect(agents).toMatch(/COPY --from=node \/usr\/local\/lib\/node_modules\/npm/);
     expect(agents).toMatch(/^USER root$/m);
     expect(agents).toMatch(/^USER runner$/m);
     expect(agents.lastIndexOf("USER runner")).toBeGreaterThan(agents.lastIndexOf("USER root"));
@@ -71,7 +73,7 @@ describe("deploy/runner/docker-compose.yml", () => {
   const runner = compose.services.runner;
 
   it("uses the published image with env-sourced credentials", () => {
-    expect(runner.image).toBe("ghcr.io/agentrail-co/factory-runner:latest");
+    expect(runner.image).toBe("ghcr.io/agentrail-co/factory-runner:0.2.1");
     expect(runner.environment.FACTORY_URL).toMatch(/^\$\{FACTORY_URL:\?/);
     expect(runner.environment.FACTORY_RUNNER_TOKEN).toMatch(/^\$\{FACTORY_RUNNER_TOKEN:\?/);
     expect(runner.environment.FACTORY_PREISOLATED).toBe("1");

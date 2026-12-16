@@ -18,11 +18,10 @@
 #   FACTORY_RUNNER_TOKEN   runner token for ephemeral/stateless sandboxes (required unless enrolled)
 #   FACTORY_ENROLL_TOKEN   single-use enrollment token (alternative to FACTORY_RUNNER_TOKEN)
 
-ARG BUN_VERSION=1.4.5
-ARG GO_VERSION=1.27.4
-ARG NODE_VERSION=24
+# Base image versions are inlined (tag + digest travel together): a build-arg
+# override would change the tag while the digest still selects the pinned image.
 
-FROM --platform=$BUILDPLATFORM oven/bun:${BUN_VERSION}-debian AS manifests
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa AS manifests
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY --parents ./apps/*/package.json ./packages/*/package.json ./spikes/*/package.json ./
@@ -45,7 +44,7 @@ RUN case "${TARGETARCH}" in \
     bun -p 'require("./packages/cli/package.json").version' > /out/version
 
 # factory-net (git proxy and egress gateway), statically linked.
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-bookworm AS net-build
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS net-build
 ARG TARGETARCH
 WORKDIR /src
 COPY go/factory-net/go.mod go/factory-net/go.sum ./
@@ -58,7 +57,7 @@ ENV CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH}
 RUN bun /tmp/notices.ts > /out-net-notices.txt && \
     go build -trimpath -ldflags="-s -w -X main.version=$(cat /tmp/version)" -o /out/factory-net ./cmd/factory-net
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl git && \
     rm -rf /var/lib/apt/lists/* && \
@@ -85,12 +84,17 @@ ENTRYPOINT ["factory", "runner", "run"]
 
 # Adds Node 24 LTS so agent CLIs can be installed or layered on top:
 #   npm install -g @anthropic-ai/claude-code @openai/codex
+#
+# Node is copied out of a digest-pinned node:24-bookworm-slim image (bookworm matches the
+# runtime stage's glibc; a trixie-built binary can require a newer glibc) rather than
+# installed from the NodeSource setup script, so builds never execute a remote script as root.
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS node
 FROM runtime AS with-agents
-ARG NODE_VERSION
 USER root
-RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_VERSION}.x" | bash - && \
-    apt-get install -y --no-install-recommends nodejs && \
-    rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 USER runner
 
 # Final stage: a plain `docker build` (no --target) produces the slim runtime image.
