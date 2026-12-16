@@ -43,9 +43,9 @@ export async function approveDevice(
   });
 }
 
-function deviceLabel(device: RunnerDevicePreview) {
+export function deviceLabel(device: RunnerDevicePreview) {
   const platform = [device.os, device.arch].filter(Boolean).join(" ");
-  return device.name ?? platform ?? "Unnamed device";
+  return device.name || platform || "Unnamed device";
 }
 
 export default function RunnerApproveScreen({
@@ -136,7 +136,9 @@ export default function RunnerApproveScreen({
                 <div className="sf-muted" role="status">
                   <p>
                     Requested by <strong>{deviceLabel(device)}</strong>
-                    {device.os && device.arch ? ` · ${device.os} ${device.arch}` : ""}
+                    {device.name && device.os && device.arch
+                      ? ` · ${device.os} ${device.arch}`
+                      : ""}
                   </p>
                   <p>Requested at {device.createdAt}</p>
                   <p>The code stops working at {device.expiresAt}.</p>

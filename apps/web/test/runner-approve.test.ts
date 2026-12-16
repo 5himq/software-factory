@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { createHostedClient, type WorkspaceSummary } from "../src/hosted/client.ts";
 import RunnerApproveScreen, {
   approveDevice,
+  deviceLabel,
   isRunnerApprovalPath,
   normalizeDeviceCode,
   previewDevice,
@@ -66,7 +67,8 @@ it("normalizes typed codes into the shape the API stores and rejects anything el
 it("shows the requesting device before anything is approved", async () => {
   const requests: unknown[] = [];
   const client = createHostedClient(async (path, init) => {
-    requests.push([path, init?.method ?? "GET"]);
+    // A GET with a body throws in fetch, so the request must carry none.
+    requests.push([path, init?.method ?? "GET", init?.body]);
     return Response.json(preview);
   });
   await expect(previewDevice(client, workspace.id, "abcd efgh")).resolves.toMatchObject({
@@ -76,8 +78,20 @@ it("shows the requesting device before anything is approved", async () => {
   });
   await expect(previewDevice(client, workspace.id, "bad")).rejects.toThrow("device code");
   expect(requests).toEqual([
-    ["/api/hosted/workspaces/test-workspace/runners/device/preview?userCode=ABCD-EFGH", "GET"],
+    [
+      "/api/hosted/workspaces/test-workspace/runners/device/preview?userCode=ABCD-EFGH",
+      "GET",
+      undefined,
+    ],
   ]);
+});
+
+it("names a device by its name, then its platform, then a placeholder", () => {
+  expect(deviceLabel(preview)).toBe("ci-box");
+  expect(deviceLabel({ ...preview, name: undefined })).toBe("linux arm64");
+  expect(deviceLabel({ ...preview, name: undefined, os: undefined, arch: undefined })).toBe(
+    "Unnamed device",
+  );
 });
 
 it("sends the confirmed workspace, code and optional name, and surfaces rejected approvals", async () => {

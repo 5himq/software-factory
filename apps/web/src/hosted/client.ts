@@ -275,7 +275,6 @@ export function createHostedClient(fetch: FetchLike) {
       request<RunnerDevicePreview>(
         "GET",
         `${workspacePath(id)}/runners/device/preview?userCode=${encodeURIComponent(userCode)}`,
-        {},
       ),
     approveRunnerDevice: (id: string, body: { userCode: string; name?: string }) =>
       request<{ runner: LocalRunnerView; workspaceName: string }>(
