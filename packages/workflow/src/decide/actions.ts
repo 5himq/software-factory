@@ -1,11 +1,13 @@
-import type {
-  AgentStage,
-  ApprovalChannel,
-  DirectoryAuthentication,
-  Principal,
-  RunActionRequest,
-  Stage,
-  StageInstance,
+import {
+  type AgentStage,
+  type ApprovalChannel,
+  type DiffLineComment,
+  type DirectoryAuthentication,
+  type Principal,
+  parseDiffLineComments,
+  type RunActionRequest,
+  type Stage,
+  type StageInstance,
 } from "@agentrail/contracts";
 import {
   type ApprovalRecord,
@@ -39,6 +41,26 @@ import { guideLive, releaseLease } from "./session.ts";
 import { startRun, unmetDependency, waitsOnDependency } from "./spawn.ts";
 import { enter } from "./stages.ts";
 import { status } from "./status.ts";
+
+/** Formats optional inline diff comments onto a guidance message so the agent receives every annotation. */
+function formatGuidanceMessage(
+  message: string,
+  diffComments: readonly DiffLineComment[] | undefined,
+): string {
+  const base = message.trim();
+  if (!diffComments?.length) return base;
+  const parsed = parseDiffLineComments(diffComments);
+  if (parsed === undefined) {
+    refuse("invalid_decision", "Invalid inline diff comments.");
+    return base;
+  }
+  const lines = parsed.map((c) => {
+    const range = c.endLine === undefined ? `${c.line}` : `${c.line}-${c.endLine}`;
+    const side = c.side === "old" ? " (removed)" : "";
+    return `- ${c.path}:${range}${side}: ${c.body}`;
+  });
+  return base ? `${base}\n\n${lines.join("\n")}` : lines.join("\n");
+}
 
 export function act(
   m: DecisionContext,
@@ -90,6 +112,7 @@ export function act(
       return;
     }
     case "guide": {
+      const message = formatGuidanceMessage(action.message, action.diffComments);
       if (collect && reviewApprovalId) {
         const a = s.approvals[reviewApprovalId];
         if (
@@ -113,24 +136,24 @@ export function act(
           excludedReviewer(m, approval, actor)
         )
           refuse("not_eligible", "Only an eligible reviewer can send review guidance.");
-        if (!action.message.trim()) refuse("reason_required", "Guidance needs a message.");
+        if (!message) refuse("reason_required", "Guidance needs a message.");
         emit(m, "run.status_changed", {
           runId: s.runId,
           from: s.status,
           to: "running",
           reason: "review_guidance",
-          detail: action.message,
+          detail: message,
           stage: approval.stage,
         });
         return;
       }
       requireSteerer(m, actor);
       // Guidance for the attempt running now (ADR-0020 §5): recorded, and delivered on renewals.
-      if (action.live !== undefined) return guideLive(m, action.message, action.live, actor);
+      if (action.live !== undefined) return guideLive(m, message, action.live, actor);
       const cur = s.current;
       if (cur.kind !== "blocked" || cur.reason !== "gate_failed" || cur.stage === undefined)
         refuse("not_applicable", "Guidance applies to a run blocked on a failed gate.");
-      if (action.message.trim() === "") refuse("reason_required", "Guidance needs a message.");
+      if (message === "") refuse("reason_required", "Guidance needs a message.");
       const blockedStage = stageDef(m, (cur as { stage: StageInstance }).stage.id);
       const targetId =
         blockedStage?.kind === "agent"
@@ -142,7 +165,7 @@ export function act(
         id: (target as AgentStage).id,
         attempt: (m.s.attempts[(target as AgentStage).id] ?? 0) + 1,
       };
-      status(m, "running", { reason: "guide", detail: action.message.slice(0, 2000), stage: next });
+      status(m, "running", { reason: "guide", detail: message.slice(0, 2000), stage: next });
       retryAgent(m, target as AgentStage, "guidance");
       return;
     }

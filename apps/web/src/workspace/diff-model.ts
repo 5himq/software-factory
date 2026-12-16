@@ -148,8 +148,8 @@ const place = (c: DiffLineComment) =>
   `${c.path}:${c.line}${c.endLine ? `-${c.endLine}` : ""}${c.side === "old" ? " (removed)" : ""}`;
 
 /**
- * For `decide`, as the server accepts them today. It refuses `diffComments` as an unexpected
- * field, so the side and the range go into the text.
+ * Converts diff comments into plan line comments for callers that send `comments` alongside or
+ * instead of `diffComments`, preserving the side and line range in the text.
  */
 export const toPlanComments = (comments: readonly DiffLineComment[]): PlanComment[] =>
   comments.map((c) => ({

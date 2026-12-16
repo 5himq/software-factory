@@ -63,7 +63,7 @@ bun run --cwd apps/mac electron:package --dir -c.mac.identity=- -c.mac.notarize=
 
 ### What the daemon needs
 
-The app runs `factory daemon --port 0 --ready-json --token-stdin --state-dir <dir> --repos-file <file>`. It writes the bearer token as one line on stdin, so it's in no argument list or environment, and expects the engine's ready line (`{"event":"ready","url":…,"port":…,"version":…}`) on stdout. `<file>` holds `[{"root":"/path","directLocal":false}]` and must be read for each request. **`factory` has no `daemon` command yet**, so for now the app says the workspace daemon is unavailable and everything else works.
+The app runs `factory daemon --port 0 --ready-json --token-stdin --state-dir <dir> --repos-file <file>`. It writes the bearer token as one line on stdin, so it's in no argument list or environment, and expects the engine's ready line (`{"event":"ready","url":…,"port":…,"version":…}`) on stdout. `<file>` holds `[{"root":"/path","directLocal":false}]` and is re-read on each request by `packages/cli/src/daemon.ts`.
 
 ### Check against Electron's types
 
