@@ -25,6 +25,9 @@ const appGroupIdentifier =
     ? `group.${MOBILE_URL_SCHEME}`
     : `group.${MOBILE_URL_SCHEME}.${appEnvironment}`;
 
+// Off by default: the widget extension needs `@bacons/apple-targets` installed to prebuild.
+const iosWidgets = process.env.APP_IOS_WIDGETS === "1";
+
 // The owner supplies a verified HTTPS origin for each deployed environment.
 const configuredOrigin = process.env.APP_SERVER_ORIGIN?.trim();
 if (
@@ -59,6 +62,8 @@ const config: ExpoConfig = {
   icon: "./assets/icon.png",
   ios: {
     bundleIdentifier: applicationId,
+    // Signs the extension targets; EAS Build supplies it from the credentials otherwise.
+    ...(process.env.APPLE_TEAM_ID ? { appleTeamId: process.env.APPLE_TEAM_ID } : {}),
     supportsTablet: true,
     // Only HTTPS and the system Keychain, so no export compliance question on each upload.
     config: { usesNonExemptEncryption: false },
@@ -79,6 +84,7 @@ const config: ExpoConfig = {
       NSLocalNetworkUsageDescription:
         "AgentRail connects over your local network to pair with your AgentRail desktop daemon.",
       NSBonjourServices: ["_agentrail._tcp"],
+      ...(iosWidgets ? { NSSupportsLiveActivities: true } : {}),
     },
     privacyManifests: {
       NSPrivacyTracking: false,
@@ -124,10 +130,13 @@ const config: ExpoConfig = {
     "expo-router",
     "expo-secure-store",
     ["expo-notifications", { icon: "./assets/notification-icon.png", color: INK_NAVY }],
+    // Builds the extension in `targets/widget`.
+    ...(iosWidgets ? ["@bacons/apple-targets"] : []),
   ],
   extra: {
     appEnvironment,
     appGroupIdentifier,
+    iosWidgets,
     serverOrigin: serverOrigin.origin,
     eas: { projectId: "68900550-5f37-4509-850a-94411a527534" },
   },

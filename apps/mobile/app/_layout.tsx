@@ -8,6 +8,9 @@ import { createNotificationsController } from "../src/notifications/controller.t
 import { nativePush, serverOrigin } from "../src/notifications/native.ts";
 import { MobileReviewRuntimeProvider } from "../src/review/context.tsx";
 import { MobileThemeProvider, useMobileTheme } from "../src/ui/theme.ts";
+import { MobileWidgetsProvider } from "../src/widgets/context.tsx";
+import { createWidgetSyncController } from "../src/widgets/controller.ts";
+import { widgetBridge } from "../src/widgets/native-bridge.ts";
 
 function AppStack() {
   const { state } = useMobileSession();
@@ -59,18 +62,25 @@ function AppStack() {
 
 export default function RootLayout() {
   const [notifications] = useState(() => createNotificationsController(nativePush, serverOrigin));
+  const [widgets] = useState(() => createWidgetSyncController({ bridge: widgetBridge }));
   return (
     <SafeAreaProvider>
       <MobileThemeProvider>
         <MobileSessionProvider
-          onSignedOut={({ client, deviceId, activeWorkspace }) =>
-            notifications.unregisterOnSignOut(
-              activeWorkspace ? { client, deviceId, workspaceId: activeWorkspace.id } : null,
-            )
-          }
+          onSignedOut={async ({ client, deviceId, activeWorkspace }) => {
+            // Widgets are wiped before the signed-out screen shows (ADR-0031).
+            await Promise.all([
+              widgets.clearAll(),
+              notifications.unregisterOnSignOut(
+                activeWorkspace ? { client, deviceId, workspaceId: activeWorkspace.id } : null,
+              ),
+            ]);
+          }}
         >
           <MobileNotificationsProvider controller={notifications}>
-            <AppStack />
+            <MobileWidgetsProvider controller={widgets}>
+              <AppStack />
+            </MobileWidgetsProvider>
           </MobileNotificationsProvider>
         </MobileSessionProvider>
       </MobileThemeProvider>
