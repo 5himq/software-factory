@@ -8,6 +8,7 @@ import type {
   ForgeReviewEvent,
   ForgeStatus,
   OpenChange,
+  SourceFence,
 } from "./contract.ts";
 import {
   array,
@@ -36,6 +37,31 @@ export function bitbucketIdentity(value: unknown): ForgeIdentity {
     accountUuid,
     login: text(user.nickname ?? user.username ?? user.display_name) || accountUuid,
   };
+}
+/** Whether a branch-restriction glob covers `branch`: `*` within a segment, `**` across them. */
+export function globCovers(pattern: string, branch: string, loose = false) {
+  if (!pattern) return false;
+  // Track which branch offsets the pattern so far can end at, so the work stays bounded by
+  // pattern length times branch length whatever the wildcards (a regex would backtrack).
+  let reach = new Array<boolean>(branch.length + 1).fill(false);
+  reach[0] = true;
+  for (let p = 0; p < pattern.length; p++) {
+    const next = new Array<boolean>(branch.length + 1).fill(false);
+    if (pattern[p] === "*") {
+      const any = loose || pattern[p + 1] === "*";
+      if (pattern[p + 1] === "*") p++;
+      for (let i = 0, open = false; i <= branch.length; i++) {
+        if (reach[i]) open = true;
+        next[i] = open;
+        if (!any && branch[i] === "/") open = false;
+      }
+    } else {
+      for (let i = 0; i < branch.length; i++)
+        next[i + 1] = reach[i] === true && branch[i] === pattern[p];
+    }
+    reach = next;
+  }
+  return reach[branch.length] === true;
 }
 function html(item: JsonObject) {
   return str(object(object(item.links).html).href);
@@ -164,6 +190,47 @@ export function createBitbucketClient(options: ForgeConnection & { workspaceId: 
       throw Error("Bitbucket destination must support fast-forward");
     const base = await resolveCommit(object(branch.target).hash, signal);
     return { base, head: await readBranch(change.headRef, signal) };
+  }
+  /**
+   * Who may change the source branch, from the repository's branch restrictions. Bitbucket Cloud
+   * cannot pin the merged commit, so a merge is only safe when nobody but the factory can move
+   * the source between the last read and the merge, by a push or by merging a pull request into it.
+   * Evidence and grants are read in opposite directions, so an unclear rule always fails closed:
+   * a restriction counts as evidence only when its glob certainly covers the branch (`*` stays
+   * within one path segment, `**` crosses them), while every rule that might cover it, including
+   * branching-model rules, adds its users to the possible writers. Any group or pipeline exemption
+   * on such a rule leaves the writers unknown.
+   */
+  async function readSourceFence(ref: string, signal?: AbortSignal): Promise<SourceFence> {
+    const name = str(ref);
+    const rules = await api.pages("branch-restrictions?pagelen=100", signal);
+    const certain = (kind: string) =>
+      rules.some(
+        (rule) =>
+          rule.kind === kind &&
+          rule.branch_match_kind === "glob" &&
+          globCovers(text(rule.pattern), name),
+      );
+    const grants = rules.filter(
+      (rule) =>
+        (rule.kind === "push" || rule.kind === "restrict_merges") &&
+        (rule.branch_match_kind !== "glob" || globCovers(text(rule.pattern), name, true)),
+    );
+    const listed = (value: unknown) => (value == null ? [] : array(value));
+    const known =
+      certain("push") &&
+      certain("restrict_merges") &&
+      grants.every(
+        (rule) =>
+          listed(rule.groups).length === 0 && listed(rule.pipelines_source_branches).length === 0,
+      );
+    return {
+      writers: known
+        ? grants.flatMap((rule) => listed(rule.users).map((user) => bitbucketIdentity(user)))
+        : undefined,
+      forcePushBlocked: certain("force"),
+      deleteBlocked: certain("delete"),
+    };
   }
   function decodeComment(comment: JsonObject): ForgeComment {
     const revision = normalizedTime(comment.updated_on ?? comment.created_on);
@@ -327,6 +394,7 @@ export function createBitbucketClient(options: ForgeConnection & { workspaceId: 
     publishStatus,
     readBranch,
     readBranchForMerge,
+    readSourceFence,
     openChange,
     listComments,
     async comment(key: ChangeKey, body: string, signal?: AbortSignal) {
@@ -369,6 +437,7 @@ export function createBitbucketClient(options: ForgeConnection & { workspaceId: 
   } satisfies ForgeClient & {
     readChangeState: typeof readChangeState;
     readBranchForMerge: typeof readBranchForMerge;
+    readSourceFence: typeof readSourceFence;
     readRawChange: typeof rawChange;
     resolveCommit: typeof resolveCommit;
     pollPage: unknown;

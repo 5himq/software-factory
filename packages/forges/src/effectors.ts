@@ -5,6 +5,7 @@ import type {
   ForgeClient,
   ForgeEffectorOptions,
   ForgeIdentity,
+  SourceFence,
 } from "./contract.ts";
 import {
   digest,
@@ -24,6 +25,7 @@ type EffectClient = ForgeClient & {
     change: ForgeChange,
     signal?: AbortSignal,
   ): Promise<{ base: string; head?: string }>;
+  readSourceFence?(ref: string, signal?: AbortSignal): Promise<SourceFence>;
 };
 type Execution = (request: EffectRequest, signal: AbortSignal) => Promise<EffectResult>;
 const failed = (code: string, message: string, retryable = false): EffectResult => ({
@@ -69,6 +71,16 @@ export function createForgeEffectors(
       author &&
       identityKey(author) === bot &&
       (body.trimEnd() === tag || body.trimEnd().endsWith(`\n\n${tag}`))
+    );
+  }
+  function fencedToBot(fence: SourceFence | undefined) {
+    const writers = fence?.writers;
+    return (
+      fence?.forcePushBlocked === true &&
+      fence.deleteBlocked &&
+      writers !== undefined &&
+      writers.length > 0 &&
+      writers.every((writer) => identityKey(writer) === bot)
     );
   }
   function changeKey(request: EffectRequest): ChangeKey {
@@ -255,6 +267,13 @@ export function createForgeEffectors(
       if (branches.head !== undefined && branches.head !== head)
         return failed("head_moved", "The source branch moved before merge");
       if (branches.base !== base) return failed("base_moved", "The destination moved before merge");
+      // Bitbucket can't pin the merged commit, so verify the fence the permit attests to: only the
+      // factory can push or merge into the source, and nobody can force-push or delete it.
+      if (kind === "bitbucket" && !fencedToBot(await client.readSourceFence?.(headRef, signal)))
+        return failed(
+          "merge_policy",
+          "The source branch's restrictions don't limit pushes and merges to the factory bot or block force pushes and deletes",
+        );
       try {
         const receipt = await client.merge(current, signal);
         if (receipt.state === "merged" && receipt.number === key.number) {
