@@ -1,4 +1,5 @@
 import type { FactoryEvent } from "@agentrail/contracts";
+import { isForgeEffect } from "./forge-effects.ts";
 import { latestPull, type RunView } from "./state.ts";
 
 /** Public destinations come from the recorded pull request, never the local factory server. */
@@ -28,11 +29,11 @@ export function issueStatus(view: RunView, event: FactoryEvent): string | undefi
         .map((line) => `> ${line}`)
         .join("\n")}`;
     case "effect.succeeded": {
-      if (event.payload.effect === "github.open_pull_request") {
+      if (isForgeEffect(event.payload.effect, "open_change")) {
         const link = pullLink(view);
         return link ? `The change is ready for review in ${link}.` : undefined;
       }
-      if (event.payload.effect !== "github.merge_pull_request" || !view.merged) return undefined;
+      if (!isForgeEffect(event.payload.effect, "merge_change") || !view.merged) return undefined;
       break;
     }
     case "change.resolved":

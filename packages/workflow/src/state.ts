@@ -1,4 +1,5 @@
 import { fencedHumanFallback, type LoopCompletedPayload } from "@agentrail/contracts";
+import { isForgeEffect } from "./forge-effects.ts";
 import { iterationPath } from "./loop.ts";
 import { type ActiveLoop, foldLoop } from "./loop-state.ts";
 import { foldWait, type WaitJournal } from "./wait.ts";
@@ -1487,7 +1488,7 @@ export function reduceRun(
         fx.succeededAt = e.occurredAt;
         if (e.payload.result !== undefined) fx.result = e.payload.result;
         if (e.payload.externalUrl !== undefined) fx.externalUrl = e.payload.externalUrl;
-        if (fx.effect === "github.merge_pull_request") merge(s, fx, e.occurredAt);
+        if (isForgeEffect(fx.effect, "merge_change")) merge(s, fx, e.occurredAt);
       }
       break;
     }
@@ -1847,7 +1848,7 @@ export function isTerminal(view: RunView | null): boolean {
 export function latestPull(view: RunView): { number: number; url?: string } | undefined {
   const result = Object.values(view.effects).findLast(
     (fx) =>
-      fx.effect === "github.open_pull_request" &&
+      isForgeEffect(fx.effect, "open_change") &&
       fx.status === "succeeded" &&
       typeof fx.result?.number === "number",
   )?.result;
