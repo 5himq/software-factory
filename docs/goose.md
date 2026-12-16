@@ -1,0 +1,68 @@
+# Goose
+
+Run [goose](https://github.com/aaif-goose/goose) as the coding agent in a factory sandbox. The driver is written against goose v1.63.0. Its test fixtures are recorded from goose v1.63.0 talking to a scripted local model server; it has not been run against a hosted model yet.
+
+## Configure it
+
+Install `goose` on the `PATH` of the image your sandbox runs, then choose the harness in `.factory/factory.yaml`:
+
+```yaml
+spec:
+  defaults:
+    harness: goose
+    permissions: workspace_write
+```
+
+Or for one agent, in its front matter:
+
+```yaml
+harness: goose
+model: anthropic/claude-sonnet-5-5 # the default
+```
+
+## Model proxy
+
+`factory up` points goose at the model proxy. There is nothing to configure, and the sandbox never holds a real key. The driver sets:
+
+| Provider | Variables |
+| --- | --- |
+| Anthropic (what `factory up` uses) | `ANTHROPIC_HOST=<proxy>/anthropic`, `ANTHROPIC_API_KEY=factory-proxy-placeholder` |
+| OpenAI-compatible | `OPENAI_BASE_URL=<proxy>/openai/v1`, `OPENAI_API_KEY=factory-proxy-placeholder` |
+
+When you use `@agentrail/harness` directly, the base URL selects the provider:
+
+```ts
+const driver = harnessDriverFactories.goose({ runner });
+const session = await driver.start({
+  runId: "r_1",
+  stageId: "implement",
+  cwd: "/workspace/repo",
+  env: { PATH: "/usr/local/bin:/usr/bin:/bin" },
+  model: "openai/my-local-model",
+  modelProxy: { baseUrl: "http://127.0.0.1:7360/openai/v1" },
+  permissions: { mode: "sandbox-boundary", allowTools: [], denyTools: [], onDenied: "continue" },
+  isolation: { configDir: "/workspace/run/goose" },
+});
+```
+
+## Tool permissions
+
+The policy becomes goose's own per-extension tool list, so a tool that isn't allowed is never offered to the model.
+
+| Rule | goose tools |
+| --- | --- |
+| `Bash` | `shell` |
+| `Write` | `write` |
+| `Edit` | `edit` |
+| `Read`, `Glob`, `Grep` | `tree` |
+
+The driver never enables `read_image`, because it also fetches URLs.
+
+Enforcement is per tool. A rule with an argument, such as `Write(./docs/**)`, is ignored as an allow and blocks the whole tool as a deny.
+
+## Limits
+
+- **Read-only stages:** goose reads text files through `shell`. Without `Bash`, it can list files but not read them, so use goose for `workspace_write` stages.
+- **Repository plugins:** goose loads plugins from `.agents/plugins/` in the checkout, including their hooks and MCP servers, and v1.63.0 has no switch that turns them off and keeps the tool policy. They run inside the sandbox but outside the tool policy. Review that directory before running goose on a repository you don't trust.
+- **Skills:** the factory writes profile skills to `~/.agents/skills`, where goose looks for them. Whether goose offers them to the model in this mode is not confirmed.
+- **Resume:** follow-up turns continue the session. A new attempt in another sandbox starts a fresh one, because goose keeps sessions in a local SQLite database.

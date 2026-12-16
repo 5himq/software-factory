@@ -185,7 +185,7 @@ function createExecSession(
     const tracker = createTurnTracker({
       turn,
       firstSeq: seq,
-      mapper: protocol.createMapper(spec),
+      mapper: protocol.createMapper(spec, { usage, cost, sessionId }),
       permissions: spec.permissions,
       ...(sessionId !== undefined ? { resumeSessionId: sessionId } : {}),
       ...(spec.priceTable ? { priceTable: spec.priceTable } : {}),

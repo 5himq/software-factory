@@ -26,6 +26,7 @@ Software Factory is an open-source, local-first orchestration and verification p
 | [Team Context](team-context.md) | Context record kinds and scopes, the revision digest guard, prompt context packs and intent briefings, and read-only replicas |
 | [Config Studio](config-studio.md) | Browser editor for `.factory/`: schema validation, model router form, filter and router simulator, atomic apply, and when it is read-only |
 | [AgentRail Simulations as Gates](agentrail-simulations.md) | Use an AgentRail simulation scenario as a Factory gate |
+| [Goose](goose.md) | Run goose as the agent: configuration, model proxy, tool permissions, and limits |
 | [Config Examples](../examples/README.md) | Validated `factory/v1beta1` examples: issue-to-PR, split-feature fanout, Pareto performance optimization, SRE investigation, DevOps plan/apply, and verify-only |
 | [CLI Reference](../packages/cli/README.md) | `init`, `baseline`, `schemas`, `plan`, `explain`, `validate`, `doctor`, `simulate`, `run`, `change-group`, `replay`, `findings`, `up` and `github-app`, plus CEL scopes. `factory --help` lists every command, including `worker`, `runner`, `replica`, `relay`, `team`, `pack` and the `autonomy` operator commands |
 
