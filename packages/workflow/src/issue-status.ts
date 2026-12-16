@@ -1,5 +1,5 @@
 import type { FactoryEvent } from "@agentrail/contracts";
-import { isForgeEffect } from "./forge-effects.ts";
+import { DEFAULT_OBSERVED_FORGE, effectForge, isForgeEffect } from "./forge-effects.ts";
 import { latestPull, type RunView } from "./state.ts";
 
 /** Public destinations come from the recorded pull request, never the local factory server. */
@@ -31,7 +31,11 @@ export function issueStatus(view: RunView, event: FactoryEvent): string | undefi
     case "effect.succeeded": {
       if (isForgeEffect(event.payload.effect, "open_change")) {
         const link = pullLink(view);
-        return link ? `The change is ready for review in ${link}.` : undefined;
+        if (link) return `The change is ready for review in ${link}.`;
+        // Another forge's change (#94): say so without publishing its project or link here.
+        return effectForge(event.payload.effect) === DEFAULT_OBSERVED_FORGE
+          ? undefined
+          : "The change is ready for review.";
       }
       if (!isForgeEffect(event.payload.effect, "merge_change") || !view.merged) return undefined;
       break;

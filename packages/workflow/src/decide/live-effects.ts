@@ -1,12 +1,13 @@
 import type { StageInstance, VerifyLiveStage } from "@agentrail/contracts";
 import { digestOf } from "../canonical.ts";
-import { isForgeEffect } from "../forge-effects.ts";
+import { effectForge } from "../forge-effects.ts";
 import type { PullState } from "../observe.ts";
 import { durationMs } from "../simple.ts";
 import {
   type Current,
   type EffectRecord,
   latestAppliedEffect,
+  mergeEffectOf,
   type PassRecord,
   revertKeyOf,
   windowTimerOf,
@@ -217,19 +218,15 @@ function rollback(m: DecisionContext, stage: StageInstance, gate: string) {
  * which would act on a GitHub pull request with the same number, so such a merge isn't reverted.
  */
 export function foreignMerge(s: DecisionContext["s"]): string | undefined {
-  const merge = Object.values(s.effects).find(
-    (fx) => isForgeEffect(fx.effect, "merge_change") && fx.status === "succeeded",
-  );
-  return merge && merge.effect !== "github.merge_pull_request"
-    ? merge.effect.split(".")[0]
-    : undefined;
+  const forge = effectForge(mergeEffectOf(s)?.effect);
+  return forge && forge !== "github" ? forge : undefined;
 }
 
 /** The run's revert: a person's `revert` action, or a rollback. One per run. */
 export function requestRevert(m: DecisionContext, reason: string) {
-  const merge = Object.values(m.s.effects).find(
-    (fx) => fx.effect === "github.merge_pull_request" && fx.status === "succeeded",
-  );
+  // The landing `merged` records, so the guard, the request and its completion name one change.
+  const recorded = mergeEffectOf(m.s);
+  const merge = recorded?.effect === "github.merge_pull_request" ? recorded : undefined;
   const requires = m.deps.effectors.requiresApproval("github.revert") === true;
   const approvalId = requires ? merge?.approvalId : undefined;
   const hash = merge?.artifactHash ?? m.s.merged?.changeHash;

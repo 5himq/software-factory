@@ -1,5 +1,5 @@
 import { fencedHumanFallback, type LoopCompletedPayload } from "@agentrail/contracts";
-import { isForgeEffect } from "./forge-effects.ts";
+import { DEFAULT_OBSERVED_FORGE, effectForge, isForgeEffect } from "./forge-effects.ts";
 import { iterationPath } from "./loop.ts";
 import { type ActiveLoop, foldLoop } from "./loop-state.ts";
 import { foldWait, type WaitJournal } from "./wait.ts";
@@ -1844,11 +1844,19 @@ export function isTerminal(view: RunView | null): boolean {
   return view !== null && TERMINAL.has(view.status);
 }
 
-/** The most recently opened pull request. A closed PR may have been replaced on a later attempt. */
-export function latestPull(view: RunView): { number: number; url?: string } | undefined {
+/**
+ * The most recently opened pull request on `forge` (default GitHub). A closed PR may have been
+ * replaced on a later attempt. Its number is only meaningful on its own forge (#94): a GitLab
+ * merge request 100 is not GitHub pull request 100, so GitHub's readers never see it.
+ */
+export function latestPull(
+  view: RunView,
+  forge: string = DEFAULT_OBSERVED_FORGE,
+): { number: number; url?: string } | undefined {
   const result = Object.values(view.effects).findLast(
     (fx) =>
       isForgeEffect(fx.effect, "open_change") &&
+      effectForge(fx.effect) === forge &&
       fx.status === "succeeded" &&
       typeof fx.result?.number === "number",
   )?.result;
@@ -1857,6 +1865,22 @@ export function latestPull(view: RunView): { number: number; url?: string } | un
       number: result.number,
       ...(typeof result.url === "string" ? { url: result.url } : {}),
     };
+}
+
+/**
+ * The merge effect that `merged` records: the one that landed `merged.sha`, else the latest
+ * succeeded merge (a queued merge confirmed by the observer carries no landed commit). Its forge
+ * is the forge the change landed on (#94).
+ */
+export function mergeEffectOf(view: RunView): EffectRecord | undefined {
+  const merged = view.merged;
+  if (!merged) return undefined;
+  const merges = Object.values(view.effects).filter(
+    (fx) => isForgeEffect(fx.effect, "merge_change") && fx.status === "succeeded",
+  );
+  return (
+    merges.findLast((fx) => (fx.result?.mergeSha ?? fx.result?.sha) === merged.sha) ?? merges.at(-1)
+  );
 }
 
 /** Records that `stage` produced `hash` under `name` (`RunView.produced`). */
