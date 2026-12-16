@@ -1163,4 +1163,125 @@ describe("verify settlement re-derives clearance (#114)", () => {
       await seed.gh.close();
     }
   }, 30_000);
+
+  async function satisfiedInconclusiveRun(
+    buildResolutions: (
+      artifactHash: string,
+    ) => Array<{ artifactHash: string; resolution: "pass" | "fail"; reason?: string }>,
+  ) {
+    const head = await repo.commit({ "src/app.txt": "two\n" });
+    const seed = await setup([{ number: 7, base, head, labels: LABEL }]);
+    const first = verified(
+      await seed.verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() }),
+    );
+    const completedIdx = seed.log.events.findIndex((e) => e.type === "gate.pass_completed");
+    const passStartIdx = seed.log.events.findIndex((e) => e.type === "stage.started");
+    if (completedIdx < 0 || passStartIdx < 0) throw new Error("expected pass events");
+    const stream = `run:${first.runId}`;
+    const actor = { kind: "user" as const, id: "maintainer" };
+    const stage = { id: "verify", attempt: 1 };
+    const pre = seed.log.events.slice(0, passStartIdx).map((e, i) => ({
+      key: `pre:${i}`,
+      type: e.type,
+      typeVersion: 1 as const,
+      stream: e.stream,
+      actor: e.actor,
+      payload: e.payload,
+      at: Date.parse(e.occurredAt),
+    }));
+    const baseTime = Date.parse(seed.log.events[passStartIdx]?.occurredAt ?? "");
+    const resolutions = buildResolutions(first.artifactHash);
+    const resolved = resolutions.map((r, i) => ({
+      key: `res:${i}`,
+      type: "gate.inconclusive_resolved" as const,
+      typeVersion: 1 as const,
+      stream,
+      actor,
+      payload: {
+        runId: first.runId,
+        stage,
+        gate: "tests",
+        artifactHash: r.artifactHash,
+        resolution: r.resolution,
+        reason: r.reason ?? "Checked flaky run by hand.",
+      },
+      at: baseTime - resolutions.length + i,
+    }));
+    const pass = seed.log.events.slice(passStartIdx, completedIdx + 1).map((e, i) => ({
+      key: `pass:${i}`,
+      type: e.type,
+      typeVersion: 1 as const,
+      stream: e.stream,
+      actor: e.actor,
+      payload:
+        e.type === "gate.result_recorded" && e.payload.gate === "tests"
+          ? { ...e.payload, result: "inconclusive" as const, summary: "inconclusive" }
+          : e.payload,
+      at: Date.parse(e.occurredAt) + 100,
+    }));
+    const log = memoryVerifyLog("test");
+    await log.append([...pre, ...resolved, ...pass]);
+    seed.gh.seed.checks = [];
+    const verify = createPullRequestVerifier({ ...seed.settings, log });
+    return { gh: seed.gh, log, verify, head };
+  }
+
+  it("keeps a satisfied pass when a raw inconclusive mandatory row has a latest pass resolution", async () => {
+    const { gh, log, verify, head } = await satisfiedInconclusiveRun((artifactHash) => [
+      { artifactHash, resolution: "fail", reason: "First triage failed." },
+      { artifactHash, resolution: "pass", reason: "Re-checked and valid." },
+    ]);
+    try {
+      const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(result).toMatchObject({
+        ok: true,
+        value: { status: "skipped", reason: "already_verified" },
+      });
+      expect(log.events.find((e) => e.type === "stage.completed")?.payload).toMatchObject({
+        outcome: "succeeded",
+      });
+      expect(
+        log.events.filter((e) => e.type === "run.status_changed").at(-1)?.payload,
+      ).toMatchObject({
+        to: "awaiting_approval",
+        reason: "gates_satisfied",
+      });
+      expect(gh.seed.checks?.at(-1)?.conclusion).toBe("success");
+    } finally {
+      await gh.close();
+    }
+  }, 30_000);
+
+  it("downgrades a raw inconclusive mandatory row without a matching latest pass resolution", async () => {
+    const cases: Array<Parameters<typeof satisfiedInconclusiveRun>[0]> = [
+      () => [],
+      () => [{ artifactHash: `sha256:${"9".repeat(64)}`, resolution: "pass" }],
+      (artifactHash) => [
+        { artifactHash, resolution: "pass" },
+        { artifactHash, resolution: "fail" },
+      ],
+    ];
+    for (const buildResolutions of cases) {
+      const { gh, log, verify, head } = await satisfiedInconclusiveRun(buildResolutions);
+      try {
+        const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+        expect(result).toMatchObject({
+          ok: true,
+          value: { status: "skipped", reason: "already_verified" },
+        });
+        expect(log.events.find((e) => e.type === "stage.completed")?.payload).toMatchObject({
+          outcome: "failed",
+        });
+        expect(
+          log.events.filter((e) => e.type === "run.status_changed").at(-1)?.payload,
+        ).toMatchObject({
+          to: "blocked",
+          reason: "gate_error",
+        });
+        expect(gh.seed.checks?.at(-1)?.conclusion).toBe("failure");
+      } finally {
+        await gh.close();
+      }
+    }
+  }, 30_000);
 });

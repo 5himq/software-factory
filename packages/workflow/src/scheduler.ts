@@ -775,6 +775,9 @@ export function createScheduler(options: SchedulerOptions) {
       if (p.artifactHash !== pass.artifactHash) continue;
       for (const [g, r] of Object.entries(p.results)) if (r.result === "waived") waived.add(g);
     }
+    const resMap = v.inconclusiveResolutions;
+    const byGate =
+      resMap && Object.hasOwn(resMap, pass.artifactHash) ? resMap[pass.artifactHash] : undefined;
     const cleared = (
       gate: string,
       r: PassRecord["results"][string] | undefined,
@@ -783,6 +786,13 @@ export function createScheduler(options: SchedulerOptions) {
       if (enforcement !== "soft_mandatory" && enforcement !== "hard_mandatory") return true;
       if (r === undefined) return false;
       if (r.result === "pass" || r.result === "waived") return true;
+      if (
+        r.result === "inconclusive" &&
+        byGate !== undefined &&
+        Object.hasOwn(byGate, gate) &&
+        byGate[gate] === "pass"
+      )
+        return true;
       return enforcement === "soft_mandatory" && waived.has(gate);
     };
     const mismatch =

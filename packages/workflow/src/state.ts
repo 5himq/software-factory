@@ -517,6 +517,11 @@ export type RunView = WaitJournal & {
   lastComment?: string;
   lastGuidance?: string;
   passes: Record<string, PassRecord>;
+  /**
+   * Latest `gate.inconclusive_resolved` verdict per artifact hash, then gate name, so a later pass
+   * over the same artifact retains the resolution when its raw result stays `inconclusive`.
+   */
+  inconclusiveResolutions?: Record<string, Record<string, "pass" | "fail">>;
   passCount: Record<string, number>;
   lastPassId?: string;
   gateRetries: Record<string, { used: number; last?: string }>;
@@ -1281,6 +1286,17 @@ export function reduceRun(
     }
     case "gate.waived":
     case "gate.inconclusive_resolved": {
+      if (e.type === "gate.inconclusive_resolved") {
+        const byArtifact = s.inconclusiveResolutions ?? {};
+        s.inconclusiveResolutions = byArtifact;
+        const current = Object.hasOwn(byArtifact, e.payload.artifactHash)
+          ? byArtifact[e.payload.artifactHash]
+          : undefined;
+        byArtifact[e.payload.artifactHash] = {
+          ...current,
+          [e.payload.gate]: e.payload.resolution,
+        };
+      }
       const pass = Object.values(s.passes)
         .reverse()
         .find((p) => p.artifactHash === e.payload.artifactHash && same(p.stage, e.payload.stage));

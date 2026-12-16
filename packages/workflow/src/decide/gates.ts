@@ -8,8 +8,16 @@ import type { RunCommand } from "./commands.ts";
 import { type DecisionContext, refuse, stageDef, stages } from "./context.ts";
 import { block, status, wait } from "./status.ts";
 
+function resolvedPass(m: DecisionContext, hash: string, gate: string): boolean {
+  const map = m.s.inconclusiveResolutions;
+  if (!map || !Object.hasOwn(map, hash)) return false;
+  const byGate = map[hash];
+  return byGate !== undefined && Object.hasOwn(byGate, gate) && byGate[gate] === "pass";
+}
+
 /**
- * Whether every mandatory gate of `pass` has a recorded pass or valid waiver on its artifact.
+ * Whether every mandatory gate of `pass` has a recorded pass, valid pass resolution, or valid
+ * waiver on its artifact.
  */
 export function mandatoryResultsCleared(m: DecisionContext, pass: PassRecord): boolean {
   const waived = waivedGates(m, pass.artifactHash);
@@ -18,6 +26,7 @@ export function mandatoryResultsCleared(m: DecisionContext, pass: PassRecord): b
     if (!mandatory(enforcement)) return true;
     if (r === undefined) return false;
     if (r.result === "pass" || r.result === "waived") return true;
+    if (r.result === "inconclusive" && resolvedPass(m, pass.artifactHash, gate)) return true;
     return enforcement === "soft_mandatory" && waived.has(gate);
   };
   for (const g of order) {
