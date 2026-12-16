@@ -1,5 +1,5 @@
 /**
- * Runs: a board grouped by state, or a table (affectUI DataTable, read only) with guarded bulk
+ * Runs: a board grouped by state, or a table (DataTable, read only) with guarded bulk
  * actions on the checked rows.
  */
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";

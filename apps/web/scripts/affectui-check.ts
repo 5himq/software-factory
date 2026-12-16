@@ -1,32 +1,67 @@
-/** Fails if any Pro file listed in affectui.lock.json is missing or lacks the license notice. */
-import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { PRO_NOTICE_MARKER } from "./affectui-notice.ts";
+/**
+ * Keeps apps/web free of affectUI Pro code, so the repository and its packages stay Apache-2.0
+ * (with MIT for the free affectUI items listed in THIRD_PARTY.md).
+ *
+ * Fails when:
+ *   - affectui.json lists any Pro item, or affectui.lock.json records an item that isn't free;
+ *   - a file recorded in affectui.lock.json is missing;
+ *   - any file under src/ carries the affectUI Pro license notice (its name or license URL).
+ */
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-type LockEntry = { tier: "free" | "pro"; files: { path: string; sha256: string }[] };
-const root = join(dirname(new URL(import.meta.url).pathname), "..");
+/** Text that only appears in affectUI Pro's license notice. */
+const PRO_MARKERS = [/affectUI\s+Pro/i, /affectui\.com\/license/i];
+
+type LockEntry = { tier: string; files: { path: string; sha256: string }[] };
+type Manifest = { free?: string[]; pro?: string[] };
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const lock = JSON.parse(await readFile(join(root, "affectui.lock.json"), "utf8")) as Record<
   string,
   LockEntry
 >;
+const manifest = JSON.parse(await readFile(join(root, "affectui.json"), "utf8")) as Manifest;
 
 const problems: string[] = [];
-let pro = 0;
+
+for (const slug of manifest.pro ?? []) problems.push(`affectui.json: ${slug} is a Pro item`);
+
+let free = 0;
 for (const [slug, entry] of Object.entries(lock)) {
-  if (entry.tier !== "pro") continue;
+  if (entry.tier !== "free") problems.push(`affectui.lock.json: ${slug} is a ${entry.tier} item`);
+  else free++;
   for (const file of entry.files) {
-    pro++;
-    const content = await readFile(join(root, file.path), "utf8").catch(() => undefined);
-    if (content === undefined) {
-      problems.push(`${slug}: missing ${file.path}`);
-      continue;
-    }
-    if (!content.slice(0, 600).includes(PRO_NOTICE_MARKER))
-      problems.push(`${slug}: ${file.path} lacks the affectUI Pro notice at the top`);
+    const exists = await readFile(join(root, file.path), "utf8").then(
+      () => true,
+      () => false,
+    );
+    if (!exists) problems.push(`${slug}: missing ${file.path}`);
   }
 }
+
+async function* walk(dir: string): AsyncGenerator<string> {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) yield* walk(path);
+    else yield path;
+  }
+}
+
+let scanned = 0;
+for await (const path of walk(join(root, "src"))) {
+  scanned++;
+  const content = await readFile(path, "utf8");
+  if (PRO_MARKERS.some((marker) => marker.test(content)))
+    problems.push(`${relative(root, path)} carries an affectUI Pro notice`);
+}
+
 if (problems.length > 0) {
   console.error(problems.join("\n"));
+  console.error(
+    "affectUI Pro code isn't allowed in this repository: replace it with our own code.",
+  );
   process.exit(1);
 }
-console.log(`affectUI: ${pro} Pro files carry the license notice`);
+console.log(`affectUI: ${free} free (MIT) items recorded, ${scanned} files scanned, no Pro code`);

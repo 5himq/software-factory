@@ -1,5 +1,5 @@
 /**
- * ⌘K: affectUI's CommandMenu in a native modal <dialog> (focus stays inside, Esc closes).
+ * ⌘K: the CommandMenu component in a native modal <dialog> (focus stays inside, Esc closes).
  */
 import type { QuickCommandView } from "@agentrail/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";

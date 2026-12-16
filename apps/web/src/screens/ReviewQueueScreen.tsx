@@ -1,5 +1,5 @@
 /**
- * Review queue (thin): spot audits of auto-approved runs, in affectUI's ReviewCenter. An audit
+ * Review queue (thin): spot audits of auto-approved runs, in the ReviewCenter component. An audit
  * decision here doesn't change the run (it already merged); it feeds promotion and demotion.
  */
 import { useState } from "react";

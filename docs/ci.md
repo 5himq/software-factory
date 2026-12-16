@@ -41,7 +41,7 @@ itself. Mobile CI is separate from the required aggregate.
 | `secret-scan` | Secrets in the full git history (gitleaks, pinned) | always | `scripts/ci/secret-scan.sh` |
 | `lint` | Biome over the whole repo | always | `bun run lint` |
 | `typecheck` | TypeScript for the workspaces and for `scripts/ci`, plus test file coverage | full, web, mobile | `bun run typecheck`, `bun run typecheck:ci`, `node scripts/ci/test-shards-check.ts` |
-| `ui-check` | Every affectUI Pro file carries the license notice | full, web, mobile | `bun run ui:check` |
+| `ui-check` | No affectUI Pro code: the lock records only free (MIT) items and no file under `apps/web/src` carries the Pro notice | full, web, mobile | `bun run ui:check` |
 | `test-node` | Vitest on Node 24, four shards | full | `node scripts/ci/test-shard.ts node N/4` |
 | `test-bun` | Bun's own runner, three shards | full | `node scripts/ci/test-shard.ts bun N/3` |
 | `app-check` | Focused app tests on Node and Bun, plus Vite for web | web, mobile | `bun run test "apps/$APP/"`, `bun test "./apps/$APP/"`, `bun run web:build` |
@@ -192,7 +192,7 @@ To run one piece:
 | --- | --- |
 | `bun run lint` | Biome check (`bun run format` writes the fixes) |
 | `bun run typecheck` / `bun run typecheck:ci` | TypeScript for the workspaces / for `scripts/ci` |
-| `bun run ui:check` | affectUI Pro notices |
+| `bun run ui:check` | No affectUI Pro code in `apps/web` |
 | `bun run test` / `bun run test:bun` | Vitest on Node / `bun test` |
 | `bun run web:build` | Vite build of `apps/web` |
 | `bun run license:check` | Licenses of installed packages (after `bun install`) |
@@ -257,7 +257,7 @@ Vendored code is not in `node_modules`. The affectUI components in `apps/web/src
 
 ## Secrets
 
-Nothing in CI needs a secret. The affectUI key is never used in CI: the Pro components are committed, and `ui:check` only verifies their notices. The Postgres password in the workflow belongs to a throwaway service container that is destroyed after the job.
+Nothing in CI needs a secret. No affectUI key exists or is needed: the repository vendors only free (MIT) affectUI items, and `ui:check` fails if Pro code comes back. The Postgres password in the workflow belongs to a throwaway service container that is destroyed after the job.
 
 Secret scanning runs in its own job with full history (`fetch-depth: 0`), because a key committed and later removed still leaks.
 

@@ -21,7 +21,6 @@ const webInputs = new Set([
   "apps/web/affectui.json",
   "apps/web/affectui.lock.json",
   "apps/web/scripts/affectui-check.ts",
-  "apps/web/scripts/affectui-notice.ts",
 ]);
 
 export function scopeForPaths(paths: string[]): Scope {

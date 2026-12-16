@@ -32,7 +32,7 @@ LICENSE
 NOTICE
 THIRD_PARTY.md
 
-# The affectUI Pro components, under their own license (see NOTICE): copied in by a person.
+# The UI items: vendored free (MIT) affectUI items and our own components, changed by a person.
 apps/web/src/components/ui/**
 
 # The CI scripts and the GitHub Action: they run the checks that every pull request is judged by.

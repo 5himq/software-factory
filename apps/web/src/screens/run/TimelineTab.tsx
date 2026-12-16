@@ -1,5 +1,5 @@
 /**
- * Timeline: narrative (affectUI AgentTrail over the stages), compact (one line per event), or raw
+ * Timeline: narrative (AgentTrail over the stages), compact (one line per event), or raw
  * (the events as JSON).
  */
 import { useState } from "react";

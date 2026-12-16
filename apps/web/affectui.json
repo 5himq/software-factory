@@ -1,5 +1,5 @@
 {
-  "$comment": "affectUI items this app vendors. Free items are MIT. Pro items are under https://www.affectui.com/license: they may live in this public repo as part of the product, each with the Pro notice at the top, but must never be published on their own or as part of a UI kit or component library. Pull with: AFFECTUI_TOKEN=... bun run affectui:pull",
+  "$comment": "affectUI items this app vendors: free registry items only, under the MIT license (see THIRD_PARTY.md). Paid affectUI Pro items are not allowed in this repo; `bun run ui:check` fails if one comes back. Pull with: bun run affectui:pull",
   "registry": "https://www.affectui.com/r/{name}.json",
   "outDir": "src/components/ui",
   "free": [
@@ -40,21 +40,5 @@
     "tool-call-card",
     "tooltip",
     "tree-view"
-  ],
-  "pro": [
-    "review-center",
-    "running-now",
-    "agent-trail",
-    "trace-waterfall",
-    "cost-waterfall",
-    "diff-timeline",
-    "parallel-attempts",
-    "fan-out-grid",
-    "agent-ledger",
-    "stat-card",
-    "trend-chart",
-    "data-table",
-    "command-menu",
-    "toaster"
   ]
 }

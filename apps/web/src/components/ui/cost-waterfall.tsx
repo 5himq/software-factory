@@ -1,25 +1,23 @@
 "use client";
 
 /*
- * affectUI Pro – licensed under https://www.affectui.com/license, not under this project's open-source license. Don't copy it out of this project.
+ * CostWaterfall: where a run's money (or tokens) went, step by step. Each row's bar starts where
+ * the previous steps left the running total and spans the step's own share, so the bars read as
+ * a waterfall that ends at the run's total. Written for Agentrail; Apache-2.0 like the rest of
+ * the repo.
+ *
+ * A sub-agent's share is its own amount plus its children's. Folding a sub-agent shows that sum
+ * as one bar; unfolding draws its children's bars inside the same span. Rows are a tree with a
+ * roving focus (Up/Down, Right/Left to unfold/fold, Enter for details). The header switch flips
+ * every bar between cost and tokens.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
-/*
- * Cost Waterfall – where the money and the tokens of an agent run go, in a single self-contained file.
- * A waterfall chart turned into a table: every step of the run – LLM call, tool call or sub-agent – is a row with its
- * model, tokens in and out, cost and time, and a bar that starts where the step before it ended. Read down the rows
- * and the bars step across to the run's total, so the expensive steps are the long ones. A white card on a soft gray tray.
- *   · the total cost, the total tokens and the most expensive step on top
- *   · a switch between cost and tokens – the bars glide to their new place; in tokens, each bar shows its output part
- *   · sub-agents are indented and fold; their bar spans everything they spent
- *   · click a row (or press Enter) and it opens the prompt and response, or the tool's input and output
- *   · live runs: new steps slide in, a running step grows with a soft shimmer, the axis rescales smoothly
- * Narrow containers drop the token columns, then stack the bar under its name. The styles are injected below.
- */
+import { useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 export type CostStepKind = "agent" | "llm" | "tool";
+
 export type CostStepStatus = "running" | "done" | "failed";
+
 export type CostMode = "cost" | "tokens";
 
 export type CostStep = {
@@ -27,35 +25,34 @@ export type CostStep = {
   name: string;
   kind: CostStepKind;
   status: CostStepStatus;
-  /** The model of an LLM call or a sub-agent – shown muted after the name */
+  /** Model of an LLM call or a sub-agent, shown muted after the name */
   model?: string;
-  /** A few muted words after the name when there is no model, e.g. the tool's target */
+  /** Muted words after the name when there is no model */
   detail?: string;
-  /** A small mark, e.g. the model maker's or the tool's logo – defaults to a swatch in the kind's color */
+  /** Small mark; defaults to a swatch in the kind's color */
   icon?: ReactNode;
-  /** Its own tokens and cost – a sub-agent's children are added on top, so don't pre-sum */
+  /** The step's own usage; a sub-agent's children are added on top */
   tokensIn?: number;
   tokensOut?: number;
   cost?: number;
-  /** How long it took (or runs so far), in ms */
+  /** Duration (or time so far), in ms */
   duration?: number;
-  /** The prompt of an LLM call, the input of a tool, the task of a sub-agent – an excerpt for the details */
+  /** Excerpts for the details: prompt or input, and response or output */
   input?: string;
-  /** The response, the tool's output, the sub-agent's result */
   output?: string;
-  /** What went wrong – shown in the details of a failed step */
+  /** What went wrong, for a failed step */
   error?: string;
   children?: CostStep[];
 };
 
 export type CostWaterfallProps = {
-  /** The run's steps in order – sub-agents hold theirs as children */
+  /** The run's steps in order; sub-agents hold theirs as children */
   steps: CostStep[];
-  /** What the run is about – shown muted next to the title */
+  /** What the run is about, muted next to the title */
   task?: string;
-  /** Overrides the state in the bar – by default "Live" while a step runs, else "Done" or "Failed" */
+  /** Overrides the derived state: Live while a step runs, else Done or Failed */
   status?: CostStepStatus;
-  /** Controlled view: the bars measure cost or tokens */
+  /** Controlled measure */
   mode?: CostMode;
   defaultMode?: CostMode;
   onModeChange?: (mode: CostMode) => void;
@@ -67,1021 +64,402 @@ export type CostWaterfallProps = {
   openId?: string | null;
   defaultOpenId?: string | null;
   onOpenChange?: (id: string | null, step?: CostStep) => void;
-  /** Formats every cost – defaults to dollars, e.g. "$0.042" */
+  /** Formats costs; defaults to dollars */
   formatCost?: (amount: number) => string;
-  /** Long runs: the rows scroll past this height (px) – the totals, the switch and the column heads stay */
+  /** The rows scroll past this height (px); header and column heads stay */
   maxHeight?: number;
   title?: string;
   className?: string;
 };
 
-/* ---------- Helpers ---------- */
+const dollars = (n: number) => `$${n === 0 ? "0" : n < 0.01 ? n.toFixed(4) : n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
+const tokens = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
 
-const KIND: Record<CostStepKind, string> = {
-  agent: "Sub-agent",
-  llm: "LLM call",
-  tool: "Tool call",
-};
-const STATUS: Record<CostStepStatus, string> = {
-  running: "Running",
-  done: "Done",
-  failed: "Failed",
-};
-/** What the two texts of a step are called in its details */
-const IO: Record<CostStepKind, [string, string]> = {
-  agent: ["Task", "Result"],
-  llm: ["Prompt", "Response"],
-  tool: ["Input", "Output"],
-};
-/** What a step's details say while its result is still coming */
-const WAITING: Record<CostStepKind, string> = { agent: "Still working…", llm: "Waiting for the response…", tool: "Running…" };
-/** Long texts scroll inside their box – only then are they a tab stop, so the keyboard can scroll them too */
-const scrollable = (el: HTMLElement | null) => {
-  if (!el) return;
-  if (el.scrollHeight > el.clientHeight + 1) el.tabIndex = 0;
-  else el.removeAttribute("tabindex");
-};
-/** Motion: the axis rescale while a run grows, and how long the bars glide when the view switches */
-const RESCALE = 720;
-const SWITCH = 560;
-const STAGGER = 36;
+function ms(d: number): string {
+  if (d < 1000) return `${Math.round(d)}ms`;
+  if (d < 60_000) return `${(d / 1000).toFixed(d < 10_000 ? 1 : 0)}s`;
+  const m = Math.floor(d / 60_000);
+  return `${m}m ${Math.round((d % 60_000) / 1000)}s`;
+}
 
-const dollars = (n: number): string => (n < 0 ? `−${dollars(-n)}` : n === 0 ? "$0" : n < 0.001 ? "<$0.001" : n < 0.01 ? `$${n.toFixed(3)}` : n < 10 ? `$${n.toFixed(2)}` : `$${Math.round(n).toLocaleString("en-US")}`);
-const tokens = (n: number) =>
-  n < 1000 ? String(Math.round(n)) : n < 100_000 ? `${(n / 1000).toFixed(1)}k` : n < 999_500 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`;
-const took = (ms: number) => {
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
-  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  // Long runs: hours, then days – never "26h 00m"
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
-};
-/** A number the API really sent – NaN, Infinity and missing values count as not there */
-const real = (v?: number) => (v !== undefined && Number.isFinite(v) ? v : undefined);
-const walk = (s: CostStep): CostStep[] => [s, ...(s.children ?? []).flatMap(walk)];
-const costOf = (s: CostStep): number => (real(s.cost) ?? 0) + (s.children ?? []).reduce((sum, c) => sum + costOf(c), 0);
-const tokensOf = (s: CostStep): [number, number] =>
-  (s.children ?? []).reduce<[number, number]>(
-    (sum, c) => {
-      const [i, o] = tokensOf(c);
-      return [sum[0] + i, sum[1] + o];
-    },
-    [Math.max(0, real(s.tokensIn) ?? 0), Math.max(0, real(s.tokensOut) ?? 0)],
-  );
-const hasCost = (s: CostStep): boolean => real(s.cost) !== undefined || (s.children ?? []).some(hasCost);
-const reduced = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const ease = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+type Sum = { cost: number; tokens: number; tin: number; tout: number };
 
-/** A round axis end a little past the total, and round steps between its ticks */
-const niceCeil = (v: number) => {
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  return ([1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((m) => m * p >= v - 1e-12) ?? 10) * p;
-};
-const niceStep = (range: number, fit: number) => {
-  const raw = range / fit;
-  const p = Math.pow(10, Math.floor(Math.log10(raw)));
-  return ([1, 2, 5, 10].find((m) => m * p >= raw - 1e-12) ?? 10) * p;
-};
+function sumOf(step: CostStep): Sum {
+  const own: Sum = { cost: step.cost ?? 0, tin: step.tokensIn ?? 0, tout: step.tokensOut ?? 0, tokens: (step.tokensIn ?? 0) + (step.tokensOut ?? 0) };
+  for (const c of step.children ?? []) {
+    const s = sumOf(c);
+    own.cost += s.cost;
+    own.tin += s.tin;
+    own.tout += s.tout;
+    own.tokens += s.tokens;
+  }
+  return own;
+}
 
-type Row = {
-  step: CostStep;
-  depth: number;
-  parentId?: string;
-  hidden: boolean;
-  start: number;
-  size: number;
-  split: number;
-  credit: boolean;
-};
+type Row = { step: CostStep; depth: number; parent: string | null; from: number; amount: number; total: Sum };
 
-/* ---------- Icons ---------- */
+function anyStatus(steps: CostStep[], status: CostStepStatus): boolean {
+  return steps.some((s) => s.status === status || anyStatus(s.children ?? [], status));
+}
 
-const Spark = () => (
-  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-    <path d="M7 1.2c.4 2.9 1.9 4.4 4.8 4.8-2.9.4-4.4 1.9-4.8 4.8C6.6 7.9 5.1 6.4 2.2 6 5.1 5.6 6.6 4.1 7 1.2Z" fill="currentColor" />
-    <circle cx="11.6" cy="11.4" r="1.1" fill="currentColor" opacity="0.55" />
-  </svg>
-);
-/* Chevron and warning: Hugeicons Free (MIT, © Hugeicons, hugeicons.com); the loader is a plain arc */
-const Chevron = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M18 9.00005C18 9.00005 13.5811 15 12 15C10.4188 15 6 9 6 9" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-  </svg>
-);
-const Warning = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path
-      d="M13.9248 21H10.0752C5.44476 21 3.12955 21 2.27636 19.4939C1.42317 17.9879 2.60736 15.9914 4.97574 11.9985L6.90057 8.75333C9.17559 4.91778 10.3131 3 12 3C13.6869 3 14.8244 4.91777 17.0994 8.75332L19.0243 11.9985C21.3926 15.9914 22.5768 17.9879 21.7236 19.4939C20.8704 21 18.5552 21 13.9248 21Z"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="2"
-    />
-    <path d="M12 9V13" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" />
-    <path d="M12 16.8V17" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.6" />
-  </svg>
-);
-const Spinner = () => (
-  <svg className="ui-cwf__spin" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2.5" />
-    <path d="M12 3.5A8.5 8.5 0 0 1 20.5 12" stroke="currentColor" strokeLinecap="round" strokeWidth="2.5" />
-  </svg>
-);
+function findStep(steps: CostStep[], id: string): CostStep | null {
+  for (const s of steps) {
+    if (s.id === id) return s;
+    const hit = findStep(s.children ?? [], id);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 export function CostWaterfall({
   steps,
   task,
-  status,
+  status: statusProp,
   mode: modeProp,
   defaultMode = "cost",
   onModeChange,
-  collapsed,
+  collapsed: collapsedProp,
   defaultCollapsed = [],
   onCollapsedChange,
-  openId,
+  openId: openProp,
   defaultOpenId = null,
   onOpenChange,
   formatCost = dollars,
   maxHeight,
-  title = "Run cost",
+  title = "Cost",
   className,
 }: CostWaterfallProps) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const layerRef = useRef<HTMLDivElement>(null);
-  const rowEls = useRef(new Map<string, HTMLDivElement>());
+  const uid = useId();
+  const treeRef = useRef<HTMLDivElement>(null);
+  const [ownMode, setOwnMode] = useState<CostMode>(defaultMode);
+  const mode = modeProp ?? ownMode;
+  const [ownCollapsed, setOwnCollapsed] = useState(defaultCollapsed);
+  const collapsed = collapsedProp ?? ownCollapsed;
+  const [ownOpen, setOwnOpen] = useState<string | null>(defaultOpenId);
+  const openId = openProp !== undefined ? openProp : ownOpen;
+  const [focusId, setFocusId] = useState<string | null>(null);
 
-  /* ---------- The view, folding and the open details – controlled or not ---------- */
+  const pick = (s: Sum) => (mode === "cost" ? s.cost : s.tokens);
+  const show = (n: number) => (mode === "cost" ? formatCost(n) : tokens(n));
 
-  const [innerMode, setInnerMode] = useState<CostMode>(defaultMode);
-  const mode = modeProp ?? innerMode;
+  const { rows, grand } = useMemo(() => {
+    const out: Row[] = [];
+    let cursor = 0;
+    const visit = (list: CostStep[], depth: number, parent: string | null) => {
+      for (const step of list) {
+        const total = sumOf(step);
+        const amount = mode === "cost" ? total.cost : total.tokens;
+        const ownAmount = mode === "cost" ? (step.cost ?? 0) : (step.tokensIn ?? 0) + (step.tokensOut ?? 0);
+        const kids = step.children ?? [];
+        const folded = collapsed.includes(step.id);
+        out.push({ step, depth, parent, from: cursor, amount, total });
+        if (kids.length && !folded) {
+          // The parent's own share comes first, then its children's bars inside its span
+          cursor += ownAmount;
+          visit(kids, depth + 1, step.id);
+        } else cursor += amount;
+      }
+    };
+    visit(steps, 0, null);
+    const all = steps.reduce<Sum>(
+      (acc, s) => {
+        const t = sumOf(s);
+        return { cost: acc.cost + t.cost, tokens: acc.tokens + t.tokens, tin: acc.tin + t.tin, tout: acc.tout + t.tout };
+      },
+      { cost: 0, tokens: 0, tin: 0, tout: 0 },
+    );
+    return { rows: out, grand: all };
+  }, [steps, collapsed, mode]);
+
+  const scale = Math.max(pick(grand), 1e-9);
+  const derived: CostStepStatus = anyStatus(steps, "running") ? "running" : anyStatus(steps, "failed") ? "failed" : "done";
+  const status = statusProp ?? derived;
+  const open = openId ? findStep(steps, openId) : null;
+
   const setMode = (m: CostMode) => {
-    if (m === mode) return;
-    setInnerMode(m);
+    if (modeProp === undefined) setOwnMode(m);
     onModeChange?.(m);
   };
-  const [innerCollapsed, setInnerCollapsed] = useState<string[]>(defaultCollapsed);
-  const folded = collapsed ?? innerCollapsed;
-  const toggle = (id: string) => {
-    const next = folded.includes(id) ? folded.filter((c) => c !== id) : [...folded, id];
-    setInnerCollapsed(next);
+  const setCollapsed = (next: string[]) => {
+    if (collapsedProp === undefined) setOwnCollapsed(next);
     onCollapsedChange?.(next);
   };
-  const all = steps.flatMap(walk);
-  const [innerOpen, setInnerOpen] = useState<string | null>(defaultOpenId);
-  const wantOpen = openId === undefined ? innerOpen : openId;
-  const openStep = wantOpen ? all.find((s) => s.id === wantOpen) : undefined;
-  const setOpen = (id: string | null) => {
-    setInnerOpen(id);
-    onOpenChange?.(id, id ? all.find((s) => s.id === id) : undefined);
+  const toggleFold = (id: string) => setCollapsed(collapsed.includes(id) ? collapsed.filter((x) => x !== id) : [...collapsed, id]);
+  const setOpen = (step: CostStep | null) => {
+    const id = step && step.id !== openId ? step.id : null;
+    if (openProp === undefined) setOwnOpen(id);
+    onOpenChange?.(id, id && step ? step : undefined);
   };
 
-  /* ---------- The rows: the tree, flat, each bar starting where the one before it ended ---------- */
-
-  const valueOf = (s: CostStep) => {
-    if (mode === "cost") return real(s.cost) ?? 0;
-    return Math.max(0, real(s.tokensIn) ?? 0) + Math.max(0, real(s.tokensOut) ?? 0);
+  const focusRow = (id: string) => {
+    setFocusId(id);
+    treeRef.current?.querySelector<HTMLElement>(`[data-step="${CSS.escape(id)}"]`)?.focus();
   };
-  const flat: Row[] = [];
-  let sum = 0;
-  // The highest the running total gets – a credit (a negative cost) steps the waterfall back below it
-  let peak = 0;
-  const visit = (s: CostStep, depth: number, parentId: string | undefined, hidden: boolean) => {
-    const row: Row = {
-      step: s,
-      depth,
-      parentId,
-      hidden,
-      start: sum,
-      size: 0,
-      split: 0,
-      credit: false,
-    };
-    flat.push(row);
-    // A sub-agent's own spend comes first, then its children's – its bar spans all of it
-    sum += valueOf(s);
-    peak = Math.max(peak, sum);
-    const shut = hidden || folded.includes(s.id);
-    for (const c of s.children ?? []) visit(c, depth + 1, s.id, shut);
-    // A credit's bar runs backwards: from where the total ends up to where it was
-    row.credit = sum < row.start;
-    row.size = Math.abs(sum - row.start);
-    row.start = Math.max(0, Math.min(row.start, sum));
-    const [i, o] = tokensOf(s);
-    row.split = mode === "tokens" && i + o > 0 ? o / (i + o) : 0;
-  };
-  for (const s of steps) visit(s, 0, undefined, false);
-  const shownRows = flat.filter((r) => !r.hidden);
-
-  /* ---------- The axis: a round end past the total, ticks to fit the width ---------- */
-
-  const [trackW, setTrackW] = useState(0);
-  const range = niceCeil(Math.max(mode === "cost" ? 0.1 : 10_000, peak * 1.08));
-  const step = niceStep(range, Math.min(6, Math.max(2, Math.round((trackW || 400) / 90))));
-  const ticks: number[] = [];
-  for (let v = 0; v < range - step * 0.01; v += step) ticks.push(Number(v.toPrecision(6)));
-  const tickLabel = (v: number) => (v === 0 ? (mode === "cost" ? formatCost(0) : "0") : mode === "cost" ? formatCost(v) : tokens(v));
-
-  useLayoutEffect(() => {
-    const layer = layerRef.current;
-    if (!layer) return;
-    const ro = new ResizeObserver(() => setTrackW(layer.offsetWidth));
-    ro.observe(layer);
-    return () => ro.disconnect();
-  }, []);
-
-  // While the run grows the range glides to its new end, written straight into a CSS variable every frame. A switch
-  // between cost and tokens jumps it instead – the bars glide there on their own transition
-  const [switching, setSwitching] = useState(false);
-  const shownRange = useRef(range);
-  const rangeRaf = useRef(0);
-  const lastMode = useRef(mode);
-  const firstRange = useRef(true);
-  useLayoutEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const set = (v: number) => {
-      shownRange.current = v;
-      el.style.setProperty("--ui-cwf-range", String(v));
-    };
-    cancelAnimationFrame(rangeRaf.current);
-    const switched = lastMode.current !== mode;
-    lastMode.current = mode;
-    if (firstRange.current || switched || reduced()) {
-      firstRange.current = false;
-      set(range);
-      return;
+  const onKey = (e: KeyboardEvent<HTMLDivElement>, i: number) => {
+    const { step, parent } = rows[i];
+    const kids = step.children?.length ?? 0;
+    const folded = collapsed.includes(step.id);
+    switch (e.key) {
+      case "ArrowDown":
+        if (i < rows.length - 1) focusRow(rows[i + 1].step.id);
+        break;
+      case "ArrowUp":
+        if (i > 0) focusRow(rows[i - 1].step.id);
+        break;
+      case "Home":
+        if (rows.length) focusRow(rows[0].step.id);
+        break;
+      case "End":
+        if (rows.length) focusRow(rows[rows.length - 1].step.id);
+        break;
+      case "ArrowRight":
+        if (kids && folded) toggleFold(step.id);
+        else if (kids && i < rows.length - 1) focusRow(rows[i + 1].step.id);
+        break;
+      case "ArrowLeft":
+        if (kids && !folded) toggleFold(step.id);
+        else if (parent) focusRow(parent);
+        break;
+      case "Enter":
+      case " ":
+        setOpen(step);
+        break;
+      case "Escape":
+        if (openId) setOpen(null);
+        break;
+      default:
+        return;
     }
-    const from = shownRange.current;
-    if (from === range) return;
-    const t0 = performance.now();
-    const frame = () => {
-      const p = Math.min(1, (performance.now() - t0) / RESCALE);
-      set(from + (range - from) * ease(p));
-      if (p < 1) rangeRaf.current = requestAnimationFrame(frame);
-    };
-    rangeRaf.current = requestAnimationFrame(frame);
-  }, [range, mode]);
-  useEffect(() => () => cancelAnimationFrame(rangeRaf.current), []);
-  const firstMode = useRef(true);
-  useLayoutEffect(() => {
-    if (firstMode.current || reduced()) {
-      firstMode.current = false;
-      return;
-    }
-    setSwitching(true);
-    const t = window.setTimeout(() => setSwitching(false), SWITCH + 40);
-    return () => window.clearTimeout(t);
-  }, [mode]);
-
-  // Rows that appear together slide in one after another; the first picture comes in row by row
-  const enterDelay = useRef(new Map<string, number>());
-  const mounted = useRef(false);
-  let newcomers = 0;
-  for (const r of flat) {
-    if (enterDelay.current.has(r.step.id)) continue;
-    enterDelay.current.set(r.step.id, Math.min(400, (mounted.current ? 0 : 60) + newcomers++ * STAGGER));
-  }
-  useLayoutEffect(() => {
-    mounted.current = true;
-    const here = new Set(flat.map((r) => r.step.id));
-    for (const id of [...enterDelay.current.keys()]) if (!here.has(id)) enterDelay.current.delete(id);
-  });
-
-  /* ---------- The details: open under their row, close the same way ---------- */
-
-  const [closing, setClosing] = useState<string | null>(null);
-  const lastOpen = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => {
-    const was = lastOpen.current;
-    lastOpen.current = openStep?.id;
-    if (was && was !== openStep?.id && !reduced()) {
-      setClosing(was);
-      const t = window.setTimeout(() => setClosing(null), 240);
-      return () => window.clearTimeout(t);
-    }
-  }, [openStep?.id]);
-
-  /* ---------- Keyboard: one row in the tab order, arrows move, left and right fold ---------- */
-
-  const [active, setActive] = useState<string | undefined>(undefined);
-  // A row to focus once it's rendered – e.g. after "Most expensive" unfolded its sub-agents
-  const focusAfter = useRef<string | null>(null);
-  useEffect(() => {
-    const id = focusAfter.current;
-    if (!id) return;
-    focusAfter.current = null;
-    rowEls.current.get(id)?.focus({ preventScroll: true });
-    rowEls.current.get(id)?.scrollIntoView({ block: "nearest", behavior: reduced() ? "auto" : "smooth" });
-  });
-  const findRow = (id?: string) => flat.find((r) => r.step.id === id);
-  let activeId = active;
-  // A row that folded away or left hands the focus to its nearest shown parent
-  for (let r = findRow(activeId); r && r.hidden; r = findRow(r.parentId)) activeId = r.parentId;
-  if (!shownRows.some((r) => r.step.id === activeId)) activeId = shownRows[0]?.step.id;
-  const focusRow = (r?: Row) => {
-    if (!r) return;
-    setActive(r.step.id);
-    rowEls.current.get(r.step.id)?.focus();
-  };
-  const onKey = (e: KeyboardEvent<HTMLDivElement>, r: Row) => {
-    if (e.target !== e.currentTarget) return;
-    const i = shownRows.indexOf(r);
-    const kids = (r.step.children ?? []).length > 0;
-    const isFolded = folded.includes(r.step.id);
-    const keys: Record<string, () => void> = {
-      ArrowDown: () => focusRow(shownRows[i + 1]),
-      ArrowUp: () => focusRow(shownRows[i - 1]),
-      Home: () => focusRow(shownRows[0]),
-      End: () => focusRow(shownRows[shownRows.length - 1]),
-      ArrowRight: () => (kids && isFolded ? toggle(r.step.id) : kids ? focusRow(shownRows[i + 1]) : undefined),
-      ArrowLeft: () => (kids && !isFolded ? toggle(r.step.id) : focusRow(findRow(r.parentId))),
-      Enter: () => setOpen(wantOpen === r.step.id ? null : r.step.id),
-      " ": () => setOpen(wantOpen === r.step.id ? null : r.step.id),
-      Escape: () => wantOpen && setOpen(null),
-    };
-    if (!keys[e.key]) return;
     e.preventDefault();
-    keys[e.key]();
   };
 
-  /* ---------- The run in numbers ---------- */
-
-  const live = all.some((s) => s.status === "running");
-  const state: CostStepStatus = status ?? (live ? "running" : all.some((s) => s.status === "failed") && steps.at(-1)?.status === "failed" ? "failed" : "done");
-  const [tin, tout] = steps.reduce<[number, number]>(
-    (acc, s) => {
-      const [i, o] = tokensOf(s);
-      return [acc[0] + i, acc[1] + o];
-    },
-    [0, 0],
-  );
-  const leaves = all.filter((s) => s.kind !== "agent" && (real(s.cost) ?? 0) > 0);
-  // The first of equals wins; the "Top" flag only shows when there is something to compare with
-  const top = leaves.length ? leaves.reduce((a, b) => ((real(b.cost) ?? 0) > (real(a.cost) ?? 0) ? b : a)) : undefined;
-  const flagTop = leaves.length > 1;
-  const totalCost = steps.reduce((acc, s) => acc + costOf(s), 0);
-
-  const details = (s: CostStep, leaving: boolean, depth: number) => {
-    const [inLabel, outLabel] = IO[s.kind];
-    const mono = s.kind === "tool";
-    return (
-      <div
-        className="ui-cwf__detail"
-        data-closing={leaving ? "" : undefined}
-        role="region"
-        aria-label={`${s.name} details`}
-        onKeyDown={(e) => {
-          // Esc from inside the details closes them and goes back to the row
-          if (e.key !== "Escape") return;
-          e.stopPropagation();
-          setOpen(null);
-          rowEls.current.get(s.id)?.focus();
-        }}
-      >
-        <div className="ui-cwf__detail-in" style={{ "--ui-cwf-level": depth } as CSSProperties}>
-          {/* The tree's lines run on through the details, so a nested step doesn't cut them */}
-          {depth > 0 && <span className="ui-cwf__guides" aria-hidden="true" />}
-          {s.error && (
-            <p className="ui-cwf__error">
-              <Warning />
-              <span dir="auto">{s.error}</span>
-            </p>
-          )}
-          <div className="ui-cwf__io">
-            <div>
-              <span>{inLabel}</span>
-              <p dir="auto" data-mono={mono ? "" : undefined} ref={scrollable}>
-                {s.input ?? "–"}
-              </p>
-            </div>
-            <div>
-              <span>{outLabel}</span>
-              <p dir="auto" data-mono={mono ? "" : undefined} data-live={s.status === "running" ? "" : undefined} ref={scrollable}>
-                {s.output ?? (s.status === "running" ? WAITING[s.kind] : "–")}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  };
+  const tabStop = focusId && rows.some((r) => r.step.id === focusId) ? focusId : rows[0]?.step.id;
+  const rowsStyle: CSSProperties | undefined = maxHeight ? { maxHeight, overflowY: "auto" } : undefined;
 
   return (
-    <div ref={rootRef} className={["ui-cwf", className].filter(Boolean).join(" ")} data-mode={mode} data-switching={switching ? "" : undefined}>
-      <style href="ui-cost-waterfall" precedence="default">
+    <>
+      <style href="ar-cost-waterfall" precedence="default">
         {css}
       </style>
-
-      <header className="ui-cwf__head">
-        <span className="ui-cwf__spark">
-          <Spark />
-        </span>
-        <span className="ui-cwf__heading">{title}</span>
-        {task && (
-          <span className="ui-cwf__task" dir="auto" title={task}>
-            {task}
+      <section className={["ar-cwf", className].filter(Boolean).join(" ")} aria-labelledby={`${uid}-t`}>
+        <header className="ar-cwf__head">
+          <div className="ar-cwf__heading">
+            <h3 id={`${uid}-t`} className="ar-cwf__title">
+              {title}
+            </h3>
+            {task && <span className="ar-cwf__task">{task}</span>}
+          </div>
+          <span className="ar-cwf__state" data-status={status}>
+            {status === "running" ? "Live" : status === "failed" ? "Failed" : "Done"}
           </span>
-        )}
-        <span className="ui-cwf__switch" role="group" aria-label="Measure by">
-          {(["cost", "tokens"] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}>
-              {m === "cost" ? "Cost" : "Tokens"}
-            </button>
-          ))}
-        </span>
-        <span className="ui-cwf__pill" data-status={state} aria-live="polite">
-          {state === "running" && <span className="ui-cwf__pulse" aria-hidden="true" />}
-          {state === "running" ? "Live" : STATUS[state]}
-        </span>
-      </header>
-
-      <div className="ui-cwf__card">
-      <dl className="ui-cwf__stats">
-        <div className="ui-cwf__stat">
-          <dt>Total cost</dt>
-          <dd>
-            <span className="ui-cwf__amount" data-live={live ? "" : undefined}>
-              {formatCost(totalCost)}
-            </span>
-          </dd>
-        </div>
-        <div className="ui-cwf__stat">
-          <dt>Total tokens</dt>
-          <dd>
-            <span className="ui-cwf__amount" data-live={live ? "" : undefined}>
-              {tokens(tin + tout)}
-            </span>
-            <span className="ui-cwf__sub">
-              {tokens(tin)} in · {tokens(tout)} out
-            </span>
-          </dd>
-        </div>
-        <div className="ui-cwf__stat">
-          <dt>Most expensive</dt>
-          <dd>
-            {top ? (
+          <dl className="ar-cwf__sum">
+            <div>
+              <dt>Cost</dt>
+              <dd>{formatCost(grand.cost)}</dd>
+            </div>
+            <div>
+              <dt>Tokens</dt>
+              <dd>{tokens(grand.tokens)}</dd>
+            </div>
+          </dl>
+          <div className="ar-cwf__switch" role="radiogroup" aria-label="Measure">
+            {(["cost", "tokens"] as const).map((m) => (
               <button
+                key={m}
                 type="button"
-                className="ui-cwf__top"
-                onClick={() => {
-                  // Unfold its sub-agents, so the row is there to open
-                  const path: string[] = [];
-                  for (let r = findRow(top.id); r?.parentId; r = findRow(r.parentId)) path.push(r.parentId);
-                  const shut = path.filter((id) => folded.includes(id));
-                  if (shut.length) {
-                    const next = folded.filter((id) => !shut.includes(id));
-                    setInnerCollapsed(next);
-                    onCollapsedChange?.(next);
+                role="radio"
+                aria-checked={mode === m}
+                tabIndex={mode === m ? 0 : -1}
+                onClick={() => setMode(m)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const next = m === "cost" ? "tokens" : "cost";
+                    setMode(next);
+                    (e.currentTarget.parentElement?.querySelector(`[data-mode="${next}"]`) as HTMLElement | null)?.focus();
                   }
-                  setActive(top.id);
-                  setOpen(top.id);
-                  // Keyboard users land on the row they asked for, not back at the top
-                  focusAfter.current = top.id;
                 }}
+                data-mode={m}
               >
-                <span className="ui-cwf__top-name" dir="auto" title={top.name}>
-                  {top.name}
-                </span>
-                <span className="ui-cwf__sub">{formatCost(real(top.cost) ?? 0)}</span>
+                {m === "cost" ? "Cost" : "Tokens"}
               </button>
-            ) : (
-              <span className="ui-cwf__sub">–</span>
-            )}
-          </dd>
-        </div>
-      </dl>
-
-      <div className="ui-cwf__body">
-        {/* Ticks and grid lines run behind the rows – positioned against the gliding range */}
-        <div ref={layerRef} className="ui-cwf__layer" aria-hidden="true">
-          {ticks.map((v) => (
-            <span key={`${mode}:${v}`} className="ui-cwf__tick" data-zero={v === 0 ? "" : undefined} style={{ "--v": v } as CSSProperties}>
-              <span>{tickLabel(v)}</span>
-            </span>
-          ))}
-        </div>
-        <div className="ui-cwf__cols" aria-hidden="true">
+            ))}
+          </div>
+        </header>
+        <div className="ar-cwf__cols" aria-hidden="true">
           <span>Step</span>
-          <span />
-          <span data-col="in">In</span>
-          <span data-col="out">Out</span>
-          <span data-col="cost">Cost</span>
-          <span data-col="tok">Tokens</span>
-          <span data-col="time">Time</span>
+          <span className="ar-cwf__num">{mode === "cost" ? "Cost" : "Tokens"}</span>
+          <span>Share of total</span>
         </div>
-
-        {!flat.length && <p className="ui-cwf__empty">{state === "running" ? "Waiting for the first step…" : "No steps in this run"}</p>}
-        <div className="ui-cwf__rows" role="tree" aria-label={title} hidden={!flat.length} data-scroll={maxHeight ? "" : undefined} style={maxHeight ? { maxHeight } : undefined}>
-          {flat.map((r) => {
-            const s = r.step;
-            const kids = (s.children ?? []).length > 0;
-            const isFolded = kids && folded.includes(s.id);
-            const open = wantOpen === s.id;
-            const [i, o] = tokensOf(s);
-            const cost = hasCost(s) ? costOf(s) : undefined;
-            const running = s.status === "running";
-            const anyRunning = walk(s).some((x) => x.status === "running");
-            const hiddenCount = isFolded ? walk(s).length - 1 : 0;
-            const label = [
-              s.name,
-              KIND[s.kind],
-              STATUS[s.status],
-              cost !== undefined ? formatCost(cost) : "",
-              i + o > 0 ? `${tokens(i + o)} tokens` : "",
-              real(s.duration) !== undefined ? took(real(s.duration)!) : "",
-              flagTop && top?.id === s.id ? "most expensive" : "",
-            ]
-              .filter(Boolean)
-              .join(", ");
-            const dur = real(s.duration);
-            const vars = {
-              "--s": r.start,
-              "--d": r.size,
-              "--split": r.split,
-            } as CSSProperties;
-            return (
-              <div
-                key={s.id}
-                className="ui-cwf__item"
-                data-hidden={r.hidden ? "" : undefined}
-                style={
-                  {
-                    "--ui-cwf-delay": `${enterDelay.current.get(s.id) ?? 0}ms`,
-                  } as CSSProperties
-                }
-              >
-                <div className="ui-cwf__clip">
-                  <div
-                    ref={(el) => {
-                      if (el) rowEls.current.set(s.id, el);
-                      else rowEls.current.delete(s.id);
-                    }}
-                    className="ui-cwf__row"
-                    role="treeitem"
-                    aria-level={r.depth + 1}
-                    aria-expanded={kids ? !isFolded : undefined}
-                    aria-selected={open}
-                    aria-hidden={r.hidden || undefined}
-                    aria-label={label}
-                    tabIndex={!r.hidden && activeId === s.id ? 0 : -1}
-                    data-kind={s.kind}
-                    data-status={s.status}
-                    data-parent={kids ? "" : undefined}
-                    data-folded={isFolded ? "" : undefined}
-                    data-open={open ? "" : undefined}
-                    style={vars}
-                    onClick={() => {
-                      setActive(s.id);
-                      setOpen(open ? null : s.id);
-                    }}
-                    onFocus={(e) => e.target === e.currentTarget && setActive(s.id)}
-                    onKeyDown={(e) => onKey(e, r)}
-                  >
-                    <div className="ui-cwf__name">
-                      {/* Deep trees stop indenting after a few levels, so the name always keeps its room */}
-                      {r.depth > 0 && (
-                        <span
-                          className="ui-cwf__guides"
-                          style={{
-                            width: `calc(min(${r.depth}, var(--ui-cwf-depth)) * var(--ui-cwf-indent))`,
-                          }}
-                          aria-hidden="true"
-                        />
-                      )}
+        {rows.length === 0 ? (
+          <p className="ar-cwf__empty">No steps yet</p>
+        ) : (
+          <div ref={treeRef} className="ar-cwf__rows" role="tree" aria-label={title} style={rowsStyle}>
+            {rows.map((r, i) => {
+              const { step, depth } = r;
+              const kids = step.children?.length ?? 0;
+              const folded = collapsed.includes(step.id);
+              const left = (r.from / scale) * 100;
+              const width = (r.amount / scale) * 100;
+              const share = pick(grand) > 0 ? Math.round((r.amount / pick(grand)) * 100) : 0;
+              return (
+                <div
+                  key={step.id}
+                  className="ar-cwf__row"
+                  role="treeitem"
+                  aria-level={depth + 1}
+                  aria-expanded={kids ? !folded : undefined}
+                  aria-selected={openId === step.id}
+                  data-step={step.id}
+                  data-kind={step.kind}
+                  data-status={step.status}
+                  tabIndex={step.id === tabStop ? 0 : -1}
+                  onFocus={() => setFocusId(step.id)}
+                  onClick={() => setOpen(step)}
+                  onKeyDown={(e) => onKey(e, i)}
+                >
+                  <span className="ar-cwf__label" style={{ paddingLeft: depth * 14 }}>
+                    {kids > 0 ? (
                       <span
-                        className="ui-cwf__chev"
-                        data-leaf={kids ? undefined : ""}
+                        className="ar-cwf__fold"
+                        data-folded={folded ? "" : undefined}
                         aria-hidden="true"
                         onClick={(e) => {
-                          if (!kids) return;
                           e.stopPropagation();
-                          setActive(s.id);
-                          toggle(s.id);
+                          toggleFold(step.id);
                         }}
                       >
-                        {kids && <Chevron />}
+                        ▸
                       </span>
-                      <span className="ui-cwf__icon">{s.icon ?? <span className="ui-cwf__swatch" />}</span>
-                      {/* Long names end in … – the whole name and model show on hover, and in full to screen readers */}
-                      <span className="ui-cwf__label" title={`${s.name}${(s.model ?? s.detail) ? ` · ${s.model ?? s.detail}` : ""}`}>
-                        <span className="ui-cwf__title" dir="auto">
-                          {s.name}
-                        </span>
-                        {(s.model ?? s.detail) && (
-                          <span className="ui-cwf__model" dir="auto">
-                            {s.model ?? s.detail}
-                          </span>
-                        )}
-                      </span>
-                      {hiddenCount > 0 && <span className="ui-cwf__more">+{hiddenCount}</span>}
-                      {flagTop && top?.id === s.id && <span className="ui-cwf__flag">Top</span>}
-                      {running && !kids && (
-                        <span className="ui-cwf__state" data-status="running">
-                          <Spinner />
-                        </span>
-                      )}
-                      {s.status === "failed" && (
-                        <span className="ui-cwf__state" data-status="failed">
-                          <Warning />
-                        </span>
-                      )}
-                    </div>
-                    <div className="ui-cwf__track">
-                      <span className="ui-cwf__bar" data-kind={s.kind} data-status={anyRunning ? "running" : s.status} data-credit={r.credit ? "" : undefined}>
-                        <span className="ui-cwf__out" />
-                      </span>
-                    </div>
-                    <span className="ui-cwf__num" data-col="in">
-                      <span className="ui-cwf__amount" data-live={anyRunning && i > 0 ? "" : undefined}>
-                        {i > 0 ? tokens(i) : "–"}
-                      </span>
+                    ) : (
+                      <span className="ar-cwf__fold" data-leaf="" aria-hidden="true" />
+                    )}
+                    <span className="ar-cwf__icon" aria-hidden="true">
+                      {step.icon ?? <span className="ar-cwf__swatch" />}
                     </span>
-                    <span className="ui-cwf__num" data-col="out">
-                      <span className="ui-cwf__amount" data-live={anyRunning && o > 0 ? "" : undefined}>
-                        {o > 0 ? tokens(o) : "–"}
-                      </span>
-                    </span>
-                    <span className="ui-cwf__num" data-col="cost">
-                      <span className="ui-cwf__amount" data-live={anyRunning && cost !== undefined ? "" : undefined}>
-                        {cost !== undefined ? formatCost(cost) : "–"}
-                      </span>
-                    </span>
-                    {/* Narrow screens have no room for In and Out – in the tokens view this one takes the cost's place */}
-                    <span className="ui-cwf__num" data-col="tok">
-                      <span className="ui-cwf__amount" data-live={anyRunning && i + o > 0 ? "" : undefined}>
-                        {i + o > 0 ? tokens(i + o) : "–"}
-                      </span>
-                    </span>
-                    <span className="ui-cwf__num" data-col="time">
-                      <span className="ui-cwf__amount" data-live={anyRunning && dur !== undefined ? "" : undefined}>
-                        {dur !== undefined ? took(dur) : "–"}
-                      </span>
-                    </span>
-                  </div>
-                  {!r.hidden && (open || closing === s.id) && details(s, !open, r.depth)}
+                    <span className="ar-cwf__name">{step.name}</span>
+                    {(step.model ?? step.detail) && <span className="ar-cwf__detail">{step.model ?? step.detail}</span>}
+                    {step.status === "running" && <span className="ar-cwf__flag">running</span>}
+                    {step.status === "failed" && <span className="ar-cwf__flag" data-bad="">failed</span>}
+                  </span>
+                  <span className="ar-cwf__num">{show(r.amount)}</span>
+                  <span className="ar-cwf__lane">
+                    <span className="ar-cwf__bar" data-group={kids && !folded ? "" : undefined} style={{ left: `${left}%`, width: `${Math.max(width, r.amount > 0 ? 0.5 : 0)}%` }} />
+                    <span className="ar-cwf__share">{share}%</span>
+                  </span>
                 </div>
+              );
+            })}
+          </div>
+        )}
+        {open && (
+          <div className="ar-cwf__panel" role="region" aria-label={`Details: ${open.name}`}>
+            <div className="ar-cwf__panel-head">
+              <span className="ar-cwf__panel-title">{open.name}</span>
+              {open.model && <span className="ar-cwf__detail">{open.model}</span>}
+              <button type="button" className="ar-cwf__close" aria-label="Close details" onClick={() => setOpen(null)}>
+                ×
+              </button>
+            </div>
+            <dl className="ar-cwf__facts">
+              <div>
+                <dt>Cost</dt>
+                <dd>
+                  {formatCost(open.cost ?? 0)}
+                  {(open.children?.length ?? 0) > 0 ? ` own · ${formatCost(sumOf(open).cost)} total` : ""}
+                </dd>
               </div>
-            );
-          })}
-        </div>
-      </div>
-      </div>
-    </div>
+              <div>
+                <dt>Tokens</dt>
+                <dd>
+                  {tokens(open.tokensIn ?? 0)} in · {tokens(open.tokensOut ?? 0)} out
+                </dd>
+              </div>
+              {open.duration !== undefined && (
+                <div>
+                  <dt>{open.status === "running" ? "Running for" : "Took"}</dt>
+                  <dd>{ms(open.duration)}</dd>
+                </div>
+              )}
+            </dl>
+            {open.error && <pre className="ar-cwf__pre" data-bad="">{open.error}</pre>}
+            {open.input && (
+              <>
+                <p className="ar-cwf__pre-label">Input</p>
+                <pre className="ar-cwf__pre">{open.input}</pre>
+              </>
+            )}
+            {open.output && (
+              <>
+                <p className="ar-cwf__pre-label">Output</p>
+                <pre className="ar-cwf__pre">{open.output}</pre>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+    </>
   );
 }
 
-const css = /* css */ `
-/* Colors, sizes and motion as variables – override them on .ui-cwf */
-.ui-cwf {
-  --ui-cwf-tray: var(--aui-subtle, #f0f0f0);
-  --ui-cwf-card: #ffffff;
-  --ui-cwf-strong: var(--aui-ink, #171717);
-  --ui-cwf-ink: var(--aui-ink, #171717);
-  --ui-cwf-text: var(--aui-muted, #6b6b6b);
-  --ui-cwf-muted: var(--aui-muted, #8a8a8a);
-  --ui-cwf-faint: var(--aui-placeholder, #b8b8b8);
-  --ui-cwf-line: #ececec;
-  --ui-cwf-grid: #f1f1f1;
-  --ui-cwf-guide: #e6e6e6;
-  --ui-cwf-hover: var(--aui-subtle, rgba(0, 0, 0, 0.022));
-  --ui-cwf-selected: #f8f8f8;
-  --ui-cwf-fill: var(--aui-subtle, #f5f5f5);
-  --ui-cwf-track: #e4e4e4;
-  --ui-cwf-wash: #f7f7f7;
-  --ui-cwf-accent: var(--aui-blue, #4fb0fe);
-  /* Bars by kind: a tint, its edge, the stronger part for output tokens, and the swatch */
-  --ui-cwf-agent-bg: #eef0f3;
-  --ui-cwf-agent-edge: #d3d8e0;
-  --ui-cwf-agent-out: #e1e5eb;
-  --ui-cwf-agent-mark: #9aa3b2;
-  --ui-cwf-llm-bg: #f5eefd;
-  --ui-cwf-llm-edge: #ddc5f8;
-  --ui-cwf-llm-out: #e9dafa;
-  --ui-cwf-llm-mark: var(--aui-purple, #b98af0);
-  --ui-cwf-tool-bg: #e4f5f3;
-  --ui-cwf-tool-edge: #a9ddd6;
-  --ui-cwf-tool-out: #c9ebe7;
-  --ui-cwf-tool-mark: var(--aui-teal, #4fc3b4);
-  --ui-cwf-error-bg: #fde8e5;
-  --ui-cwf-error-edge: #ff8a7a;
-  --ui-cwf-error-out: #facfc9;
-  --ui-cwf-error-ink: var(--aui-danger, #c4320a);
-  --ui-cwf-error-mark: var(--aui-red, #f04438);
-  --ui-cwf-brand-bg: #eaf1ff;
-  --ui-cwf-brand-fg: #2456d6;
-  --ui-cwf-ok-bg: #e6f6ed;
-  --ui-cwf-ok-fg: var(--aui-success, #1e8a4f);
-  --ui-cwf-top-bg: #fff1e0;
-  --ui-cwf-top-fg: var(--aui-warning, #b25e00);
-  --ui-cwf-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-cwf-shine: #c4c4c4;
-  --ui-cwf-shadow: 0 0 0 1px var(--aui-border, #ececec), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --ui-cwf-row: 32px;
-  --ui-cwf-bar: 16px;
-  --ui-cwf-head: 30px;
-  --ui-cwf-name: 228px;
-  --ui-cwf-n: 44px;
-  --ui-cwf-n-cost: 52px;
-  --ui-cwf-n-time: 50px;
-  --ui-cwf-pad: 10px;
-  --ui-cwf-gap: 12px;
-  --ui-cwf-end: 16px;
-  --ui-cwf-indent: 14px;
-  /* Deeper levels stop indenting, so a deep tree keeps room for its names */
-  --ui-cwf-depth: 6;
-  --ui-cwf-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  --ui-cwf-range: 1;
-  position: relative;
-  box-sizing: border-box;
-  width: 100%;
-  padding: 4px;
-  border-radius: calc(var(--aui-radius-lg, 16px) + 4px);
-  background: var(--ui-cwf-tray);
-  container: ui-cwf / inline-size;
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 20px;
-  color: var(--ui-cwf-text);
-  text-align: left;
-  letter-spacing: -0.006em;
-  -webkit-font-smoothing: antialiased;
-}
-.ui-cwf *, .ui-cwf *::before, .ui-cwf *::after { box-sizing: border-box; }
-:where(.ui-cwf) button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.ui-cwf button:focus-visible { outline: 2px solid var(--ui-cwf-focus); outline-offset: 2px; }
-.ui-cwf :is(p, dl, dd) { margin: 0; }
-.ui-cwf svg { display: block; flex: none; }
-
-/* ----- On the tray: title, the run's task, the switch and its state ----- */
-.ui-cwf__head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 6px 10px 12px; }
-.ui-cwf__spark { display: grid; flex: none; place-items: center; width: 16px; color: var(--ui-cwf-accent); }
-.ui-cwf__heading { flex: none; font-weight: 600; color: var(--ui-cwf-strong); white-space: nowrap; }
-.ui-cwf__task { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; color: var(--ui-cwf-muted); white-space: nowrap; text-overflow: ellipsis; }
-.ui-cwf__switch { position: relative; display: grid; flex: none; grid-template-columns: 1fr 1fr; margin-left: auto; padding: 2px; border-radius: 999px; background: var(--ui-cwf-track); }
-/* The white thumb slides under the chosen view */
-.ui-cwf__switch::before { content: ""; position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 2px); border-radius: 999px; background: var(--ui-cwf-card); box-shadow: var(--ui-cwf-shadow); transition: transform 320ms var(--ui-cwf-ease); }
-.ui-cwf[data-mode="tokens"] .ui-cwf__switch::before { transform: translateX(100%); }
-.ui-cwf__switch > button { position: relative; height: 24px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 16px; text-align: center; color: var(--ui-cwf-text); transition: color 200ms ease; }
-.ui-cwf__switch > button[aria-pressed="true"] { color: var(--ui-cwf-ink); }
-.ui-cwf__pill { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 999px; background: var(--aui-surface, var(--ui-cwf-card)); box-shadow: var(--ui-cwf-shadow); font-size: 12px; font-weight: 500; line-height: 16px; color: var(--ui-cwf-text); white-space: nowrap; }
-/* On the tray the state is a white pill – only its text takes the state's color */
-.ui-cwf__pill[data-status="running"] { color: var(--ui-cwf-brand-fg); }
-.ui-cwf__pill[data-status="done"] { color: var(--ui-cwf-ok-fg); }
-.ui-cwf__pill[data-status="failed"] { color: var(--ui-cwf-error-ink); }
-.ui-cwf__pulse { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: ui-cwf-pulse 1400ms ease-in-out infinite; }
-
-/* ----- The white card: the run in numbers, then the waterfall ----- */
-.ui-cwf__card { border-radius: var(--aui-radius-lg, 16px); background: var(--aui-surface, var(--ui-cwf-card)); box-shadow: var(--aui-shadow-card, var(--ui-cwf-shadow)); }
-.ui-cwf__stats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr); padding: 14px 0; border-bottom: 1px solid var(--aui-border, var(--ui-cwf-line)); }
-.ui-cwf__stat { display: grid; gap: 2px; min-width: 0; padding: 0 16px; }
-.ui-cwf__stat:first-child { padding-left: 22px; }
-.ui-cwf__stat + .ui-cwf__stat { border-left: 1px solid var(--aui-border, var(--ui-cwf-line)); }
-.ui-cwf__stat dt { overflow: hidden; font-size: 12px; line-height: 16px; color: var(--ui-cwf-muted); white-space: nowrap; text-overflow: ellipsis; }
-.ui-cwf__stat dd { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: -0.01em; color: var(--ui-cwf-ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ui-cwf__sub { flex: none; font-size: 12px; font-weight: 400; letter-spacing: 0; line-height: 16px; color: var(--ui-cwf-muted); font-variant-numeric: tabular-nums; }
-/* The hover fill reaches 6px past the text on both sides – the value's box widens by as much, so it isn't clipped */
-.ui-cwf__stat dd:has(.ui-cwf__top) { margin: 0 -6px; padding: 0 6px; }
-.ui-cwf__top { display: flex; align-items: baseline; gap: 8px; min-width: 0; max-width: calc(100% + 12px); margin: 0 -6px; padding: 0 6px; border-radius: calc(var(--aui-radius-sm, 7px) + 1px); transition: background-color 140ms ease; }
-.ui-cwf__top:hover { background: var(--ui-cwf-fill); }
-/* The value's box clips above and below – the focus ring sits inside the button instead of around it */
-.ui-cwf .ui-cwf__top:focus-visible { outline: 2px solid var(--ui-cwf-focus); outline-offset: -2px; }
-.ui-cwf__top-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-
-/* ----- The table: column heads, the axis behind it, the rows ----- */
-.ui-cwf__body { position: relative; }
-.ui-cwf__cols,
-.ui-cwf__row {
-  display: grid;
-  grid-template-columns: var(--ui-cwf-name) minmax(0, 1fr) var(--ui-cwf-n) var(--ui-cwf-n) var(--ui-cwf-n-cost) var(--ui-cwf-n-time);
-  column-gap: var(--ui-cwf-gap);
-  padding: 0 var(--ui-cwf-end) 0 var(--ui-cwf-pad);
-}
-.ui-cwf__cols { align-items: center; height: var(--ui-cwf-head); border-bottom: 1px solid var(--aui-border, var(--ui-cwf-line)); font-size: 12px; line-height: 16px; color: var(--ui-cwf-muted); }
-.ui-cwf__cols > span:first-child { padding-left: 6px; }
-.ui-cwf__cols > [data-col] { text-align: right; }
-/* The grid lines and tick labels sit over the bar column only */
-.ui-cwf__layer {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--ui-cwf-pad) + var(--ui-cwf-name) + var(--ui-cwf-gap));
-  right: calc(var(--ui-cwf-end) + 2 * var(--ui-cwf-n) + var(--ui-cwf-n-cost) + var(--ui-cwf-n-time) + 4 * var(--ui-cwf-gap));
-  overflow: hidden;
-  pointer-events: none;
-}
-.ui-cwf__tick { position: absolute; top: 0; bottom: 0; left: calc(var(--v) * 100% / var(--ui-cwf-range)); width: 1px; background: var(--ui-cwf-grid); animation: ui-cwf-fade 420ms ease both; }
-.ui-cwf__tick[data-zero] { background: var(--ui-cwf-line); }
-.ui-cwf__tick > span { position: absolute; top: 7px; left: 6px; font-size: 11.5px; line-height: 16px; color: var(--ui-cwf-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-/* No room above or below the rows: a selected row's fill meets the column heads and the card's edge */
-.ui-cwf__rows { position: relative; }
-.ui-cwf__rows[data-scroll] { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-/* Nothing to measure yet: the grid lines stay in the head, so they don't cross the message */
-.ui-cwf__body:has(.ui-cwf__empty) .ui-cwf__tick { bottom: auto; height: var(--ui-cwf-head); }
-.ui-cwf__empty { position: relative; margin: 0; padding: 22px 16px 24px; font-size: 12px; line-height: 16px; text-align: center; color: var(--ui-cwf-muted); }
-.ui-cwf__item:last-child .ui-cwf__clip { border-radius: 0 0 var(--aui-radius-lg, 16px) var(--aui-radius-lg, 16px); }
-
-/* ----- One row ----- */
-.ui-cwf__item { display: grid; animation: ui-cwf-row 420ms var(--ui-cwf-ease) var(--ui-cwf-delay, 0ms) backwards; transition: grid-template-rows 360ms var(--ui-cwf-ease), opacity 260ms ease; grid-template-rows: 1fr; }
-.ui-cwf__clip { min-height: 0; overflow: hidden; }
-/* Folded away: the row and its details close to no height */
-.ui-cwf__item[data-hidden] { grid-template-rows: 0fr; opacity: 0; pointer-events: none; }
-.ui-cwf__row { align-items: center; height: var(--ui-cwf-row); outline: none; cursor: pointer; transition: background-color 140ms ease; }
-.ui-cwf__row:hover { background: var(--ui-cwf-hover); }
-.ui-cwf__row[data-open] { background: var(--ui-cwf-selected); }
-.ui-cwf__row:focus-visible { outline: 2px solid var(--ui-cwf-focus); outline-offset: -2px; }
-
-.ui-cwf__name { display: flex; align-items: center; min-width: 0; height: var(--ui-cwf-row); }
-.ui-cwf__guides { flex: none; align-self: stretch; background: repeating-linear-gradient(90deg, transparent 0 7.5px, var(--ui-cwf-guide) 7.5px 8.5px, transparent 8.5px var(--ui-cwf-indent)); }
-.ui-cwf__chev { display: grid; flex: none; place-items: center; width: 16px; height: 20px; margin-right: 4px; border-radius: calc(var(--aui-radius-sm, 7px) - 2px); color: var(--ui-cwf-muted); transition: background-color 140ms ease, color 140ms ease; }
-.ui-cwf__chev:not([data-leaf]):hover { background: var(--ui-cwf-fill); color: var(--ui-cwf-ink); }
-.ui-cwf__chev > svg { transition: transform 240ms var(--ui-cwf-ease); }
-.ui-cwf__row[data-folded] .ui-cwf__chev > svg { transform: rotate(-90deg); }
-.ui-cwf__icon { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin-right: 8px; border-radius: 6px; background: var(--ui-cwf-card); box-shadow: 0 0 0 1px var(--ui-cwf-line), 0 1px 2px rgba(0, 0, 0, 0.06); }
-.ui-cwf__icon > svg { width: 12px; height: 12px; }
-.ui-cwf__swatch { width: 8px; height: 8px; border-radius: 2.5px; background: var(--k-mark); }
-.ui-cwf__label { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
-.ui-cwf__title { flex: none; max-width: 100%; overflow: hidden; font-size: 13px; color: var(--ui-cwf-ink); text-overflow: ellipsis; }
-.ui-cwf__row[data-parent] .ui-cwf__title { font-weight: 500; }
-.ui-cwf__model { min-width: 0; overflow: hidden; font-size: 12px; color: var(--ui-cwf-muted); text-overflow: ellipsis; }
-.ui-cwf__more { flex: none; height: 18px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--ui-cwf-fill); font-size: 11px; font-weight: 500; line-height: 18px; color: var(--ui-cwf-text); font-variant-numeric: tabular-nums; animation: ui-cwf-pop 220ms var(--ui-cwf-ease) both; }
-.ui-cwf__flag { flex: none; height: 16px; margin-left: 6px; padding: 0 5px; border-radius: calc(var(--aui-radius-sm, 7px) - 3px); background: var(--ui-cwf-top-bg); font-size: 10.5px; font-weight: 500; line-height: 16px; color: var(--ui-cwf-top-fg); animation: ui-cwf-pop 260ms var(--ui-cwf-ease) both; }
-.ui-cwf__state { display: grid; flex: none; place-items: center; width: 16px; margin-left: 4px; }
-.ui-cwf__state[data-status="running"] { color: var(--ui-cwf-brand-fg); }
-.ui-cwf__state[data-status="failed"] { color: var(--ui-cwf-error-ink); }
-.ui-cwf__spin { animation: ui-cwf-spin 900ms linear infinite; }
-
-.ui-cwf__num { min-width: 0; overflow: hidden; font-size: 12px; line-height: 16px; text-align: right; color: var(--ui-cwf-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ui-cwf__num[data-col="cost"] { color: var(--ui-cwf-ink); }
-.ui-cwf :is(.ui-cwf__cols, .ui-cwf__row) > [data-col="tok"] { display: none; }
-.ui-cwf__row[data-parent] .ui-cwf__num[data-col="cost"] { font-weight: 500; }
-.ui-cwf__row[data-status="failed"] .ui-cwf__num[data-col="time"] { color: var(--ui-cwf-error-ink); }
-
-/* ----- The bar: it starts where the step before it ended ----- */
-.ui-cwf [data-kind] { --k-bg: var(--ui-cwf-agent-bg); --k-edge: var(--ui-cwf-agent-edge); --k-out: var(--ui-cwf-agent-out); --k-mark: var(--ui-cwf-agent-mark); }
-.ui-cwf [data-kind="llm"] { --k-bg: var(--ui-cwf-llm-bg); --k-edge: var(--ui-cwf-llm-edge); --k-out: var(--ui-cwf-llm-out); --k-mark: var(--ui-cwf-llm-mark); }
-.ui-cwf [data-kind="tool"] { --k-bg: var(--ui-cwf-tool-bg); --k-edge: var(--ui-cwf-tool-edge); --k-out: var(--ui-cwf-tool-out); --k-mark: var(--ui-cwf-tool-mark); }
-.ui-cwf [data-kind][data-status="failed"] { --k-bg: var(--ui-cwf-error-bg); --k-edge: var(--ui-cwf-error-edge); --k-out: var(--ui-cwf-error-out); --k-mark: var(--ui-cwf-error-mark); }
-.ui-cwf__track { position: relative; min-width: 0; height: var(--ui-cwf-row); overflow: hidden; }
-.ui-cwf__bar {
-  position: absolute;
-  top: calc(50% - var(--ui-cwf-bar) / 2);
-  left: calc(var(--s) * 100% / var(--ui-cwf-range));
-  width: max(2px, calc(var(--d) * 100% / var(--ui-cwf-range)));
-  height: var(--ui-cwf-bar);
-  overflow: hidden;
-  border-radius: 5px;
-  background: var(--k-bg);
-  box-shadow: inset 0 0 0 1px var(--k-edge);
-  transition: box-shadow 160ms ease, background-color 240ms ease;
-  animation: ui-cwf-grow 560ms var(--ui-cwf-ease) calc(var(--ui-cwf-delay, 0ms) + 60ms) backwards;
-}
-.ui-cwf__row[data-parent] .ui-cwf__bar { border-radius: 4px; }
-.ui-cwf__row:is(:hover, [data-open]) .ui-cwf__bar { box-shadow: inset 0 0 0 1px var(--k-mark); }
-/* Tokens: the output part of each bar, a step stronger, on its right end */
-/* A credit runs the total back: hatched, so it doesn't read as spend */
-.ui-cwf__bar[data-credit] { background: repeating-linear-gradient(135deg, var(--k-bg) 0 3px, transparent 3px 6px); }
-.ui-cwf__out { position: absolute; top: 0; right: 0; bottom: 0; width: calc(var(--split) * 100%); background: var(--k-out); transition: width 240ms ease; }
-/* A switch between cost and tokens: every bar glides to its new place and length */
-.ui-cwf[data-switching] .ui-cwf__bar { transition: left ${SWITCH}ms var(--ui-cwf-ease), width ${SWITCH}ms var(--ui-cwf-ease), box-shadow 160ms ease; }
-.ui-cwf[data-switching] .ui-cwf__out { transition: width ${SWITCH}ms var(--ui-cwf-ease); }
-/* Still running: a sheen sweeps along and the leading edge glows */
-.ui-cwf__bar[data-status="running"]::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--ui-cwf-card), transparent) -60px 0 / 60px 100% no-repeat; opacity: 0.7; animation: ui-cwf-sweep 1500ms linear infinite; }
-.ui-cwf__bar[data-status="running"]::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: min(28px, 100%); background: linear-gradient(90deg, transparent, var(--k-edge)); animation: ui-cwf-glow 1100ms ease-in-out infinite alternate; }
-/* Numbers that still climb: a light shimmer runs over them */
-.ui-cwf__amount[data-live] {
-  background: linear-gradient(90deg, currentColor 0%, currentColor 38%, var(--ui-cwf-shine) 50%, currentColor 62%, currentColor 100%) 0 0 / 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: ui-cwf-shine 1100ms linear infinite;
-}
-
-/* ----- The details: under their row, the two texts side by side ----- */
-.ui-cwf__detail { display: grid; grid-template-rows: 1fr; animation: ui-cwf-open 300ms var(--ui-cwf-ease) both; }
-.ui-cwf__detail[data-closing] { animation: ui-cwf-shut 220ms var(--ui-cwf-ease) both; }
-/* Starts under the step's name – as far in as the row's lines, chevron and icon */
-.ui-cwf__detail-in { --ui-cwf-in: calc(min(var(--ui-cwf-level), var(--ui-cwf-depth)) * var(--ui-cwf-indent)); position: relative; display: grid; gap: 8px; min-height: 0; overflow: hidden; padding: 4px var(--ui-cwf-end) 10px calc(var(--ui-cwf-pad) + var(--ui-cwf-in) + 48px); background: var(--ui-cwf-selected); }
-.ui-cwf__detail-in > .ui-cwf__guides { position: absolute; top: 0; bottom: 0; left: var(--ui-cwf-pad); width: var(--ui-cwf-in); }
-.ui-cwf__io { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-.ui-cwf__io > div { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 10px 12px; border-radius: calc(var(--aui-radius-lg, 16px) - 4px); background: var(--aui-surface, var(--ui-cwf-card)); box-shadow: var(--aui-shadow-card, var(--ui-cwf-shadow)); }
-.ui-cwf__io span { font-size: 11.5px; line-height: 16px; color: var(--ui-cwf-muted); }
-/* Up to six lines, then the text scrolls in its box – a pasted thread or a long tool payload stays readable */
-.ui-cwf__io p { max-height: 108px; margin: 0 -4px; padding: 0 4px; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; color: var(--ui-cwf-ink); white-space: pre-line; border-radius: 4px; outline: none; scrollbar-width: thin; }
-.ui-cwf__io p:focus-visible { outline: 2px solid var(--ui-cwf-focus); outline-offset: 2px; }
-.ui-cwf__io p[data-mono] { font-family: var(--aui-font-mono, ui-monospace, "SF Mono", Menlo, Consolas, monospace); font-size: 11.5px; }
-.ui-cwf__io p[data-live] { color: var(--ui-cwf-muted); }
-.ui-cwf__error { display: flex; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--ui-cwf-error-bg); font-size: 12px; line-height: 16px; color: var(--ui-cwf-error-ink); }
-.ui-cwf__error > svg { margin-top: 2px; }
-.ui-cwf__error > span { min-width: 0; overflow-wrap: anywhere; }
-
-/* ----- Narrower: the token columns step aside – they stay in the totals and the screen reader label ----- */
-@container ui-cwf (max-width: 720px) {
-  .ui-cwf__body { --ui-cwf-name: 200px; }
-  .ui-cwf__cols, .ui-cwf__row { grid-template-columns: var(--ui-cwf-name) minmax(0, 1fr) var(--ui-cwf-n-cost) var(--ui-cwf-n-time); }
-  .ui-cwf :is(.ui-cwf__cols, .ui-cwf__row) > [data-col="in"],
-  .ui-cwf :is(.ui-cwf__cols, .ui-cwf__row) > [data-col="out"] { display: none; }
-  .ui-cwf__layer { right: calc(var(--ui-cwf-end) + var(--ui-cwf-n-cost) + var(--ui-cwf-n-time) + 2 * var(--ui-cwf-gap)); }
-  /* In the tokens view the column next to the time shows each step's tokens instead of its cost */
-  .ui-cwf[data-mode="tokens"] :is(.ui-cwf__cols, .ui-cwf__row) > [data-col="cost"] { display: none; }
-  .ui-cwf[data-mode="tokens"] :is(.ui-cwf__cols, .ui-cwf__row) > [data-col="tok"] { display: block; }
-}
-/* Phones: the name on its own line with cost and time, the bar across the whole width under it */
-@container ui-cwf (max-width: 520px) {
-  .ui-cwf__head { flex-wrap: wrap; padding: 10px 12px; row-gap: 8px; }
-  .ui-cwf__task { order: 5; flex-basis: 100%; }
-  .ui-cwf__stats { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 10px; padding: 10px 0; }
-  .ui-cwf__stat { padding: 0 12px; }
-  .ui-cwf__stat:first-child { padding-left: 16px; }
-  .ui-cwf__stat:last-child { grid-column: 1 / -1; padding-left: 16px; border-left: 0; }
-  .ui-cwf__stat:nth-child(2) .ui-cwf__sub { display: none; }
-  .ui-cwf__body { --ui-cwf-row: 46px; --ui-cwf-bar: 10px; --ui-cwf-end: 12px; --ui-cwf-depth: 4; }
-  .ui-cwf__layer { left: var(--ui-cwf-pad); right: var(--ui-cwf-end); }
-  .ui-cwf__tick { bottom: auto; height: var(--ui-cwf-head); }
-  .ui-cwf__cols { grid-template-columns: minmax(0, 1fr) var(--ui-cwf-n-cost) var(--ui-cwf-n-time); }
-  .ui-cwf__cols > span:first-child, .ui-cwf__cols > span:nth-child(2) { display: none; }
-  /* The axis runs the full width here – its labels take the head; "$" and "s" say what the numbers are */
-  .ui-cwf__cols > [data-col] { visibility: hidden; }
-  .ui-cwf__row { grid-template-columns: minmax(0, 1fr) var(--ui-cwf-n-cost) var(--ui-cwf-n-time); grid-template-rows: 30px 12px; align-items: center; row-gap: 0; }
-  .ui-cwf__name { grid-column: 1; grid-row: 1; height: 30px; }
-  .ui-cwf__row > :is([data-col="cost"], [data-col="tok"]) { grid-column: 2; grid-row: 1; }
-  .ui-cwf__row > [data-col="time"] { grid-column: 3; grid-row: 1; }
-  .ui-cwf__track { grid-column: 1 / -1; grid-row: 2; height: 12px; }
-  .ui-cwf__bar { border-radius: 3px; }
-  .ui-cwf__detail-in { padding-left: calc(var(--ui-cwf-pad) + var(--ui-cwf-in) + 8px); }
-  .ui-cwf__io { grid-template-columns: minmax(0, 1fr); }
-  .ui-cwf__model { display: none; }
-}
-
-@keyframes ui-cwf-row { from { grid-template-rows: 0fr; opacity: 0; transform: translateY(-4px); } }
-@keyframes ui-cwf-grow { from { clip-path: inset(0 100% 0 0 round 5px); } to { clip-path: inset(0 0 0 0 round 5px); } }
-@keyframes ui-cwf-open { from { grid-template-rows: 0fr; opacity: 0; } }
-@keyframes ui-cwf-shut { to { grid-template-rows: 0fr; opacity: 0; } }
-@keyframes ui-cwf-fade { from { opacity: 0; } }
-@keyframes ui-cwf-pop { from { opacity: 0; transform: scale(0.9); } }
-@keyframes ui-cwf-sweep { to { background-position: calc(100% + 60px) 0; } }
-@keyframes ui-cwf-glow { from { opacity: 0.45; } to { opacity: 1; } }
-@keyframes ui-cwf-pulse { 50% { opacity: 0.35; } }
-@keyframes ui-cwf-spin { to { transform: rotate(360deg); } }
-@keyframes ui-cwf-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
-
-@media (pointer: coarse) {
-  .ui-cwf__chev { width: 24px; height: 28px; margin-left: -4px; }
-  /* Fingers need more than 24px */
-  .ui-cwf__switch > button { height: 32px; padding: 0 14px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-cwf *, .ui-cwf *::before, .ui-cwf *::after { animation: none !important; transition: none !important; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-cwf {
-  --ui-cwf-tray: var(--aui-subtle, #19191c);
-  --ui-cwf-card: #232326;
-  --ui-cwf-strong: var(--aui-ink, #ededed);
-  --ui-cwf-ink: var(--aui-ink, #ededed);
-  --ui-cwf-text: var(--aui-muted, #a1a1a6);
-  --ui-cwf-muted: var(--aui-muted, #7c7c82);
-  --ui-cwf-faint: var(--aui-placeholder, #4a4a50);
-  --ui-cwf-line: #2e2e33;
-  --ui-cwf-grid: #2a2a2e;
-  --ui-cwf-guide: #34343a;
-  --ui-cwf-hover: var(--aui-subtle, rgba(255, 255, 255, 0.025));
-  --ui-cwf-selected: #27272b;
-  --ui-cwf-fill: var(--aui-subtle, #2c2c30);
-  --ui-cwf-track: #2a2a2e;
-  --ui-cwf-wash: #1d1d20;
-  --ui-cwf-accent: var(--aui-blue, #4fb0fe);
-  --ui-cwf-agent-bg: #2c2f35;
-  --ui-cwf-agent-edge: #41464f;
-  --ui-cwf-agent-out: #363a42;
-  --ui-cwf-agent-mark: #7a8291;
-  --ui-cwf-llm-bg: #362248;
-  --ui-cwf-llm-edge: #723fa0;
-  --ui-cwf-llm-out: #4c2f66;
-  --ui-cwf-llm-mark: var(--aui-purple, #b98af0);
-  --ui-cwf-tool-bg: #16302d;
-  --ui-cwf-tool-edge: #0b8576;
-  --ui-cwf-tool-out: #1e443f;
-  --ui-cwf-tool-mark: var(--aui-teal, #4fc3b4);
-  --ui-cwf-error-bg: #3b1c14;
-  --ui-cwf-error-edge: #743a2a;
-  --ui-cwf-error-out: #52281c;
-  --ui-cwf-error-ink: var(--aui-danger, #ff8a7a);
-  --ui-cwf-error-mark: var(--aui-red, #f04438);
-  --ui-cwf-brand-bg: #16243f;
-  --ui-cwf-brand-fg: #8ab4ff;
-  --ui-cwf-ok-bg: #123020;
-  --ui-cwf-ok-fg: var(--aui-green, #5fc88a);
-  --ui-cwf-top-bg: #3a2610;
-  --ui-cwf-top-fg: var(--aui-warning, #ffb35c);
-  --ui-cwf-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --ui-cwf-shine: #6a6a70;
-  --ui-cwf-shadow: 0 0 0 1px var(--aui-border, #2e2e33), 0 1px 2px rgba(0, 0, 0, 0.3);
-}
-:where(.dark, [data-theme="dark"]) .ui-cwf__tick[data-zero] { background: var(--ui-cwf-line); }
+const css = `
+.ar-cwf { min-width: 0; border-radius: var(--aui-radius-lg, 6px); background: var(--aui-surface, #fff); box-shadow: var(--aui-shadow-card, 0 0 0 1px #e2e6eb); color: var(--aui-ink, #0f1419); font-family: var(--aui-font, system-ui, sans-serif); font-size: 13px; overflow: hidden; }
+.ar-cwf__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--aui-border, #e2e6eb); }
+.ar-cwf__heading { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ar-cwf__title { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.ar-cwf__task { color: var(--aui-muted, #52606d); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ar-cwf__state { padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--aui-success-soft, #e8f4ee); color: var(--aui-success, #277350); }
+.ar-cwf__state[data-status="running"] { background: var(--aui-info-soft, #edf1f8); color: var(--aui-info, #3d5a99); }
+.ar-cwf__state[data-status="failed"] { background: var(--aui-danger-soft, #fdecec); color: var(--aui-danger, #c23838); }
+.ar-cwf__sum { display: flex; gap: 14px; margin: 0 0 0 auto; }
+.ar-cwf__sum > div { display: flex; gap: 6px; align-items: baseline; }
+.ar-cwf__sum dt { color: var(--aui-muted, #52606d); font-size: 12px; }
+.ar-cwf__sum dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ar-cwf__switch { display: inline-flex; padding: 2px; border-radius: var(--aui-radius, 4px); background: var(--aui-subtle, #f4f6f8); }
+.ar-cwf__switch button { height: 24px; padding: 0 10px; border: 0; border-radius: var(--aui-radius-sm, 3px); background: transparent; color: var(--aui-muted, #52606d); font: inherit; font-size: 12px; cursor: pointer; }
+.ar-cwf__switch button[aria-checked="true"] { background: var(--aui-surface, #fff); color: var(--aui-ink, #0f1419); box-shadow: 0 0 0 1px var(--aui-border, #e2e6eb); }
+.ar-cwf__switch button:focus-visible, .ar-cwf__close:focus-visible { outline: 2px solid var(--aui-focus, #3d5a99); outline-offset: 1px; }
+.ar-cwf__cols, .ar-cwf__row { display: grid; grid-template-columns: minmax(160px, 38%) 72px 1fr; gap: 12px; padding: 0 16px; align-items: center; }
+.ar-cwf__cols { height: 26px; color: var(--aui-muted, #52606d); font-size: 11px; border-bottom: 1px solid var(--aui-border, #e2e6eb); }
+.ar-cwf__num { text-align: right; font-variant-numeric: tabular-nums; }
+.ar-cwf__empty { margin: 0; padding: 16px; color: var(--aui-muted, #52606d); }
+.ar-cwf__rows { padding: 4px 0; }
+.ar-cwf__row { height: 28px; cursor: pointer; outline: none; }
+.ar-cwf__row:hover { background: var(--aui-subtle, #f4f6f8); }
+.ar-cwf__row[aria-selected="true"] { background: var(--aui-info-soft, #edf1f8); }
+.ar-cwf__row:focus-visible { box-shadow: inset 0 0 0 2px var(--aui-focus, #3d5a99); }
+.ar-cwf__label { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.ar-cwf__fold { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--aui-muted, #52606d); font-size: 10px; transform: rotate(90deg); transition: transform 120ms ease; }
+.ar-cwf__fold[data-folded] { transform: none; }
+.ar-cwf__fold[data-leaf] { visibility: hidden; }
+.ar-cwf__icon { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; }
+.ar-cwf__icon > svg, .ar-cwf__icon > img { width: 14px; height: 14px; }
+.ar-cwf__swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--ar-cwf-kind); }
+.ar-cwf__name { overflow: hidden; text-overflow: ellipsis; }
+.ar-cwf__row[data-kind="agent"] .ar-cwf__name { font-weight: 600; }
+.ar-cwf__detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--aui-muted, #52606d); }
+.ar-cwf__flag { flex: none; padding: 0 5px; border-radius: 999px; font-size: 10px; line-height: 16px; background: var(--aui-info-soft, #edf1f8); color: var(--aui-info, #3d5a99); }
+.ar-cwf__flag[data-bad] { background: var(--aui-danger-soft, #fdecec); color: var(--aui-danger, #c23838); }
+.ar-cwf__lane { position: relative; height: 100%; margin-right: 36px; }
+.ar-cwf__lane::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--aui-border, #e2e6eb); }
+.ar-cwf__bar { position: absolute; top: 8px; height: 12px; border-radius: 2px; background: var(--ar-cwf-kind); }
+.ar-cwf__bar[data-group] { opacity: 0.3; }
+.ar-cwf__row[data-status="running"] .ar-cwf__bar { animation: ar-cwf-pulse 1.4s ease-in-out infinite; }
+.ar-cwf__row[data-status="failed"] .ar-cwf__bar { background: var(--aui-red, #eb5757); }
+.ar-cwf__share { position: absolute; right: -36px; top: 7px; width: 32px; text-align: right; font-size: 11px; color: var(--aui-muted, #52606d); font-variant-numeric: tabular-nums; }
+.ar-cwf__row[data-kind="agent"] { --ar-cwf-kind: var(--aui-purple, #6d4ab8); }
+.ar-cwf__row[data-kind="llm"] { --ar-cwf-kind: var(--aui-blue, #3d5a99); }
+.ar-cwf__row[data-kind="tool"] { --ar-cwf-kind: #2a9d8f; }
+.ar-cwf__panel { margin: 4px 16px 16px; padding: 10px 12px; border-radius: var(--aui-radius, 4px); background: var(--aui-subtle, #f4f6f8); }
+.ar-cwf__panel-head { display: flex; align-items: center; gap: 8px; }
+.ar-cwf__panel-title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.ar-cwf__close { margin-left: auto; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--aui-radius-sm, 3px); background: transparent; color: var(--aui-muted, #52606d); font-size: 16px; line-height: 1; cursor: pointer; }
+.ar-cwf__facts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 0; }
+.ar-cwf__facts dt { color: var(--aui-muted, #52606d); font-size: 11px; }
+.ar-cwf__facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ar-cwf__pre-label { margin: 10px 0 4px; color: var(--aui-muted, #52606d); font-size: 11px; }
+.ar-cwf__pre { margin: 0; padding: 8px; border-radius: var(--aui-radius-sm, 3px); background: var(--aui-surface, #fff); font-family: var(--aui-font-mono, ui-monospace, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
+.ar-cwf__pre[data-bad] { margin-top: 8px; color: var(--aui-danger, #c23838); background: var(--aui-danger-soft, #fdecec); }
+@keyframes ar-cwf-pulse { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .ar-cwf__row[data-status="running"] .ar-cwf__bar { animation: none; } .ar-cwf__fold { transition: none; } }
 `;

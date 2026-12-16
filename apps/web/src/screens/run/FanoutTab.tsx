@@ -2,7 +2,7 @@
  * Live fanout of a perf.optimize run (docs/ui/mockups-v0.html, frame 3). Candidates race in
  * separate sandboxes, scored by the same gates; one that games the benchmark is shown as
  * disqualified, not hidden. Three views of the same data: the candidate table (ours), the race
- * (affectUI ParallelAttempts) and every generation (affectUI FanoutGrid).
+ * (ParallelAttempts) and every generation (FanoutGrid).
  */
 
 import type { ArtifactView } from "@agentrail/contracts";

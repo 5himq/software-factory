@@ -5,9 +5,3 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 This repository also contains code from other projects under their own
 licenses. THIRD_PARTY.md lists each one, with its source, commit and license.
-
-One exception needs calling out: the files in apps/web/src/components/ui/
-whose first lines carry an "affectUI Pro" notice are licensed under
-https://www.affectui.com/license, not under the Apache License. You may use
-them as part of this product. You may not copy them out of it, publish them
-on their own, or ship them in a UI kit or component library.

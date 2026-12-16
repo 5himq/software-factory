@@ -1,5 +1,5 @@
 /**
- * The Runs table's columns (affectUI DataTable). Kept apart from the screen so a test can check
+ * The Runs table's columns (DataTable). Kept apart from the screen so a test can check
  * them without the router.
  *
  * - Run is a plain text column: a `title` column draws a logo slot in front of each name, and

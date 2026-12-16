@@ -9,9 +9,10 @@
  * A failing package is fixed by replacing it, or by a reviewed entry in EXCEPTIONS
  * with the reason written down.
  *
- * Vendored code is not in node_modules. The affectUI components in
+ * Vendored code is not in node_modules. The free (MIT) affectUI components in
  * apps/web/src/components/ui/ are recorded in THIRD_PARTY.md instead, and this
- * script checks that the record exists.
+ * script checks that the record and its MIT notice exist. Paid affectUI Pro
+ * items are not allowed at all: the repository ships under Apache-2.0 only.
  *
  * Only node:* built-ins, so it runs under Bun and under Node 24.
  */
@@ -186,16 +187,24 @@ function vendoredRecordProblems(): string[] {
   ) as Record<string, { tier: string }>;
   const count = (tier: string) =>
     Object.values(registry).filter((item) => item.tier === tier).length;
+  const notFree = Object.values(registry).length - count("free");
   return [
-    `${vendoredDir}/`,
-    `affectUI free items (${count("free")} components)`,
-    `affectUI Pro items (${count("pro")} components)`,
-    "Permission is hereby granted",
-    "Copyright (c) 2020, Juan Font",
-    "Copyright (c) 2020 Tailscale Inc & contributors",
-  ]
-    .filter((text) => !thirdParty.includes(text))
-    .map((text) => `missing from THIRD_PARTY.md: ${text}`);
+    ...(notFree > 0
+      ? [
+          `apps/web/affectui.lock.json records ${notFree} non-free affectUI item(s); only MIT items are allowed`,
+        ]
+      : []),
+    ...[
+      `${vendoredDir}/`,
+      `affectUI free items (${count("free")} components)`,
+      "Copyright (c) affectUI (https://www.affectui.com)",
+      "Permission is hereby granted",
+      "Copyright (c) 2020, Juan Font",
+      "Copyright (c) 2020 Tailscale Inc & contributors",
+    ]
+      .filter((text) => !thirdParty.includes(text))
+      .map((text) => `missing from THIRD_PARTY.md: ${text}`),
+  ];
 }
 
 function main(): void {

@@ -3,7 +3,7 @@
  * events) and, per attempt, the agent's transcript by turn: `RunDetailResponse.transcripts` names
  * one blob of harness events (JSON lines) per stage attempt, fetched from the blob route when it
  * is opened. A server from before Wave 8 links transcripts from evidence cards only; those show
- * as before. The older demo runs show a span waterfall (affectUI TraceWaterfall and
+ * as before. The older demo runs show a span waterfall (TraceWaterfall and
  * CostWaterfall).
  */
 import { Link } from "@tanstack/react-router";

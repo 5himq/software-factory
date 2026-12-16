@@ -1,7 +1,7 @@
 # apps/web: the factory UI
 
-The web app `factory up` serves on localhost, composed from the vendored
-[affectUI](https://www.affectui.com) items in `src/components/ui/`. It follows
+The web app `factory up` serves on localhost, composed from the UI items in `src/components/ui/`:
+vendored free [affectUI](https://www.affectui.com) items (MIT) and our own components. It follows
 [docs/ui/mockups-v0.html](../../docs/ui/mockups-v0.html) and §5.10 of the
 [architecture plan](../../docs/architecture-plan.md). Screens talk to one interface, `FactoryClient`
 (`src/data/client.ts`), with two implementations:
@@ -289,7 +289,7 @@ another admin sets a new team policy version" makes an open policy edit stale.
 
 ## Screen map
 
-| Route | Screen | affectUI items | Our pieces |
+| Route | Screen | UI items (`components/ui/`) | Our pieces |
 |---|---|---|---|
 | (shell) | Nav, Team/Mine, running-now pill, ⌘K, theme toggle, toasts | segmented-control, running-now, command-menu, icon-button, kbd, tooltip, toaster | `shell/Shell.tsx`, `shell/RunningPill.tsx`, `shell/CommandPalette.tsx` (CommandMenu in a native modal `<dialog>`) |
 | `/` | Needs you (Inbox): Approvals, Changed since you approved, Questions, Blocked; then "Moving on its own" (stalled, merge queued, verifying live, rolling back) | button, checkbox, kbd, dialog, text-area, empty-state, skeleton, toaster | `screens/InboxScreen.tsx`: rows, keyboard triage, bulk bar, answer/guide dialogs; `components/agent/RunPhase.tsx` |
@@ -366,7 +366,7 @@ src/
                        decision controls, plan document and diff, estimate, readiness headline,
                        work item form, workflow view, transcript
   screens/, shell/  the screens above; screens/Gated.tsx says "not available yet"
-  components/ui/    vendored affectUI items: never edited here
+  components/ui/    UI items: vendored free affectUI items (never edited here) and our own
 ```
 
 The fixture client calls the same `checkApproval` and `checkBulkApprove` the UI uses to explain a
@@ -419,7 +419,7 @@ and `running`), `GateFinding` (findings are structured now, not strings), `Evide
 | `InboxItem` | `InboxItem` | One flat row type with a `section`; the contract's seven kinds map onto six sections (`returned` joins Approvals) |
 | `Principal` | `Principal` | Needs a name and a handle; `kind` is only "user" or "agent" (bots and the system map to agent, so they can never approve) |
 | `TimelineEntry` | `FactoryEvent` | One sentence per event (`narrate()`, exhaustive over the catalog) |
-| `FanoutState`, `Candidate` | `FanoutView`, `FanoutBranchRow` | The Fanout tab and affectUI's ParallelAttempts read these; mapped, not yet used over v0 |
+| `FanoutState`, `Candidate` | `FanoutView`, `FanoutBranchRow` | The Fanout tab and the ParallelAttempts component read these; mapped, not yet used over v0 |
 | `RunEvent` | `FactoryEvent` | The reducer and subscribers take UI events; status changes and gate results keep their meaning, everything else arrives as a timeline line (subscribers refetch anyway) |
 
 **Mismatches found** (listed in the P1-06 report too): decisions `edit` and `respond` have no UI
@@ -488,7 +488,7 @@ rebase cleanliness is only visible through `approval.carried_over` events and `s
   the bundle. The client checks response shapes at the edge; the tests validate every fixture
   payload against the schemas.
 
-- **Diff view**: a plain unified-diff view of our own plus affectUI's DiffTimeline, rather than
+- **Diff view**: a plain unified-diff view of our own plus the DiffTimeline component, rather than
   porting T3 Code's diff panel (Tailwind + Base UI). Enough for the prototype; revisit in Phase 1 for
   inline comments sent back to the agent.
 - **Approval friction lives in the model**, not in a component. ApprovalCard isn't used: its Approve

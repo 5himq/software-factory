@@ -1,30 +1,30 @@
 "use client";
 
 /*
- * affectUI Pro – licensed under https://www.affectui.com/license, not under this project's open-source license. Don't copy it out of this project.
+ * CommandMenu: a search field over grouped commands, driven from the keyboard. Written for
+ * Agentrail; Apache-2.0 like the rest of the repo.
+ *
+ * Follows the ARIA combobox pattern: the field owns a listbox and points at the active option
+ * with aria-activedescendant, so focus never leaves the field. Every word typed must appear in
+ * a command's label, hint or keywords; matches on the label rank first. With an empty query the
+ * first group counts as suggestions and its first five commands answer to ⌘1–⌘5 (Ctrl on other
+ * systems). Any non-empty query also offers "Ask …", which runs onRun("ask", query).
  */
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 
-/*
- * Command Menu – search and run anything from one field, in a single self-contained file.
- * Actions that use another tool carry its logo (Gmail, Slack, ClickUp …) and a ⌘1–⌘5 shortcut;
- * everyday commands use simple icons. Typing filters every group and offers to ask the assistant about it.
- * ↑ ↓ move row by row, Tab jumps section by section, ↵ runs, ⌘1–⌘5 run a suggestion straight away,
- * Esc clears the search or closes, ⌘K (Ctrl K on Windows) focuses the field from anywhere.
- * The styles are injected below, so no extra files are needed.
- */
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 export type Command = {
   id: string;
   label: string;
   /** Lighter text after the label, e.g. a person, a channel or a page */
   hint?: string;
-  /** "logo" sits on a small white tile; "icon" is a plain glyph */
+  /** A plain glyph before the label */
   icon?: ReactNode;
+  /** A brand mark, drawn on a small tile */
   logo?: ReactNode;
-  /** Keys shown on the right, e.g. ["G", "I"] – suggestions get ⌘1–⌘5 automatically */
+  /** Keys shown on the right, e.g. ["G", "I"] */
   keys?: string[];
-  /** Extra words that should find this command */
+  /** More words that should find this command */
   keywords?: string;
 };
 
@@ -33,735 +33,366 @@ export type CommandGroup = { id: string; label: string; commands: Command[] };
 export type CommandMenuProps = {
   groups?: CommandGroup[];
   placeholder?: string;
-  /** Called with the command id; for the assistant fallback with "ask" and the typed text */
+  /** Runs a command by id; the ask fallback calls it with "ask" and the query */
   onRun?: (id: string, query?: string) => void;
-  /** Runs on Esc in an empty search */
+  /** Esc in an empty field */
   onClose?: () => void;
-  /** Focus the field when the menu appears */
+  /** Focus the field on mount */
   autoFocus?: boolean;
   className?: string;
 };
 
-/* ---------- Icons ---------- */
-
-const Glyph = ({ d }: { d: string }) => (
-  <svg viewBox="0 0 24 24" className="ui-cm__glyph" aria-hidden="true">
-    <path d={d} />
-  </svg>
-);
-const icons = {
-  doc: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h4",
-  person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0M19 8v4M17 10h4",
-  inbox: "M4 13l2.5-8h11L20 13v6H4zM4 13h4.5a3.5 3.5 0 0 0 7 0H20",
-  home: "M4 11l8-7 8 7v9h-5v-6H9v6H4z",
-  gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 13.5l1.6 1.2-2 3.4-1.9-.7a7 7 0 0 1-1.7 1L15 20.5h-4l-.4-2.1a7 7 0 0 1-1.7-1l-1.9.7-2-3.4 1.6-1.2a7 7 0 0 1 0-3l-1.6-1.2 2-3.4 1.9.7a7 7 0 0 1 1.7-1L11 3.5h4l.4 2.1a7 7 0 0 1 1.7 1l1.9-.7 2 3.4-1.6 1.2a7 7 0 0 1 0 3z",
-  moon: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z",
-  help: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01",
-  upload: "M12 16V4M7 9l5-5 5 5M5 20h14",
-  chart: "M5 20V10M12 20V4M19 20v-7",
-};
-
-const SparkTile = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <defs>
-      <linearGradient id="ui-cm-spark" x1="0" y1="0" x2="1" y2="1">
-        <stop stopColor="#7C5CFF" />
-        <stop offset="1" stopColor="#2F9BFF" />
-      </linearGradient>
-    </defs>
-    <path fill="url(#ui-cm-spark)" d="M12 2.5c.6 3.9 2.1 6.4 4.4 7.6 1.1.6 2.4.9 4.1 1.1v1.6c-4.6.6-7.3 3-8.5 8.7h-1.6c-.6-3.9-2.1-6.4-4.4-7.6-1.1-.6-2.4-.9-4.1-1.1v-1.6c4.6-.6 7.3-3 8.5-8.7z" />
-  </svg>
-);
-
-/* Brand marks – Simple Icons (CC0) and the products' own colors */
-/** Unique ids for gradients, so several logos on one page don't clash */
-const useSvgId = () => "lg" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
-
-const GmailLogo = () => {
-  const id = useSvgId();
-  return (
-    <svg viewBox="0 0 56.4108 44.8722" fill="none" aria-hidden="true">
-      <path
-        d="M44.2255 5.76727H56.4051V41.0239C56.4051 43.148 54.683 44.8701 52.5589 44.8701H46.1486C45.8961 44.8701 45.646 44.8204 45.4127 44.7237C45.1794 44.6271 44.9674 44.4854 44.7888 44.3069C44.6102 44.1283 44.4686 43.9163 44.3719 43.683C44.2753 43.4497 44.2255 43.1996 44.2255 42.947V5.76727Z"
-        fill={`url(#${id}-0)`}
-      />
-      <path
-        d="M12.1796 5.76727H0V41.0239C0 43.148 1.72213 44.8701 3.84618 44.8701H10.2565C10.509 44.8701 10.7591 44.8204 10.9924 44.7237C11.2257 44.6271 11.4377 44.4854 11.6163 44.3069C11.7949 44.1283 11.9365 43.9163 12.0332 43.683C12.1298 43.4497 12.1796 43.1996 12.1796 42.947V5.76727Z"
-        fill="#FC413D"
-      />
-      <path
-        d="M10.0085 1.42778C7.43377 -0.736342 3.5924 -0.403647 1.42828 2.17105C-0.735843 4.74543 -0.403148 8.58681 2.17155 10.7512L26.5557 31.2479C27.0178 31.6362 27.602 31.8492 28.2056 31.8492C28.8091 31.8492 29.3934 31.6362 29.8554 31.2479L54.2396 10.7509C56.814 8.58681 57.1467 4.74543 54.9825 2.17073C52.8184 -0.403648 48.977 -0.736342 46.4027 1.42778L28.2054 16.724L10.0085 1.42778Z"
-        fill={`url(#${id}-1)`}
-      />
-      <defs>
-        <linearGradient
-          id={`${id}-0`}
-          x1="50.3153"
-          y1="5.76727"
-          x2="50.3153"
-          y2="44.8701"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop stopColor="#60D673" />
-          <stop offset="0.17" stopColor="#42C868" />
-          <stop offset="0.39" stopColor="#0EBC5F" />
-          <stop offset="0.62" stopColor="#00A9BB" />
-          <stop offset="0.86" stopColor="#3C90FF" />
-          <stop offset="1" stopColor="#3186FF" />
-        </linearGradient>
-        <linearGradient
-          id={`${id}-1`}
-          x1="6.04194e-05"
-          y1="6.45153"
-          x2="56.4107"
-          y2="6.45153"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0.08" stopColor="#FF63A0" />
-          <stop offset="0.3" stopColor="#FC413D" />
-          <stop offset="0.5" stopColor="#FC413D" />
-          <stop offset="0.65" stopColor="#FC413D" />
-          <stop offset="0.72" stopColor="#FC5C30" />
-          <stop offset="0.86" stopColor="#FEB10C" />
-          <stop offset="0.91" stopColor="#FEC700" />
-          <stop offset="0.96" stopColor="#FFDB0F" />
-        </linearGradient>
-      </defs>
-    </svg>
-  );
-};
-
-const SlackLogo = () => (
-  <svg viewBox="0 0 49.883 49.877" fill="none" aria-hidden="true">
-    <g transform="translate(0 0)">
-      <path
-        d="M18.3549 10.4784C15.4713 10.4784 13.1157 8.12279 13.1157 5.2392C13.1157 2.35561 15.4713 0 18.3549 0C21.2385 0 23.5941 2.35561 23.5941 5.2392V10.4784H18.3549Z"
-        fill="#36C5F0"
-      />
-      <path
-        d="M18.3575 13.12C21.2411 13.12 23.5967 15.4756 23.5967 18.3592C23.5967 21.2428 21.2411 23.5984 18.3575 23.5984H5.2392C2.35561 23.5984 0 21.2428 0 18.3592C0 15.4756 2.35561 13.12 5.2392 13.12H18.3575Z"
-        fill="#36C5F0"
-      />
-    </g>
-    <g transform="translate(26.28 0)">
-      <path
-        d="M13.1244 18.3592C13.1244 15.4756 15.48 13.12 18.3636 13.12C21.2472 13.12 23.6028 15.4756 23.6028 18.3592C23.6028 21.2428 21.2472 23.5984 18.3636 23.5984H13.1244V18.3592Z"
-        fill="#2EB67D"
-      />
-      <path
-        d="M10.4785 18.3575C10.4785 21.2411 8.12286 23.5967 5.23927 23.5967C2.35568 23.5967 7.4362e-05 21.2411 7.4362e-05 18.3575V5.2392C7.4362e-05 2.35561 2.35568 0 5.23927 0C8.12286 0 10.4785 2.35561 10.4785 5.2392V18.3575Z"
-        fill="#2EB67D"
-      />
-    </g>
-    <g transform="translate(0 26.28)">
-      <path
-        d="M10.4784 5.2392C10.4784 8.12279 8.12279 10.4784 5.2392 10.4784C2.35561 10.4784 0 8.12279 0 5.2392C0 2.35561 2.35561 0 5.2392 0H10.4784V5.2392Z"
-        fill="#E01E5A"
-      />
-      <path
-        d="M13.1157 5.2392C13.1157 2.35561 15.4713 0 18.3549 0C21.2385 0 23.5941 2.35561 23.5941 5.2392V18.3575C23.5941 21.2411 21.2385 23.5967 18.3549 23.5967C15.4713 23.5967 13.1157 21.2411 13.1157 18.3575V5.2392Z"
-        fill="#E01E5A"
-      />
-    </g>
-    <g transform="translate(26.28 26.28)">
-      <path
-        d="M5.23927 13.1157C8.12286 13.1157 10.4785 15.4713 10.4785 18.3549C10.4785 21.2385 8.12286 23.5941 5.23927 23.5941C2.35568 23.5941 7.4362e-05 21.2385 7.4362e-05 18.3549V13.1157H5.23927Z"
-        fill="#ECB22E"
-      />
-      <path
-        d="M5.23927 10.4784C2.35568 10.4784 7.4362e-05 8.12279 7.4362e-05 5.2392C7.4362e-05 2.35561 2.35568 0 5.23927 0H18.3576C21.2412 0 23.5968 2.35561 23.5968 5.2392C23.5968 8.12279 21.2412 10.4784 18.3576 10.4784H5.23927Z"
-        fill="#ECB22E"
-      />
-    </g>
-  </svg>
-);
-
-const ClickUpLogo = () => {
-  const id = useSvgId();
-  return (
-    <svg viewBox="0 0 49.7096 59.6884" fill="none" aria-hidden="true">
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M0 45.9002L9.1618 38.8247C14.0602 45.1745 19.2307 48.1679 24.9455 48.1679C30.6603 48.1679 35.7401 45.2652 40.3663 38.9154L49.7096 45.8094C42.997 54.8805 34.6516 59.6882 24.9455 59.6882C15.3301 59.6882 6.89403 54.8805 0 45.9002Z"
-        fill={`url(#${id}-0)`}
-      />
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M24.9535 15.3301L8.62558 29.3903L1.09657 20.5914L25.0442 0L48.8105 20.5914L41.1908 29.2996L24.9535 15.3301Z"
-        fill={`url(#${id}-1)`}
-      />
-      <defs>
-        <linearGradient id={`${id}-0`} x1="0" y1="49.2666" x2="49.75" y2="49.2666" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#8930FD" />
-          <stop offset="1" stopColor="#49CCF9" />
-        </linearGradient>
-        <linearGradient
-          id={`${id}-1`}
-          x1="1.09231"
-          y1="14.6901"
-          x2="48.7603"
-          y2="14.6901"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop stopColor="#FF02F0" />
-          <stop offset="1" stopColor="#FFC800" />
-        </linearGradient>
-      </defs>
-    </svg>
-  );
-};
-
-
-
-const HubSpotLogo = () => (
-  <svg viewBox="0 0 24 24" fill="#FF7A59" aria-hidden="true">
-    <path d="M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z" />
-  </svg>
-);
-const CalendarLogo = () => (
-  <svg viewBox="0 0 24 24" fill="#4285F4" aria-hidden="true">
-    <path d="M18.316 5.684H24v12.632h-5.684V5.684zM5.684 24h12.632v-5.684H5.684V24zM18.316 5.684V0H1.895A1.894 1.894 0 0 0 0 1.895v16.421h5.684V5.684h12.632zm-7.207 6.25v-.065c.272-.144.5-.349.687-.617s.279-.595.279-.982c0-.379-.099-.72-.3-1.025a2.05 2.05 0 0 0-.832-.714 2.703 2.703 0 0 0-1.197-.257c-.6 0-1.094.156-1.481.467-.386.311-.65.671-.793 1.078l1.085.452c.086-.249.224-.461.413-.633.189-.172.445-.257.767-.257.33 0 .602.088.816.264a.86.86 0 0 1 .322.703c0 .33-.12.589-.36.778-.24.19-.535.284-.886.284h-.567v1.085h.633c.407 0 .748.109 1.02.327.272.218.407.499.407.843 0 .336-.129.614-.387.832s-.565.327-.924.327c-.351 0-.651-.103-.897-.311-.248-.208-.422-.502-.521-.881l-1.096.452c.178.616.505 1.082.977 1.401.472.319.984.478 1.538.477a2.84 2.84 0 0 0 1.293-.291c.382-.193.684-.458.902-.794.218-.336.327-.72.327-1.149 0-.429-.115-.797-.344-1.105a2.067 2.067 0 0 0-.881-.689zm2.093-1.931l.602.913L15 10.045v5.744h1.187V8.446h-.827l-2.158 1.557zM22.105 0h-3.289v5.184H24V1.895A1.894 1.894 0 0 0 22.105 0zm-3.289 23.5l4.684-4.684h-4.684V23.5zM0 22.105C0 23.152.848 24 1.895 24h3.289v-5.184H0v3.289z" />
-  </svg>
-);
-const NotionLogo = () => (
-  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-    <path d="M4.459 4.208c.746.606 1.026.56 2.428.466l13.215-.793c.28 0 .047-.28-.046-.326L17.86 1.968c-.42-.326-.981-.7-2.055-.607L3.01 2.295c-.466.046-.56.28-.374.466zm.793 3.08v13.904c0 .747.373 1.027 1.214.98l14.523-.84c.841-.046.935-.56.935-1.167V6.354c0-.606-.233-.933-.748-.887l-15.177.887c-.56.047-.747.327-.747.933zm14.337.745c.093.42 0 .84-.42.888l-.7.14v10.264c-.608.327-1.168.514-1.635.514-.748 0-.935-.234-1.495-.933l-4.577-7.186v6.952L12.21 19s0 .84-1.168.84l-3.222.186c-.093-.186 0-.653.327-.746l.84-.233V9.854L7.822 9.76c-.094-.42.14-1.026.793-1.073l3.456-.233 4.764 7.279v-6.44l-1.215-.139c-.093-.514.28-.887.747-.933zM1.936 1.035l13.31-.98c1.634-.14 2.055-.047 3.082.7l4.249 2.986c.7.513.934.653.934 1.213v16.378c0 1.026-.373 1.634-1.68 1.726l-15.458.934c-.98.047-1.448-.093-1.962-.747l-3.129-4.06c-.56-.747-.793-1.306-.793-1.96V2.667c0-.839.374-1.54 1.447-1.632z" />
-  </svg>
-);
-
-/** Sample commands – replace with your own */
+/** A neutral starter set, used when no groups are passed. */
 export const defaultGroups: CommandGroup[] = [
   {
     id: "suggestions",
     label: "Suggestions",
     commands: [
-      { id: "email", label: "Write an email", hint: "Gmail", logo: <GmailLogo />, keywords: "mail send compose" },
-      { id: "ask", label: "Ask assistant", hint: "Summaries, drafts, answers", logo: <SparkTile />, keywords: "ai chat question" },
-      { id: "task", label: "Create a task", hint: "ClickUp", logo: <ClickUpLogo />, keywords: "todo issue" },
-      { id: "crm", label: "Add contact to CRM", hint: "HubSpot", logo: <HubSpotLogo />, keywords: "lead deal company" },
-      { id: "meet", label: "Schedule a meeting", hint: "Google Calendar", logo: <CalendarLogo />, keywords: "call invite event" },
+      { id: "new", label: "Create new…", keywords: "add make start" },
+      { id: "search", label: "Search everything", keywords: "find look up" },
+      { id: "settings", label: "Open settings", keywords: "preferences options configure" },
     ],
   },
   {
-    id: "share",
-    label: "Share",
-    commands: [
-      { id: "slack", label: "Post an update", hint: "#team-updates", logo: <SlackLogo />, keywords: "message channel" },
-      { id: "notion", label: "Save as page", hint: "Notion · Meeting notes", logo: <NotionLogo />, keywords: "doc wiki" },
-    ],
-  },
-  {
-    id: "general",
-    label: "General",
-    commands: [
-      { id: "new-doc", label: "New document", icon: <Glyph d={icons.doc} />, keys: ["N"] },
-      { id: "invite", label: "Invite teammates", icon: <Glyph d={icons.person} />, keys: ["I"] },
-      { id: "upload", label: "Upload files", icon: <Glyph d={icons.upload} />, keys: ["U"] },
-      { id: "theme", label: "Switch to dark mode", icon: <Glyph d={icons.moon} />, keywords: "theme appearance light", keys: ["⇧", "D"] },
-    ],
-  },
-  {
-    id: "go",
+    id: "navigation",
     label: "Go to",
     commands: [
-      { id: "home", label: "Home", icon: <Glyph d={icons.home} />, keys: ["G", "H"] },
-      { id: "inbox", label: "Inbox", icon: <Glyph d={icons.inbox} />, keys: ["G", "I"] },
-      { id: "reports", label: "Reports", icon: <Glyph d={icons.chart} />, keys: ["G", "R"] },
-      { id: "settings", label: "Settings", icon: <Glyph d={icons.gear} />, keys: ["G", "S"] },
-      { id: "help", label: "Help & feedback", icon: <Glyph d={icons.help} />, keys: ["?"] },
+      { id: "go-home", label: "Home", keys: ["G", "H"] },
+      { id: "go-inbox", label: "Inbox", keys: ["G", "I"] },
+      { id: "go-activity", label: "Activity", keys: ["G", "A"] },
+    ],
+  },
+  {
+    id: "help",
+    label: "Help",
+    commands: [
+      { id: "shortcuts", label: "Keyboard shortcuts", keys: ["?"] },
+      { id: "docs", label: "Documentation", keywords: "help guide manual" },
     ],
   },
 ];
 
-/** Lowercase and without accents, so "munchen" finds "München" */
-const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-/** First whole letter or digit – no half emoji */
-const initial = (s: string) => (s.match(/[\p{L}\p{N}]/u)?.[0] ?? "").toUpperCase();
+type Hit = { command: Command; group: CommandGroup; score: number; quick?: number };
 
-/** The typed text, bold where it matches */
-function Highlight({ text, query }: { text: string; query: string }) {
-  const folded = fold(text);
-  const needle = fold(query);
-  // Only mark when folding kept every character in place – otherwise the mark would land on the wrong letters
-  const i = needle && folded.length === text.length ? folded.indexOf(needle) : -1;
-  if (i < 0) return <>{text}</>;
+function score(command: Command, words: string[]): number {
+  if (words.length === 0) return 1;
+  const label = command.label.toLowerCase();
+  const rest = `${command.hint ?? ""} ${command.keywords ?? ""}`.toLowerCase();
+  let total = 0;
+  for (const w of words) {
+    const at = label.indexOf(w);
+    if (at === 0) total += 4;
+    else if (at > 0) total += /[\s\-_/:.]/.test(label[at - 1]) ? 3 : 2;
+    else if (rest.includes(w)) total += 1;
+    else return 0;
+  }
+  return total;
+}
+
+/** Bolds the parts of the label that match the typed words. */
+function Highlight({ text, words }: { text: string; words: string[] }) {
+  if (words.length === 0) return <>{text}</>;
+  const lower = text.toLowerCase();
+  const marks = new Array<boolean>(text.length).fill(false);
+  for (const w of words) {
+    const at = lower.indexOf(w);
+    if (at >= 0) for (let i = at; i < at + w.length; i++) marks[i] = true;
+  }
+  const parts: { text: string; on: boolean }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const last = parts[parts.length - 1];
+    if (last && last.on === marks[i]) last.text += text[i];
+    else parts.push({ text: text[i], on: marks[i] });
+  }
   return (
     <>
-      {text.slice(0, i)}
-      <mark>{text.slice(i, i + needle.length)}</mark>
-      {text.slice(i + needle.length)}
+      {parts.map((p, i) =>
+        p.on ? (
+          <mark key={i} className="ar-cmd__match">
+            {p.text}
+          </mark>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
     </>
   );
 }
 
-/** A command with a key of its own, so duplicate or odd ids never collide */
-type Row = Command & { key: string; n: number };
-
-/** A broken image logo falls back to the command's first letter */
-const onBroken = (e: SyntheticEvent<HTMLElement>) => {
-  e.currentTarget.dataset.broken = "";
-};
-
-type ItemProps = {
-  cmd: Row;
-  domId: string;
-  selected: boolean;
-  ran: boolean;
-  mod: string;
-  q: string;
-  on: { current: { move: (cmd: Row) => void; run: (cmd: Row) => void } };
-};
-
-/** One row – memoized, so moving the highlight through thousands of commands only redraws two rows */
-const Item = memo(function Item({ cmd, domId, selected, ran, mod, q, on }: ItemProps) {
-  const keys = cmd.n ? [mod, String(cmd.n)] : cmd.keys;
-  return (
-    <button
-      id={domId}
-      data-key={cmd.key}
-      type="button"
-      role="option"
-      aria-selected={selected}
-      data-ran={ran || undefined}
-      className="ui-cm__item"
-      tabIndex={-1}
-      onMouseMove={() => on.current.move(cmd)}
-      onClick={() => on.current.run(cmd)}
-    >
-      {cmd.logo ? (
-        <span className="ui-cm__logo" data-letter={initial(cmd.label)} onErrorCapture={onBroken}>
-          {cmd.logo}
-        </span>
-      ) : (
-        <span className="ui-cm__icon" data-letter={initial(cmd.label)} onErrorCapture={onBroken}>
-          {cmd.icon}
-        </span>
-      )}
-      <span className="ui-cm__text">
-        <span className="ui-cm__name" dir="auto" title={cmd.label}>
-          <Highlight text={cmd.label} query={q} />
-        </span>
-        {cmd.hint && (
-          <span className="ui-cm__hint" dir="auto" title={cmd.hint}>
-            <Highlight text={cmd.hint} query={q} />
-          </span>
-        )}
-      </span>
-      {keys && (
-        <span className="ui-cm__keys" aria-hidden="true">
-          {keys.map((k, i) => (
-            <kbd key={i}>{k}</kbd>
-          ))}
-        </span>
-      )}
-    </button>
-  );
-});
-
-const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const isMac = () => typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 export function CommandMenu({
   groups = defaultGroups,
   placeholder = "Type a command or search…",
   onRun,
   onClose,
-  autoFocus,
+  autoFocus = false,
   className,
 }: CommandMenuProps) {
-  const id = "ui-cm" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const input = useRef<HTMLInputElement>(null);
+  const uid = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const innerRef = useRef<HTMLDivElement>(null);
-  const [listHeight, setListHeight] = useState(0);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState<string | null>(null);
-  const [ran, setRan] = useState<{ id: string; label: string } | null>(null);
-  const [pill, setPill] = useState<{ y: number; h: number } | null>(null);
-  const mod = isMac() ? "⌘" : "Ctrl";
-
-  // Every row gets a key of its own and a search text, once per groups – missing labels or commands from an API never crash
-  const all = useMemo(
-    () =>
-      (groups ?? []).filter(Boolean).map((g, gi) => ({
-        key: `g${gi}`,
-        id: g.id,
-        label: String(g.label ?? ""),
-        commands: (Array.isArray(g.commands) ? g.commands : []).filter(Boolean).map((c, ci) => {
-          const label = String(c.label ?? "");
-          const hint = c.hint == null || c.hint === "" ? undefined : String(c.hint);
-          const row: Row = { ...c, label, hint, key: `${gi}-${ci}`, n: 0 };
-          return { row, text: fold(`${label} ${hint ?? ""} ${c.keywords ?? ""}`) };
-        }),
-      })),
-    [groups],
-  );
-  const q = query.trim();
-  const shown = useMemo(() => {
-    const needle = fold(q);
-    const result = all
-      .map((g) => ({
-        ...g,
-        commands: g.commands
-          .filter((c) => !needle || c.text.includes(needle))
-          // ⌘1–⌘5 go to the first five suggestions shown – none beyond, since ⌘6 does nothing
-          .map((c, i) => (g.id === "suggestions" && i < 5 ? { ...c.row, n: i + 1 } : c.row)),
-      }))
-      .filter((g) => g.commands.length);
-    // With text typed, the first row always offers to ask the assistant about it
-    if (needle) result.unshift({ key: "ask", id: "ask-about", label: "Assistant", commands: [{ key: "ask", n: 0, id: "ask-about", label: `Ask assistant about “${q}”`, logo: <SparkTile /> }] });
-    return result;
-  }, [all, q]);
-  const order = useMemo(() => shown.flatMap((g) => g.commands), [shown]);
-  const suggestions = order.filter((c) => c.n);
-  const current = order.find((c) => c.key === active) ?? order[0];
-
-  // Keyboard moves keep the active row in view; the mouse never scrolls the list
-  const byKeyboard = useRef(false);
-
-  // The highlight glides to the active row
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const row = list?.querySelector<HTMLElement>(`[data-key="${current?.key}"]`);
-    if (!list || !row) return setPill(null);
-    setPill({ y: row.offsetTop, h: row.offsetHeight });
-    if (!byKeyboard.current) return;
-    byKeyboard.current = false;
-    // Scroll only the list (never the page), keeping a little room and the group title above the first row in view
-    const pad = 8;
-    const label = row.previousElementSibling?.classList.contains("ui-cm__label") ? (row.previousElementSibling as HTMLElement).offsetHeight : 0;
-    const top = row.offsetTop - pad - label;
-    const bottom = row.offsetTop + row.offsetHeight + pad;
-    if (top < list.scrollTop) list.scrollTop = top;
-    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
-  }, [current?.key, order.length]);
-
-  // The list's height follows its rows (up to its max height), so searching makes the menu glide smaller, not jump
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const inner = innerRef.current;
-    if (!list || !inner) return;
-    const measure = () => {
-      const style = getComputedStyle(list);
-      const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      const max = parseFloat(style.maxHeight) || Infinity;
-      setListHeight(Math.min(inner.offsetHeight + pad, max));
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(inner);
-    return () => ro.disconnect();
-  }, []);
-
-  // ⌘K / Ctrl K focuses the field from anywhere
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        input.current?.focus();
-        input.current?.select();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  const [active, setActive] = useState(0);
+  const [mac, setMac] = useState(true);
+  useEffect(() => setMac(isMac()), []);
 
   useEffect(() => {
-    if (autoFocus) input.current?.focus();
+    if (autoFocus) inputRef.current?.focus();
   }, [autoFocus]);
 
-  // A short confirmation in the tray after running a command
+  const words = useMemo(
+    () =>
+      query
+        .trim()
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean),
+    [query],
+  );
+
+  const sections = useMemo(() => {
+    const out: { group: CommandGroup; hits: Hit[] }[] = [];
+    groups.forEach((group, gi) => {
+      let hits: Hit[] = group.commands
+        .map((command) => ({ command, group, score: score(command, words) }))
+        .filter((h) => h.score > 0);
+      if (words.length > 0) hits = hits.sort((a, b) => b.score - a.score);
+      else if (gi === 0) hits = hits.map((h, i) => (i < 5 ? { ...h, quick: i + 1 } : h));
+      if (hits.length > 0) out.push({ group, hits });
+    });
+    return out;
+  }, [groups, words]);
+
+  const flat = useMemo(() => sections.flatMap((s) => s.hits), [sections]);
+  const askable = query.trim().length > 0;
+  const count = flat.length + (askable ? 1 : 0);
+  const current = count === 0 ? -1 : Math.min(active, count - 1);
+  const optionId = (i: number) => `${uid}-opt-${i}`;
+
   useEffect(() => {
-    if (!ran) return;
-    const t = window.setTimeout(() => setRan(null), 1800);
-    return () => window.clearTimeout(t);
-  }, [ran]);
+    setActive(0);
+  }, [query]);
 
-  const run = (cmd: Row) => {
-    setActive(cmd.key);
-    setRan({ id: cmd.key, label: cmd.key === "ask" ? `Asked the assistant about “${q}”` : cmd.label });
-    if (cmd.key === "ask") onRun?.("ask", q);
-    else onRun?.(cmd.id);
-  };
+  useEffect(() => {
+    if (current < 0) return;
+    const el = listRef.current?.querySelector<HTMLElement>(`#${CSS.escape(optionId(current))}`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [current]);
 
-  // The rows call the latest handlers through a ref, so they don't redraw when the handlers change
-  const on = useRef({ move: (_: Row) => {}, run: (_: Row) => {} });
-  on.current = {
-    move: (cmd) => {
-      if (cmd.key !== current?.key) setActive(cmd.key);
-    },
-    run: (cmd) => {
-      run(cmd);
-      input.current?.focus({ preventScroll: true });
-    },
-  };
-
-  const move = (step: number) => {
-    if (!order.length || !current) return;
-    byKeyboard.current = true;
-    const i = order.findIndex((c) => c.key === current.key);
-    setActive(order[(i + step + order.length) % order.length].key);
+  const runAt = (i: number) => {
+    if (i < 0) return;
+    if (i < flat.length) onRun?.(flat[i].command.id);
+    else if (askable) onRun?.("ask", query.trim());
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      move(e.key === "ArrowDown" ? 1 : -1);
-    } else if (e.key === "Enter" && current) {
-      e.preventDefault();
-      run(current);
-    } else if (e.key === "Tab" && shown.length > 1) {
-      // Tab jumps to the first row of the next section, Shift Tab to the previous one
-      e.preventDefault();
-      const g = shown.findIndex((group) => group.commands.some((c) => c.key === current?.key));
-      const next = e.shiftKey ? (g <= 0 ? shown.length - 1 : g - 1) : (g + 1) % shown.length;
-      byKeyboard.current = true;
-      setActive(shown[next].commands[0].key);
-    } else if (e.key === "Escape") {
-      if (query) setQuery("");
-      else onClose?.();
-    } else if ((e.metaKey || e.ctrlKey) && /^[1-5]$/.test(e.key)) {
-      const cmd = suggestions[Number(e.key) - 1];
-      if (cmd) {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && /^[1-5]$/.test(e.key) && words.length === 0) {
+      const i = flat.findIndex((h) => h.quick === Number(e.key));
+      if (i >= 0) {
         e.preventDefault();
-        run(cmd);
+        runAt(i);
       }
+      return;
+    }
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        if (count) setActive((current + 1) % count);
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        if (count) setActive((current - 1 + count) % count);
+        break;
+      case "Home":
+        if (count && !e.shiftKey) {
+          e.preventDefault();
+          setActive(0);
+        }
+        break;
+      case "End":
+        if (count && !e.shiftKey) {
+          e.preventDefault();
+          setActive(count - 1);
+        }
+        break;
+      case "Enter":
+        e.preventDefault();
+        runAt(current);
+        break;
+      case "Escape":
+        if (query) {
+          e.preventDefault();
+          e.stopPropagation();
+          setQuery("");
+        } else if (onClose) {
+          e.preventDefault();
+          onClose();
+        }
+        break;
     }
   };
 
+  let index = -1;
+  const modKey = mac ? "⌘" : "Ctrl+";
+
   return (
-    <div className={["ui-cm", className].filter(Boolean).join(" ")}>
-      {/* React 19 hoists this into <head> once, no matter how many instances render */}
-      <style href="ui-command-menu" precedence="default">
+    <>
+      <style href="ar-command-menu" precedence="default">
         {css}
       </style>
-
-      <div className="ui-cm__card">
-        <label className="ui-cm__search">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
+      <div className={["ar-cmd", className].filter(Boolean).join(" ")}>
+        <div className="ar-cmd__field">
+          <svg className="ar-cmd__glass" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+            <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
+            <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
           </svg>
           <input
-            ref={input}
-            value={query}
-            dir="auto"
-            placeholder={placeholder}
-            aria-label="Command"
+            ref={inputRef}
+            className="ar-cmd__input"
+            type="text"
             role="combobox"
             aria-expanded="true"
-            aria-controls={`${id}-list`}
-            aria-activedescendant={current ? `${id}-${current.key}` : undefined}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setActive(null);
-            }}
+            aria-controls={`${uid}-list`}
+            aria-autocomplete="list"
+            aria-activedescendant={current >= 0 ? optionId(current) : undefined}
+            aria-label={placeholder}
+            placeholder={placeholder}
+            autoComplete="off"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
           />
-          <span className="ui-cm__enter" aria-hidden="true">
-            <svg viewBox="0 0 24 24">
-              <path d="M19 6v5a3 3 0 0 1-3 3H6m4-4-4 4 4 4" />
-            </svg>
-            Enter
-          </span>
-        </label>
-
-        <div ref={listRef} id={`${id}-list`} className="ui-cm__list" role="listbox" aria-label="Commands" style={listHeight ? { height: listHeight } : undefined}>
-          {pill && <span className="ui-cm__pill" style={{ transform: `translateY(${pill.y}px)`, height: pill.h }} aria-hidden="true" />}
-          <div ref={innerRef} className="ui-cm__inner">
-          {shown.map((group) => (
-            <div key={group.key} role="group" aria-label={group.label} className="ui-cm__group">
-              {group.key !== "ask" && group.label && (
-                <span className="ui-cm__label" dir="auto">
-                  {group.label}
-                </span>
-              )}
-              {group.commands.map((cmd) => (
-                <Item
-                  key={cmd.key}
-                  cmd={cmd}
-                  domId={`${id}-${cmd.key}`}
-                  selected={cmd.key === current?.key}
-                  ran={ran?.id === cmd.key}
-                  mod={mod}
-                  q={q}
-                  on={on}
-                />
-              ))}
+          <kbd className="ar-cmd__esc">Esc</kbd>
+        </div>
+        <div ref={listRef} id={`${uid}-list`} className="ar-cmd__list" role="listbox" aria-label="Commands">
+          {sections.map(({ group, hits }) => (
+            <div key={group.id} role="group" aria-labelledby={`${uid}-g-${group.id}`} className="ar-cmd__group">
+              <div id={`${uid}-g-${group.id}`} className="ar-cmd__heading">
+                {group.label}
+              </div>
+              {hits.map((h) => {
+                index += 1;
+                const i = index;
+                const keys = h.quick ? [`${modKey}${h.quick}`] : h.command.keys;
+                return (
+                  <div
+                    key={h.command.id}
+                    id={optionId(i)}
+                    role="option"
+                    aria-selected={i === current}
+                    className="ar-cmd__item"
+                    data-active={i === current ? "" : undefined}
+                    onPointerMove={() => i !== current && setActive(i)}
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => runAt(i)}
+                  >
+                    {h.command.logo != null ? (
+                      <span className="ar-cmd__logo" aria-hidden="true">
+                        {h.command.logo}
+                      </span>
+                    ) : h.command.icon != null ? (
+                      <span className="ar-cmd__icon" aria-hidden="true">
+                        {h.command.icon}
+                      </span>
+                    ) : null}
+                    <span className="ar-cmd__label">
+                      <Highlight text={h.command.label} words={words} />
+                      {h.command.hint && <span className="ar-cmd__hint"> {h.command.hint}</span>}
+                    </span>
+                    {keys && keys.length > 0 && (
+                      <span className="ar-cmd__keys" aria-hidden="true">
+                        {keys.map((k) => (
+                          <kbd key={k}>{k}</kbd>
+                        ))}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ))}
-          </div>
+          {askable && (
+            <div
+              id={optionId(flat.length)}
+              role="option"
+              aria-selected={current === flat.length}
+              className="ar-cmd__item ar-cmd__ask"
+              data-active={current === flat.length ? "" : undefined}
+              onPointerMove={() => current !== flat.length && setActive(flat.length)}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => runAt(flat.length)}
+            >
+              <span className="ar-cmd__icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="16" height="16" focusable="false">
+                  <path d="M8 2l1.4 3.6L13 7l-3.6 1.4L8 12l-1.4-3.6L3 7l3.6-1.4z" fill="currentColor" />
+                </svg>
+              </span>
+              <span className="ar-cmd__label">
+                Ask “{query.trim()}”
+              </span>
+              <span className="ar-cmd__keys" aria-hidden="true">
+                <kbd>↵</kbd>
+              </span>
+            </div>
+          )}
+          {flat.length === 0 && (
+            <p className="ar-cmd__empty" role="status">
+              {askable ? "No matching commands" : "No commands"}
+            </p>
+          )}
         </div>
       </div>
-
-      {/* The tray below the card: a hint, or what just ran */}
-      <footer className="ui-cm__foot" aria-live="polite">
-        {ran ? (
-          <span className="ui-cm__done" key={ran.label}>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="m5 12.5 4.5 4.5L19 7.5" />
-            </svg>
-            <span className="ui-cm__done-text">{ran.label}</span>
-          </span>
-        ) : (
-          <span className="ui-cm__tip">
-            <kbd>Tab</kbd> to jump between sections
-          </span>
-        )}
-        <span className="ui-cm__foot-right">
-          <span className="ui-cm__keys">
-            <kbd>{mod}</kbd>
-            <kbd>K</kbd>
-          </span>
-          to open
-        </span>
-      </footer>
-    </div>
+    </>
   );
 }
 
-/* ---------- Styles ---------- */
-
-const css = /* css */ `
-.ui-cm {
-  --ui-cm-tray: var(--aui-subtle, #f0f0f0);
-  --ui-cm-card: var(--aui-overlay, #ffffff);
-  --ui-cm-line: var(--aui-border, #ececec);
-  --ui-cm-ink: var(--aui-ink, #171717);
-  --ui-cm-text: var(--aui-ink, #404040);
-  --ui-cm-muted: var(--aui-muted, #8f8f8f);
-  --ui-cm-faint: var(--aui-placeholder, #b5b5b5);
-  --ui-cm-active: var(--aui-subtle, #f0f0f1);
-  --ui-cm-tile: #ffffff;
-  --ui-cm-tile-ring: rgba(0, 0, 0, 0.09);
-  --ui-cm-kbd: #ffffff;
-  --ui-cm-mark: color-mix(in srgb, var(--aui-blue, #0190fe) 14%, transparent);
-  --ui-cm-ok: var(--aui-success, #1e8a4f);
-  --ui-cm-accent: var(--aui-blue, #4fb0fe);
-  --ui-cm-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  box-sizing: border-box;
-  container-type: inline-size;
-  display: grid;
-  /* One column that can shrink – a long confirmation never widens the menu */
-  grid-template-columns: minmax(0, 1fr);
-  width: 100%;
-  max-width: 600px;
-  padding: 4px;
-  border-radius: calc(var(--aui-radius-lg, 16px) + 4px);
-  background: var(--ui-cm-tray);
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 13.5px;
-  color: var(--ui-cm-text);
-  -webkit-font-smoothing: antialiased;
+const css = `
+.ar-cmd {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: min(70vh, 520px);
+  border-radius: var(--aui-radius-lg, 6px);
+  background: var(--aui-overlay, #fff);
+  color: var(--aui-ink, #0f1419);
+  font-family: var(--aui-font, system-ui, sans-serif);
+  font-size: 14px;
+  overflow: hidden;
 }
-.ui-cm *, .ui-cm *::before, .ui-cm *::after { box-sizing: border-box; }
-:where(.ui-cm) button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
-:where(.ui-cm) svg { display: block; flex: none; }
-
-/* The white card: search and results */
-.ui-cm__card { overflow: hidden; border-radius: var(--aui-radius-lg, 16px); background: var(--ui-cm-card); box-shadow: var(--aui-shadow-popover, 0 0 0 1px var(--ui-cm-line), 0 1px 2px rgba(0, 0, 0, 0.04)); }
-.ui-cm__search { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 16px; border-bottom: 1px solid var(--ui-cm-line); cursor: text; }
-.ui-cm__search > svg { width: 18px; height: 18px; fill: none; stroke: var(--ui-cm-muted); stroke-width: 1.8; stroke-linecap: round; }
-.ui-cm__search input { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; font: inherit; font-size: 15px; color: var(--ui-cm-ink); outline: none; }
-.ui-cm__search input::placeholder { color: var(--ui-cm-faint); }
-.ui-cm__search input:focus-visible { outline: none; }
-.ui-cm__enter { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ui-cm-faint); }
-.ui-cm__enter svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-
-.ui-cm__list { position: relative; max-height: 340px; padding: 4px 6px 8px; overflow-y: auto; scrollbar-width: thin; transition: height 320ms var(--ui-cm-ease); }
-.ui-cm__group { display: flex; flex-direction: column; }
-.ui-cm__label { padding: 10px 10px 4px; overflow-wrap: anywhere; font-size: 12px; font-weight: 500; color: var(--ui-cm-faint); }
-.ui-cm__pill {
-  position: absolute;
-  top: 0;
-  left: 6px;
-  right: 6px;
-  border-radius: calc(var(--aui-radius-sm, 7px) + 3px);
-  background: var(--ui-cm-active);
-  transition: transform 220ms var(--ui-cm-ease), height 220ms var(--ui-cm-ease);
-}
-.ui-cm__item { position: relative; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 10px; border-radius: calc(var(--aui-radius-sm, 7px) + 3px); text-align: start; }
-.ui-cm__logo {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: var(--ui-cm-tile);
-  box-shadow: inset 0 0 0 1px var(--ui-cm-tile-ring);
-  color: var(--ui-cm-ink);
-}
-.ui-cm__logo svg { width: 14px; height: 14px; }
-/* Image logos fit the tile; a broken one shows the command's first letter instead */
-.ui-cm__logo, .ui-cm__icon { overflow: hidden; }
-.ui-cm__logo img { width: 14px; height: 14px; object-fit: contain; }
-.ui-cm__icon img { width: 17px; height: 17px; object-fit: contain; }
-.ui-cm__logo[data-broken] > *, .ui-cm__icon[data-broken] > * { display: none; }
-.ui-cm__logo[data-broken]::after, .ui-cm__icon[data-broken]::after { content: attr(data-letter); font-size: 11px; font-weight: 600; line-height: 1; color: var(--ui-cm-text); }
-.ui-cm__icon { display: grid; place-items: center; flex: none; width: 26px; height: 26px; color: var(--ui-cm-muted); }
-.ui-cm__glyph { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.ui-cm__item[aria-selected="true"] .ui-cm__icon { color: var(--ui-cm-ink); }
-.ui-cm__text { display: flex; flex: 1; align-items: baseline; gap: 8px; min-width: 0; }
-.ui-cm__name { overflow: hidden; color: var(--ui-cm-ink); white-space: nowrap; text-overflow: ellipsis; }
-.ui-cm__hint { overflow: hidden; color: var(--ui-cm-muted); white-space: nowrap; text-overflow: ellipsis; }
-.ui-cm mark { border-radius: 3px; background: var(--ui-cm-mark); color: inherit; }
-.ui-cm__keys { display: inline-flex; flex: none; gap: 3px; opacity: 0.85; }
-.ui-cm kbd {
+.ar-cmd__field { display: flex; align-items: center; gap: 8px; padding: 0 14px; border-bottom: 1px solid var(--aui-border, #e2e6eb); }
+.ar-cmd__glass { flex: none; color: var(--aui-muted, #52606d); }
+.ar-cmd__input { flex: 1; min-width: 0; height: 48px; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: 15px; }
+.ar-cmd__input::placeholder { color: var(--aui-placeholder, #7b8794); }
+.ar-cmd__esc, .ar-cmd__keys kbd {
   display: inline-grid;
   place-items: center;
   min-width: 20px;
   height: 20px;
   padding: 0 5px;
-  border-radius: calc(var(--aui-radius-sm, 7px) - 2px);
-  background: var(--ui-cm-kbd);
-  box-shadow: inset 0 0 0 1px var(--ui-cm-line), 0 1px 0 var(--ui-cm-line);
-  font-family: inherit;
+  border-radius: var(--aui-radius-sm, 3px);
+  border: 1px solid var(--aui-border, #e2e6eb);
+  background: var(--aui-subtle, #f4f6f8);
+  color: var(--aui-muted, #52606d);
+  font-family: var(--aui-font, system-ui, sans-serif);
   font-size: 11px;
-  font-weight: 500;
-  color: var(--ui-cm-muted);
+  line-height: 1;
 }
-.ui-cm__item[aria-selected="true"] .ui-cm__keys { opacity: 1; }
-/* A short flash on the row that just ran */
-.ui-cm__item[data-ran] { animation: ui-cm-ran 600ms var(--ui-cm-ease); }
-@keyframes ui-cm-ran { 30% { transform: scale(0.985); } }
-
-/* The tray below the card */
-.ui-cm__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 38px; padding: 0 12px; font-size: 12.5px; color: var(--ui-cm-muted); }
-.ui-cm__foot > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
-.ui-cm__done-text { overflow: hidden; text-overflow: ellipsis; }
-.ui-cm__foot-right { flex: none; }
-.ui-cm__foot .ui-cm__keys { opacity: 1; }
-.ui-cm__done { color: var(--ui-cm-ink); animation: ui-cm-in 260ms var(--ui-cm-ease); }
-.ui-cm__done svg { width: 14px; height: 14px; fill: none; stroke: var(--ui-cm-ok); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-@keyframes ui-cm-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
-
-/* Narrow (phones): no shortcut keys or hints – there's no keyboard to use them with */
-@container (max-width: 480px) {
-  .ui-cm__item .ui-cm__keys, .ui-cm__foot > .ui-cm__foot-right, .ui-cm__foot > .ui-cm__tip, .ui-cm__enter, .ui-cm__hint { display: none; }
-  .ui-cm__item { height: 44px; }
-  .ui-cm__list { max-height: 360px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-cm *, .ui-cm *::before, .ui-cm *::after { animation: none !important; transition: none !important; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-cm {
-  --ui-cm-tray: var(--aui-subtle, #111113);
-  --ui-cm-card: var(--aui-overlay, #19191b);
-  --ui-cm-line: var(--aui-border, #2a2a2e);
-  --ui-cm-ink: var(--aui-ink, #ededed);
-  --ui-cm-text: var(--aui-ink, #c8c8cc);
-  --ui-cm-muted: var(--aui-muted, #8b8b92);
-  --ui-cm-faint: var(--aui-placeholder, #5c5c63);
-  --ui-cm-active: var(--aui-subtle, #26262a);
-  --ui-cm-tile: #26262a;
-  --ui-cm-tile-ring: rgba(255, 255, 255, 0.1);
-  --ui-cm-kbd: #232326;
-  --ui-cm-mark: color-mix(in srgb, var(--aui-blue, #4fb0fe) 24%, transparent);
-  --ui-cm-ok: var(--aui-green, #5fc88a);
-  --ui-cm-accent: var(--aui-blue, #4fb0fe);
-}
+.ar-cmd__list { overflow-y: auto; padding: 6px; overscroll-behavior: contain; }
+.ar-cmd__group + .ar-cmd__group { margin-top: 6px; }
+.ar-cmd__heading { padding: 6px 8px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--aui-muted, #52606d); }
+.ar-cmd__item { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 8px; border-radius: var(--aui-radius, 4px); cursor: pointer; user-select: none; }
+.ar-cmd__item[data-active] { background: var(--aui-subtle, #f4f6f8); }
+.ar-cmd__icon { flex: none; display: inline-flex; width: 16px; height: 16px; color: var(--aui-muted, #52606d); }
+.ar-cmd__icon > svg { width: 16px; height: 16px; }
+.ar-cmd__logo { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: var(--aui-radius-sm, 3px); background: #fff; box-shadow: 0 0 0 1px var(--aui-border, #e2e6eb); }
+.ar-cmd__logo > svg, .ar-cmd__logo > img { width: 14px; height: 14px; }
+.ar-cmd__label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-cmd__hint { color: var(--aui-muted, #52606d); }
+.ar-cmd__match { background: none; color: inherit; font-weight: 650; }
+.ar-cmd__keys { display: inline-flex; gap: 4px; flex: none; }
+.ar-cmd__ask .ar-cmd__icon { color: var(--aui-purple, #6d4ab8); }
+.ar-cmd__empty { margin: 0; padding: 16px 8px; color: var(--aui-muted, #52606d); font-size: 13px; text-align: center; }
 `;

@@ -209,7 +209,7 @@ export type TimelineEntry = {
   event: string;
 };
 
-/** Mirrors affectUI's TraceSpan so the Trace tab can hand it over unchanged. */
+/** Mirrors TraceWaterfall's TraceSpan so the Trace tab can hand it over unchanged. */
 export type TraceNode = {
   id: string;
   name: string;

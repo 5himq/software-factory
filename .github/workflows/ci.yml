@@ -180,8 +180,8 @@ jobs:
       - name: Set up workspace
         uses: ./.github/actions/setup-workspace
 
-      # The affectUI key is never used in CI. The Pro components are committed.
-      - name: Check Pro notices
+      # Fails if affectUI Pro code comes back: the repository is Apache-2.0 (plus MIT affectUI items).
+      - name: Check for affectUI Pro code
         shell: bash
         run: bun run ui:check
 

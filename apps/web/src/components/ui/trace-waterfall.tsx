@@ -1,25 +1,21 @@
 "use client";
 
 /*
- * affectUI Pro – licensed under https://www.affectui.com/license, not under this project's open-source license. Don't copy it out of this project.
+ * TraceWaterfall: a run's span tree (agents, sub-agents, model calls, tool calls) on a shared
+ * time axis, one row per span, with a details panel for the picked span. Written for Agentrail;
+ * Apache-2.0 like the rest of the repo.
+ *
+ * Rows follow the ARIA treegrid-like tree pattern with a roving focus: Up/Down move, Right opens
+ * a folded span (or steps into it), Left folds it (or steps out), Enter or a click opens its
+ * details. A running span's bar grows with the clock: `now` when given, otherwise the component
+ * ticks from `startedAt` while anything still runs. The slowest finished model or tool call is
+ * marked so the bottleneck is visible at a glance.
  */
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
-/*
- * Trace Waterfall – where the time and the money of an agent run go, in a single self-contained file.
- * Like the performance panel of an APM tool, but for agents: on the left the run as a tree of spans – the agent,
- * its LLM calls, tool calls and sub-agents – and on the right a timeline where every span is a bar that starts
- * when it started and is as long as it took. A white card on a soft gray tray, the whole run in numbers on top.
- *   · bars are tinted by kind: agents a quiet slate, LLM calls violet, tool calls teal, errors red
- *   · a running span grows live with a soft shimmer at its leading edge, and a "now" line moves across
- *   · when the run outgrows the timeline, the axis rescales smoothly – ticks glide and fade, bars follow
- *   · every row shows how long it took and, where it costs something, what it cost; the slowest call is marked
- *   · fold a span and its rows close up – their bars collapse into the parent bar as small marks
- *   · click a row (or press Enter) for a small window with its input, output, tokens, cost and error
- * Narrow containers stack the name above its bar. The styles are injected below, so no extra files are needed.
- */
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 export type TraceSpanKind = "agent" | "subagent" | "llm" | "tool";
+
 export type TraceSpanStatus = "running" | "done" | "failed";
 
 export type TraceSpan = {
@@ -27,33 +23,33 @@ export type TraceSpan = {
   name: string;
   kind: TraceSpanKind;
   status: TraceSpanStatus;
-  /** When it started, in ms from the start of the run */
+  /** Start, in ms from the start of the run */
   start: number;
-  /** When it ended, in ms from the start of the run – leave it out while it runs */
+  /** End, in ms from the start of the run; absent while running */
   end?: number;
-  /** A few muted words after the name – the model, the query, the target */
+  /** Muted words after the name: the model, the query, the target */
   detail?: string;
-  /** A small mark, e.g. the model maker's or the tool's logo – defaults to a swatch in the kind's color */
+  /** Small mark; defaults to a swatch in the kind's color */
   icon?: ReactNode;
-  /** The model of an LLM call or an agent – shown in the details */
+  /** Model of an LLM call or an agent, shown in the details */
   model?: string;
   tokensIn?: number;
   tokensOut?: number;
-  /** Its own cost – an agent's children are added on top */
+  /** Its own cost; children add to an agent's total */
   cost?: number;
-  /** What went in and what came out – a short preview, shown in the details */
+  /** Short previews of what went in and came out */
   input?: string;
   output?: string;
-  /** What went wrong – shown in the details of a failed span */
+  /** What went wrong, for a failed span */
   error?: string;
   children?: TraceSpan[];
 };
 
 export type TraceWaterfallProps = {
   root: TraceSpan;
-  /** The clock, in ms from the start of the run – e.g. a faster one for a demo */
+  /** The clock, in ms from the start of the run */
   now?: number;
-  /** When the run started (epoch ms) – without `now`, the component keeps its own clock from here while it runs */
+  /** Run start (epoch ms); without `now` the component keeps time from here while running */
   startedAt?: number;
   /** Controlled ids of folded spans */
   collapsed?: string[];
@@ -63,1040 +59,408 @@ export type TraceWaterfallProps = {
   openId?: string | null;
   defaultOpenId?: string | null;
   onOpenChange?: (id: string | null, span?: TraceSpan) => void;
-  /** Marks the slowest finished LLM or tool call (default true) */
+  /** Mark the slowest finished LLM or tool call (default true) */
   markSlowest?: boolean;
-  /** The shortest time the axis shows, in ms (default 10s) */
+  /** Shortest axis, in ms (default 10s) */
   minRange?: number;
-  /** Formats every cost – defaults to dollars, e.g. "$0.042" */
+  /** Formats costs; defaults to dollars */
   formatCost?: (amount: number) => string;
   title?: string;
   className?: string;
 };
 
-/* ---------- Helpers ---------- */
+const dollars = (n: number) => `$${n === 0 ? "0" : n < 0.01 ? n.toFixed(4) : n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
 
-const KIND: Record<TraceSpanKind, string> = { agent: "Agent run", subagent: "Sub-agent", llm: "LLM call", tool: "Tool call" };
-const STATUS: Record<TraceSpanStatus, string> = { running: "Running", done: "Done", failed: "Failed" };
-const SEC = 1000;
-/** Ranges the axis snaps to, and the steps between its ticks */
-const RANGES = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 450, 600, 900, 1200, 1800, 2700, 3600, 5400, 7200].map((s) => s * SEC);
-const STEPS = [1, 2, 3, 5, 10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600].map((s) => s * SEC);
-/** Motion: the axis rescale, rows that leave, and the beat between rows that come or go together */
-const RESCALE = 720;
-const EXIT = 280;
-const STAGGER = 36;
+function ms(d: number): string {
+  if (d < 1000) return `${Math.round(d)}ms`;
+  if (d < 60_000) return `${(d / 1000).toFixed(d < 10_000 ? 1 : 0)}s`;
+  const m = Math.floor(d / 60_000);
+  return `${m}m ${Math.round((d % 60_000) / 1000)}s`;
+}
 
-const dollars = (n: number) => (n === 0 ? "$0" : n < 0.001 ? "<$0.001" : n < 0.01 ? `$${n.toFixed(3)}` : n < 10 ? `$${n.toFixed(2)}` : `$${Math.round(n).toLocaleString("en-US")}`);
-const took = (ms: number) => {
-  if (ms < SEC) return `${Math.max(0, Math.round(ms))}ms`;
-  if (ms < 10 * SEC) return `${(ms / SEC).toFixed(1)}s`;
-  const s = Math.round(ms / SEC);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  // Long runs: hours, then days – never "195m 03s"
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${Math.floor(h / 24)}d ${h % 24}h`;
-};
-const tickLabel = (v: number) => {
-  const s = Math.round(v / SEC);
-  if (s < 60) return `${s}s`;
-  if (s >= 3600) return s % 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${s / 3600}h`;
-  return s % 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s / 60}m`;
-};
-const tokens = (n: number) =>
-  n < 1000 ? String(Math.round(n)) : n < 100_000 ? `${(n / 1000).toFixed(1)}k` : n < 999_500 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`;
-const count = (n: number) => n.toLocaleString("en-US");
-const walk = (s: TraceSpan): TraceSpan[] => [s, ...(s.children ?? []).flatMap(walk)];
-const costOf = (s: TraceSpan): number => (s.cost ?? 0) + (s.children ?? []).reduce((sum, c) => sum + costOf(c), 0);
-const tokensOf = (s: TraceSpan): [number, number] =>
-  (s.children ?? []).reduce<[number, number]>(
-    (sum, c) => {
-      const [i, o] = tokensOf(c);
-      return [sum[0] + i, sum[1] + o];
-    },
-    [s.tokensIn ?? 0, s.tokensOut ?? 0],
-  );
-const reduced = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const ease = (p: number) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const tokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
 
-type Row = { span: TraceSpan; depth: number; parentId?: string; hidden: boolean; leaving?: number };
+type Row = { span: TraceSpan; depth: number; parent: string | null };
 
-/* ---------- Icons ---------- */
+function walk(span: TraceSpan, fn: (s: TraceSpan) => void) {
+  fn(span);
+  for (const c of span.children ?? []) walk(c, fn);
+}
 
-const Spark = () => (
-  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-    <path d="M7 1.2c.4 2.9 1.9 4.4 4.8 4.8-2.9.4-4.4 1.9-4.8 4.8C6.6 7.9 5.1 6.4 2.2 6 5.1 5.6 6.6 4.1 7 1.2Z" fill="currentColor" />
-    <circle cx="11.6" cy="11.4" r="1.1" fill="currentColor" opacity="0.55" />
-  </svg>
-);
-/* Chevron, warning and cancel: Hugeicons Free (MIT, © Hugeicons, hugeicons.com); the loader is a plain arc */
-const Chevron = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M18 9.00005C18 9.00005 13.5811 15 12 15C10.4188 15 6 9 6 9" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-  </svg>
-);
-const Warning = () => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M13.9248 21H10.0752C5.44476 21 3.12955 21 2.27636 19.4939C1.42317 17.9879 2.60736 15.9914 4.97574 11.9985L6.90057 8.75333C9.17559 4.91778 10.3131 3 12 3C13.6869 3 14.8244 4.91777 17.0994 8.75332L19.0243 11.9985C21.3926 15.9914 22.5768 17.9879 21.7236 19.4939C20.8704 21 18.5552 21 13.9248 21Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
-    <path d="M12 9V13" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" />
-    <path d="M12 16.8V17" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.6" />
-  </svg>
-);
-const Spinner = () => (
-  <svg className="ui-trw__spin" width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <circle cx="12" cy="12" r="8.5" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2.5" />
-    <path d="M12 3.5A8.5 8.5 0 0 1 20.5 12" stroke="currentColor" strokeLinecap="round" strokeWidth="2.5" />
-  </svg>
-);
-const Cancel = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M19 5L5 19M5 5L19 19" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-  </svg>
-);
+function findSpan(span: TraceSpan, id: string): TraceSpan | null {
+  if (span.id === id) return span;
+  for (const c of span.children ?? []) {
+    const hit = findSpan(c, id);
+    if (hit) return hit;
+  }
+  return null;
+}
 
-/* ---------- One row – memoized, so a live trace re-renders only the rows whose clock runs ---------- */
+function totals(span: TraceSpan): { cost: number; tin: number; tout: number } {
+  let cost = 0;
+  let tin = 0;
+  let tout = 0;
+  walk(span, (s) => {
+    cost += s.cost ?? 0;
+    tin += s.tokensIn ?? 0;
+    tout += s.tokensOut ?? 0;
+  });
+  return { cost, tin, tout };
+}
 
-type RowHandlers = {
-  click: (id: string) => void;
-  fold: (id: string) => void;
-  focus: (id: string) => void;
-  key: (e: KeyboardEvent<HTMLDivElement>, id: string) => void;
-  el: (id: string, el: HTMLDivElement | null) => void;
-};
-type RowProps = {
-  span: TraceSpan;
-  depth: number;
-  hidden: boolean;
-  /** Set while the row closes up – the delay before it goes */
-  leaving?: number;
-  folded: boolean;
-  open: boolean;
-  focusable: boolean;
-  slowest: boolean;
-  /** The clock – only passed to rows that run or hold something running, so the others skip the re-render */
-  now?: number;
-  range: number;
-  trackW: number;
-  delay: number;
-  formatCost: (amount: number) => string;
-  on: { current: RowHandlers | null };
-};
-
-/** A child's mark on its parent's bar – memoized too: a live root holds one for every span below it */
-const Mark = memo(function Mark({ kind, status, start, dur }: { kind: TraceSpanKind; status: TraceSpanStatus; start: number; dur: number }) {
-  return <span className="ui-trw__mark" data-kind={kind} data-status={status} style={{ "--s": start, "--d": dur } as CSSProperties} aria-hidden="true" />;
-});
-
-const SpanRow = memo(function SpanRow({ span: s, depth, hidden, leaving: leaveDelay, folded: isFolded, open, focusable, slowest: isSlowest, now, range, trackW, delay, formatCost, on }: RowProps) {
-  const kids = s.children ?? [];
-  const leaving = leaveDelay !== undefined;
-  const endOf = (x: TraceSpan) => x.end ?? (x.status === "running" ? Math.max(now ?? x.start, x.start) : x.start);
-  const durOf = (x: TraceSpan) => Math.max(0, endOf(x) - x.start);
-  const dur = durOf(s);
-  const cost = kids.length ? costOf(s) : s.cost;
-  const showCost = cost !== undefined && cost > 0 && (s.kind !== "tool" || s.cost !== undefined);
-  const label = `${took(dur)}${showCost ? ` · ${formatCost(cost!)}` : ""}`;
-  // Where the duration goes: after the bar, inside its end, or before it – whichever fits the track
-  const px = (v: number) => (v / range) * trackW;
-  const need = label.length * 6.4 + (isSlowest ? 58 : 0) + 8;
-  const side = !trackW || px(s.start + dur) + 6 + need <= trackW ? "after" : px(dur) >= need + 10 ? "inside" : px(s.start) >= need + 6 ? "before" : "inside";
-  const hiddenCount = isFolded ? walk(s).length - 1 : 0;
-  const marks = isFolded || kids.length ? walk(s).slice(1).filter((c) => c.kind === "llm" || c.kind === "tool") : [];
-  const vars = { "--s": s.start, "--d": dur } as CSSProperties;
-  return (
-    <div
-      ref={leaving ? undefined : (el) => on.current?.el(s.id, el)}
-      className="ui-trw__row"
-      role="treeitem"
-      aria-level={depth + 1}
-      aria-expanded={kids.length ? !isFolded : undefined}
-      aria-selected={open}
-      aria-hidden={hidden || leaving || undefined}
-      aria-label={`${s.name}, ${KIND[s.kind]}, ${STATUS[s.status]}, ${label}`}
-      tabIndex={focusable ? 0 : -1}
-      data-kind={s.kind}
-      data-status={s.status}
-      data-parent={kids.length ? "" : undefined}
-      data-hidden={hidden ? "" : undefined}
-      data-folded={isFolded ? "" : undefined}
-      data-leaving={leaving ? "" : undefined}
-      data-open={open ? "" : undefined}
-      style={{ animationDelay: `${leaving ? leaveDelay : delay}ms` }}
-      onClick={() => !leaving && on.current?.click(s.id)}
-      onFocus={(e) => e.target === e.currentTarget && on.current?.focus(s.id)}
-      onKeyDown={(e) => on.current?.key(e, s.id)}
-    >
-      <div className="ui-trw__name">
-        {/* Deep trees stop indenting after a few levels, so the name always keeps its room */}
-        {depth > 0 && <span className="ui-trw__guides" style={{ width: `calc(min(${depth}, var(--ui-trw-depth)) * var(--ui-trw-indent))` }} aria-hidden="true" />}
-        <span
-          className="ui-trw__chev"
-          data-leaf={kids.length ? undefined : ""}
-          aria-hidden="true"
-          onClick={(e) => {
-            if (!kids.length || leaving) return;
-            e.stopPropagation();
-            on.current?.fold(s.id);
-          }}
-        >
-          {kids.length > 0 && <Chevron />}
-        </span>
-        <span className="ui-trw__icon" data-logo={s.icon ? "" : undefined}>
-          {s.icon ?? <span className="ui-trw__swatch" />}
-        </span>
-        <span className="ui-trw__label">
-          <span className="ui-trw__title" dir="auto">
-            {s.name}
-          </span>
-          {s.detail && (
-            <span className="ui-trw__detail" dir="auto">
-              {s.detail}
-            </span>
-          )}
-        </span>
-        {hiddenCount > 0 && <span className="ui-trw__more">+{count(hiddenCount)}</span>}
-        {s.status === "running" && !kids.length && (
-          <span className="ui-trw__state" data-status="running">
-            <Spinner />
-          </span>
-        )}
-        {s.status === "failed" && (
-          <span className="ui-trw__state" data-status="failed">
-            <Warning />
-          </span>
-        )}
-        {/* Narrow: the duration sits at the end of the name line */}
-        <span className="ui-trw__meta">
-          {isSlowest && (
-            <span className="ui-trw__slow" title="Slowest">
-              Slowest
-            </span>
-          )}
-          <span className="ui-trw__amount" data-live={s.status === "running" ? "" : undefined}>
-            {took(dur)}
-            {/* The cost steps aside on the narrowest screens – it stays in the details and the totals */}
-            {showCost && <span className="ui-trw__meta-cost"> · {formatCost(cost!)}</span>}
-          </span>
-        </span>
-      </div>
-      <div className="ui-trw__track">
-        <span className="ui-trw__bar" data-bar="" data-kind={s.kind} data-status={s.status} style={{ ...vars, animationDelay: `${delay + 60}ms` }} />
-        {marks.map((m) => (
-          <Mark key={m.id} kind={m.kind} status={m.status} start={m.start} dur={durOf(m)} />
-        ))}
-        <span className="ui-trw__tag" data-side={side} style={vars}>
-          <span className="ui-trw__amount" data-live={s.status === "running" ? "" : undefined}>
-            {label}
-          </span>
-          {isSlowest && <span className="ui-trw__slow">Slowest</span>}
-        </span>
-      </div>
-    </div>
-  );
-});
+const KIND_LABEL: Record<TraceSpanKind, string> = { agent: "Agent", subagent: "Sub-agent", llm: "LLM call", tool: "Tool call" };
 
 export function TraceWaterfall({
   root,
   now: nowProp,
   startedAt,
-  collapsed,
+  collapsed: collapsedProp,
   defaultCollapsed = [],
   onCollapsedChange,
-  openId,
+  openId: openProp,
   defaultOpenId = null,
   onOpenChange,
   markSlowest = true,
-  minRange = 10 * SEC,
+  minRange = 10_000,
   formatCost = dollars,
   title = "Trace",
   className,
 }: TraceWaterfallProps) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const layerRef = useRef<HTMLDivElement>(null);
-  const rowsRef = useRef<HTMLDivElement>(null);
-  const popRef = useRef<HTMLDivElement>(null);
-  const rowEls = useRef(new Map<string, HTMLDivElement>());
+  const uid = useId();
+  const treeRef = useRef<HTMLDivElement>(null);
+  const [ownCollapsed, setOwnCollapsed] = useState(defaultCollapsed);
+  const collapsed = collapsedProp ?? ownCollapsed;
+  const [ownOpen, setOwnOpen] = useState<string | null>(defaultOpenId);
+  const openId = openProp !== undefined ? openProp : ownOpen;
+  const [focusId, setFocusId] = useState<string | null>(null);
 
-  /* ---------- Folding and the open details, controlled or not ---------- */
+  let anyRunning = false;
+  let lastEnd = 0;
+  walk(root, (s) => {
+    if (s.status === "running") anyRunning = true;
+    lastEnd = Math.max(lastEnd, s.end ?? s.start);
+  });
 
-  const [innerCollapsed, setInnerCollapsed] = useState<string[]>(defaultCollapsed);
-  const folded = collapsed ?? innerCollapsed;
-  const toggle = (id: string) => {
-    const next = folded.includes(id) ? folded.filter((c) => c !== id) : [...folded, id];
-    setInnerCollapsed(next);
-    onCollapsedChange?.(next);
-  };
-  const [innerOpen, setInnerOpen] = useState<string | null>(defaultOpenId);
-  const all = walk(root);
-  const wantOpen = openId === undefined ? innerOpen : openId;
-  const openSpan = wantOpen ? all.find((s) => s.id === wantOpen) : undefined;
-  const setOpen = (id: string | null) => {
-    setInnerOpen(id);
-    onOpenChange?.(id, id ? all.find((s) => s.id === id) : undefined);
-  };
-
-  /* ---------- The clock ---------- */
-
-  const live = all.some((s) => s.status === "running");
-  const [tick, setTick] = useState(() => Date.now());
+  // Own clock: only without `now`, only while something runs and we know when the run started
+  const [tick, setTick] = useState<number | null>(null);
   useEffect(() => {
-    if (nowProp !== undefined || startedAt === undefined || !live) return;
-    const t = window.setInterval(() => setTick(Date.now()), 100);
-    return () => window.clearInterval(t);
-  }, [live, nowProp, startedAt]);
-  const lastEnd = Math.max(0, ...all.map((s) => s.end ?? s.start));
-  const now = nowProp ?? (startedAt !== undefined && live ? tick - startedAt : lastEnd);
-  const endOf = (s: TraceSpan) => s.end ?? (s.status === "running" ? Math.max(now, s.start) : s.start);
-  const durOf = (s: TraceSpan) => Math.max(0, endOf(s) - s.start);
-
-  /* ---------- The axis: a range that snaps to round numbers, ticks to fit the width ---------- */
-
-  const [trackW, setTrackW] = useState(0);
-  const latest = Math.max(live ? now : 0, ...all.map(endOf));
-  const want = Math.max(minRange, latest * 1.2);
-  const range = RANGES.find((r) => r >= want) ?? Math.ceil(want / 3_600_000) * 3_600_000;
-  const fit = Math.min(8, Math.max(3, Math.round((trackW || 600) / 96)));
-  const step = STEPS.find((s) => range / s <= fit) ?? range / fit;
-  const ticks: number[] = [];
-  for (let v = 0; v < range - 1; v += step) ticks.push(v);
-
-  // Ticks that are no longer on the axis fade out where they are while the range glides
-  const prevTicks = useRef<number[]>([]);
-  const [fading, setFading] = useState<number[]>([]);
-  const tickKey = ticks.join(",");
-  useLayoutEffect(() => {
-    const gone = prevTicks.current.filter((v) => !ticks.includes(v));
-    prevTicks.current = ticks;
-    if (!gone.length || reduced()) return;
-    setFading((f) => [...f.filter((v) => !ticks.includes(v) && !gone.includes(v)), ...gone]);
-    window.setTimeout(() => setFading((f) => f.filter((v) => !gone.includes(v) || prevTicks.current.includes(v))), 520);
-  }, [tickKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // The range glides to its new value – written straight into a CSS variable, so bars and ticks move together every frame
-  const shownRange = useRef(range);
-  const rangeRaf = useRef(0);
-  const firstRange = useRef(true);
-  useLayoutEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const set = (v: number) => {
-      shownRange.current = v;
-      el.style.setProperty("--ui-trw-range", String(v));
-    };
-    cancelAnimationFrame(rangeRaf.current);
-    if (firstRange.current || reduced()) {
-      firstRange.current = false;
-      set(range);
+    if (nowProp !== undefined || startedAt === undefined || !anyRunning) {
+      setTick(null);
       return;
     }
-    const from = shownRange.current;
-    if (from === range) return;
-    const t0 = performance.now();
-    const frame = () => {
-      const p = Math.min(1, (performance.now() - t0) / RESCALE);
-      set(from + (range - from) * ease(p));
-      if (p < 1) rangeRaf.current = requestAnimationFrame(frame);
+    const update = () => setTick(Date.now() - startedAt);
+    update();
+    const t = setInterval(update, 500);
+    return () => clearInterval(t);
+  }, [nowProp, startedAt, anyRunning]);
+  const now = nowProp ?? tick ?? lastEnd;
+  const range = Math.max(minRange, now, lastEnd, 1);
+
+  const rows = useMemo(() => {
+    const out: Row[] = [];
+    const visit = (s: TraceSpan, depth: number, parent: string | null) => {
+      out.push({ span: s, depth, parent });
+      if (!collapsed.includes(s.id)) for (const c of s.children ?? []) visit(c, depth + 1, s.id);
     };
-    rangeRaf.current = requestAnimationFrame(frame);
-  }, [range]);
-  useEffect(() => () => cancelAnimationFrame(rangeRaf.current), []);
+    visit(root, 0, null);
+    return out;
+  }, [root, collapsed]);
 
-  useLayoutEffect(() => {
-    const layer = layerRef.current;
-    if (!layer) return;
-    const ro = new ResizeObserver(() => setTrackW(layer.offsetWidth));
-    ro.observe(layer);
-    return () => ro.disconnect();
-  }, []);
+  const slowest = useMemo(() => {
+    if (!markSlowest) return null;
+    let best: TraceSpan | null = null;
+    walk(root, (s) => {
+      if ((s.kind === "llm" || s.kind === "tool") && s.status !== "running" && s.end !== undefined) {
+        if (!best || s.end - s.start > (best.end as number) - best.start) best = s;
+      }
+    });
+    return (best as TraceSpan | null)?.id ?? null;
+  }, [root, markSlowest]);
 
-  /* ---------- The rows: the tree, flat – folded children stay, closed to no height ---------- */
+  const sum = totals(root);
+  const rootEnd = root.end ?? now;
+  const status = root.status;
 
-  const flat: Row[] = [];
-  const visit = (s: TraceSpan, depth: number, parentId: string | undefined, hidden: boolean) => {
-    flat.push({ span: s, depth, parentId, hidden });
-    const shut = hidden || folded.includes(s.id);
-    for (const c of s.children ?? []) visit(c, depth + 1, s.id, shut);
+  const setCollapsed = (next: string[]) => {
+    if (collapsedProp === undefined) setOwnCollapsed(next);
+    onCollapsedChange?.(next);
   };
-  visit(root, 0, undefined, false);
-  const ids = new Set(flat.map((r) => r.span.id));
-
-  // Rows that leave (a new run, removed data) close up a beat after each other, bottom first
-  const [ghosts, setGhosts] = useState<{ row: Row; index: number }[]>([]);
-  const prevFlat = useRef<Row[]>([]);
-  useLayoutEffect(() => {
-    const prev = prevFlat.current;
-    prevFlat.current = flat;
-    if (reduced()) return;
-    const gone = prev.filter((r) => !ids.has(r.span.id));
-    if (!gone.length) return;
-    const batch = gone.map((r, i) => ({ row: { ...r, leaving: Math.min(240, (gone.length - 1 - i) * 22) }, index: prev.indexOf(r) }));
-    const out = new Set(batch.map((g) => g.row.span.id));
-    setGhosts((g) => [...g.filter((x) => !out.has(x.row.span.id)), ...batch]);
-    window.setTimeout(() => setGhosts((g) => g.filter((x) => !out.has(x.row.span.id))), EXIT + 300);
-  });
-  const rows = [...flat];
-  const staying = ghosts.filter((g) => !ids.has(g.row.span.id)).sort((a, b) => a.index - b.index);
-  // A whole new run (another root) comes in on top; the old one closes up below it
-  const newRun = staying.some((g) => g.row.depth === 0);
-  for (const g of staying) {
-    if (newRun) rows.push(g.row);
-    else rows.splice(Math.min(g.index, rows.length), 0, g.row);
-  }
-  const shownRows = rows.filter((r) => !r.hidden && r.leaving === undefined);
-
-  // Rows that appear together slide in one after another; the first picture comes in row by row
-  const enterDelay = useRef(new Map<string, number>());
-  const mounted = useRef(false);
-  let newcomers = 0;
-  for (const r of rows) {
-    if (r.leaving !== undefined || enterDelay.current.has(r.span.id)) continue;
-    enterDelay.current.set(r.span.id, Math.min(400, (mounted.current ? 0 : 60) + newcomers++ * STAGGER));
-  }
-  useLayoutEffect(() => {
-    mounted.current = true;
-    const here = new Set(rows.filter((r) => r.leaving === undefined).map((r) => r.span.id));
-    for (const id of [...enterDelay.current.keys()]) if (!here.has(id)) enterDelay.current.delete(id);
-  });
-
-  /* ---------- Keyboard: one row in the tab order, arrows move, left and right fold ---------- */
-
-  const [active, setActive] = useState(root.id);
-  const findRow = (id?: string) => rows.find((r) => r.span.id === id);
-  let activeId = active;
-  // A row that folded away or left hands the focus to its nearest shown parent
-  for (let r = findRow(activeId); r && (r.hidden || r.leaving !== undefined); r = findRow(r.parentId)) activeId = r.parentId ?? root.id;
-  if (!shownRows.some((r) => r.span.id === activeId)) activeId = shownRows[0]?.span.id ?? root.id;
-  const focusRow = (r?: Row) => {
-    if (!r) return;
-    setActive(r.span.id);
-    rowEls.current.get(r.span.id)?.focus();
-  };
-  const onKey = (e: KeyboardEvent<HTMLDivElement>, r: Row) => {
-    if (e.target !== e.currentTarget) return;
-    const i = shownRows.findIndex((x) => x.span.id === r.span.id);
-    const kids = (r.span.children ?? []).length > 0;
-    const isFolded = folded.includes(r.span.id);
-    const keys: Record<string, () => void> = {
-      ArrowDown: () => focusRow(shownRows[i + 1]),
-      ArrowUp: () => focusRow(shownRows[i - 1]),
-      Home: () => focusRow(shownRows[0]),
-      End: () => focusRow(shownRows[shownRows.length - 1]),
-      ArrowRight: () => (kids && isFolded ? toggle(r.span.id) : kids ? focusRow(shownRows[i + 1]) : undefined),
-      ArrowLeft: () => (kids && !isFolded ? toggle(r.span.id) : focusRow(findRow(r.parentId))),
-      Enter: () => setOpen(wantOpen === r.span.id ? null : r.span.id),
-      " ": () => setOpen(wantOpen === r.span.id ? null : r.span.id),
-      Escape: () => wantOpen && setOpen(null),
-    };
-    if (!keys[e.key]) return;
-    e.preventDefault();
-    keys[e.key]();
+  const toggleFold = (id: string) => setCollapsed(collapsed.includes(id) ? collapsed.filter((x) => x !== id) : [...collapsed, id]);
+  const setOpen = (span: TraceSpan | null) => {
+    const id = span && span.id !== openId ? span.id : null;
+    if (openProp === undefined) setOwnOpen(id);
+    onOpenChange?.(id, id ? (span ?? undefined) : undefined);
   };
 
-  /* ---------- The details window: opens with a soft scale, closes the same way ---------- */
+  const focusRow = (id: string) => {
+    setFocusId(id);
+    treeRef.current?.querySelector<HTMLElement>(`[data-span="${CSS.escape(id)}"]`)?.focus();
+  };
 
-  const [closing, setClosing] = useState<TraceSpan | null>(null);
-  const lastOpen = useRef<TraceSpan | undefined>(undefined);
-  useLayoutEffect(() => {
-    const was = lastOpen.current;
-    lastOpen.current = openSpan;
-    if (was && !openSpan && !reduced()) {
-      setClosing(was);
-      const t = window.setTimeout(() => setClosing(null), 170);
-      return () => window.clearTimeout(t);
+  const onKey = (e: KeyboardEvent<HTMLDivElement>, i: number) => {
+    const { span, parent } = rows[i];
+    const kids = span.children?.length ?? 0;
+    const folded = collapsed.includes(span.id);
+    switch (e.key) {
+      case "ArrowDown":
+        if (i < rows.length - 1) focusRow(rows[i + 1].span.id);
+        break;
+      case "ArrowUp":
+        if (i > 0) focusRow(rows[i - 1].span.id);
+        break;
+      case "Home":
+        focusRow(rows[0].span.id);
+        break;
+      case "End":
+        focusRow(rows[rows.length - 1].span.id);
+        break;
+      case "ArrowRight":
+        if (kids && folded) toggleFold(span.id);
+        else if (kids && i < rows.length - 1) focusRow(rows[i + 1].span.id);
+        break;
+      case "ArrowLeft":
+        if (kids && !folded) toggleFold(span.id);
+        else if (parent) focusRow(parent);
+        break;
+      case "Enter":
+      case " ":
+        setOpen(span);
+        break;
+      case "Escape":
+        if (openId) setOpen(null);
+        break;
+      default:
+        return;
     }
-    if (openSpan) setClosing(null);
-  }, [openSpan?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const popSpan = openSpan ?? closing ?? undefined;
-
-  useEffect(() => {
-    if (!openSpan) return;
-    const away = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (popRef.current?.contains(t) || rowsRef.current?.contains(t)) return;
-      setOpen(null);
-    };
-    document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
-  }); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Under its row, starting where its bar starts – above the row when there is no room below
-  useLayoutEffect(() => {
-    const pop = popRef.current;
-    const body = bodyRef.current;
-    const row = popSpan ? rowEls.current.get(popSpan.id) : undefined;
-    if (!pop || !body || !row) return;
-    const b = body.getBoundingClientRect();
-    const scale = body.offsetWidth ? b.width / body.offsetWidth : 1;
-    const r = row.getBoundingClientRect();
-    const bar = row.querySelector<HTMLElement>("[data-bar]")?.getBoundingClientRect();
-    const w = pop.offsetWidth;
-    const h = pop.offsetHeight;
-    const rowTop = (r.top - b.top) / scale;
-    const rowBottom = (r.bottom - b.top) / scale;
-    const below = rowBottom + 6;
-    // Above: its top edge snaps to a row boundary, so it never cuts through a row
-    const rowH = row.offsetHeight || 1;
-    const first = rowsRef.current ? (rowsRef.current.getBoundingClientRect().top - b.top) / scale + 4 : 0;
-    const raw = rowTop - h - 6;
-    const snapped = first + Math.floor((raw - first) / rowH) * rowH;
-    const up = snapped >= first ? snapped : raw;
-    const top = below + h > body.offsetHeight + 24 && up > 0 ? up : below;
-    const start = bar ? (bar.left - b.left) / scale : 8;
-    pop.style.left = `${Math.max(8, Math.min(start, body.offsetWidth - w - 8))}px`;
-    pop.style.top = `${top}px`;
-    pop.dataset.side = top === up ? "above" : "below";
-  });
-
-  /* ---------- The run in numbers ---------- */
-
-  const leaves = all.filter((s) => s.kind === "llm" || s.kind === "tool");
-  const [tin, tout] = tokensOf(root);
-  const errors = all.filter((s) => s.status === "failed").length;
-  const finished = leaves.filter((s) => s.status !== "running" && s.end !== undefined);
-  const slowest = markSlowest && finished.length > 1 ? finished.reduce((a, b) => (durOf(b) > durOf(a) ? b : a)) : undefined;
-  const state: TraceSpanStatus = root.status === "running" || live ? "running" : root.status === "failed" ? "failed" : "done";
-
-  // Rows that run, or hold something that runs – only they get the clock
-  const liveIds = new Set<string>();
-  const markLive = (s: TraceSpan): boolean => {
-    let running = s.status === "running";
-    for (const c of s.children ?? []) if (markLive(c)) running = true;
-    if (running) liveIds.add(s.id);
-    return running;
-  };
-  markLive(root);
-  // The rows call back through one stable object, so a memoized row doesn't re-render for a new handler
-  const on = useRef<RowHandlers | null>(null);
-  on.current = {
-    click: (id) => {
-      setActive(id);
-      setOpen(wantOpen === id ? null : id);
-    },
-    fold: (id) => {
-      setActive(id);
-      toggle(id);
-    },
-    focus: (id) => setActive(id),
-    key: (e, id) => {
-      const r = findRow(id);
-      if (r && r.leaving === undefined) onKey(e, r);
-    },
-    el: (id, el) => {
-      if (el) rowEls.current.set(id, el);
-      else rowEls.current.delete(id);
-    },
+    e.preventDefault();
   };
 
-  /* ---------- The details ---------- */
-
-  const details = (s: TraceSpan) => {
-    const kids = (s.children ?? []).length > 0;
-    const [i, o] = tokensOf(s);
-    const cost = kids ? costOf(s) : s.cost;
-    const stats: [string, string][] = [
-      ["Duration", took(durOf(s))],
-      ["Started", `+${took(s.start)}`],
-      ...(cost !== undefined && cost > 0 ? [["Cost", formatCost(cost)] as [string, string]] : []),
-      ...(i > 0 ? [["Tokens in", tokens(i)] as [string, string]] : []),
-      ...(o > 0 ? [["Tokens out", tokens(o)] as [string, string]] : []),
-      ...(kids ? [["Spans", count(walk(s).length - 1)] as [string, string]] : []),
-    ];
-    return (
-      <div
-        ref={popRef}
-        className="ui-trw__pop"
-        role="dialog"
-        aria-label={`${s.name} details`}
-        data-closing={openSpan ? undefined : ""}
-        data-kind={s.kind}
-        data-status={s.status}
-        onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
-          e.stopPropagation();
-          setOpen(null);
-          rowEls.current.get(s.id)?.focus();
-        }}
-      >
-        <div className="ui-trw__pop-head">
-          <span className="ui-trw__icon" data-logo={s.icon ? "" : undefined}>
-            {s.icon ?? <span className="ui-trw__swatch" />}
-          </span>
-          <span className="ui-trw__pop-who">
-            <span className="ui-trw__pop-name" dir="auto">
-              {s.name}
-            </span>
-            <span className="ui-trw__pop-kind">
-              {KIND[s.kind]}
-              {s.model ? ` · ${s.model}` : s.detail ? ` · ${s.detail}` : ""}
-            </span>
-          </span>
-          <span className="ui-trw__pill" data-status={s.status}>
-            {STATUS[s.status]}
-          </span>
-          <button
-            type="button"
-            className="ui-trw__close"
-            aria-label="Close details"
-            onClick={() => {
-              setOpen(null);
-              rowEls.current.get(s.id)?.focus();
-            }}
-          >
-            <Cancel />
-          </button>
-        </div>
-        <dl className="ui-trw__pop-stats">
-          {stats.map(([k, v]) => (
-            <div key={k}>
-              <dt>{k}</dt>
-              <dd>{v}</dd>
-            </div>
-          ))}
-        </dl>
-        {s.error && (
-          <p className="ui-trw__pop-error">
-            <Warning />
-            <span className="ui-trw__pop-error-text" dir="auto">
-              {s.error}
-            </span>
-          </p>
-        )}
-        {s.input && (
-          <div className="ui-trw__pop-io">
-            <span>Input</span>
-            <p dir="auto">{s.input}</p>
-          </div>
-        )}
-        {s.output && (
-          <div className="ui-trw__pop-io">
-            <span>Output</span>
-            <p dir="auto">{s.output}</p>
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const stats: { label: string; value: string; live?: boolean; kind?: string }[] = [
-    { label: "Duration", value: took(durOf(root)), live: state === "running" },
-    { label: "Cost", value: formatCost(costOf(root)), live: state === "running" },
-    { label: "Tokens", value: tokens(tin + tout), live: state === "running" },
-    { label: "LLM calls", value: count(all.filter((s) => s.kind === "llm").length) },
-    { label: "Tool calls", value: count(all.filter((s) => s.kind === "tool").length) },
-    { label: "Errors", value: count(errors), kind: errors ? "failed" : undefined },
-  ];
-
-  const tickList = [...ticks.map((v) => ({ v, leaving: false })), ...fading.filter((v) => !ticks.includes(v)).map((v) => ({ v, leaving: true }))];
+  const tabStop = focusId && rows.some((r) => r.span.id === focusId) ? focusId : rows[0]?.span.id;
+  const axis = Array.from({ length: 5 }, (_, i) => (range * i) / 4);
+  const open = openId ? findSpan(root, openId) : null;
 
   return (
-    <div ref={rootRef} className={["ui-trw", className].filter(Boolean).join(" ")} data-live={state === "running" ? "" : undefined} style={{ "--ui-trw-at": now } as CSSProperties}>
-      <style href="ui-trace-waterfall" precedence="default">
+    <>
+      <style href="ar-trace-waterfall" precedence="default">
         {css}
       </style>
-
-      <header className="ui-trw__bar-head">
-        <span className="ui-trw__spark">
-          <Spark />
-        </span>
-        <span className="ui-trw__heading" title={title}>
-          {title}
-        </span>
-        <span className="ui-trw__task" dir="auto">
-          {root.input ?? root.name}
-        </span>
-        <span className="ui-trw__pill" data-status={state} aria-live="polite">
-          {state === "running" && <span className="ui-trw__pulse" aria-hidden="true" />}
-          {state === "running" ? "Live" : STATUS[state]}
-        </span>
-      </header>
-
-      <div className="ui-trw__card">
-        <dl className="ui-trw__stats">
-          {stats.map((s) => (
-            <div key={s.label} className="ui-trw__stat" data-kind={s.kind}>
-              <dt>{s.label}</dt>
-              <dd>
-                <span className="ui-trw__amount" data-live={s.live ? "" : undefined}>
-                  {s.value}
-                </span>
-              </dd>
+      <section className={["ar-trw", className].filter(Boolean).join(" ")} aria-labelledby={`${uid}-t`}>
+        <header className="ar-trw__head">
+          <h3 id={`${uid}-t`} className="ar-trw__title">
+            {title}
+          </h3>
+          <span className="ar-trw__state" data-status={status}>
+            {status === "running" ? "Live" : status === "failed" ? "Failed" : "Done"}
+          </span>
+          <dl className="ar-trw__sum">
+            <div>
+              <dt>Duration</dt>
+              <dd>{ms(Math.max(0, rootEnd - root.start))}</dd>
             </div>
-          ))}
-        </dl>
-
-        <div ref={bodyRef} className="ui-trw__body">
-          {/* Ticks, grid lines and the "now" line – positioned against the gliding range */}
-          <div ref={layerRef} className="ui-trw__layer" aria-hidden="true">
-            {tickList.map(({ v, leaving }) => (
-              <span key={v} className="ui-trw__tick" data-zero={v === 0 ? "" : undefined} data-leaving={leaving ? "" : undefined} style={{ "--v": v } as CSSProperties}>
-                <span>{tickLabel(v)}</span>
+            {sum.tin + sum.tout > 0 && (
+              <div>
+                <dt>Tokens</dt>
+                <dd>
+                  {tokens(sum.tin)} in · {tokens(sum.tout)} out
+                </dd>
+              </div>
+            )}
+            {sum.cost > 0 && (
+              <div>
+                <dt>Cost</dt>
+                <dd>{formatCost(sum.cost)}</dd>
+              </div>
+            )}
+          </dl>
+        </header>
+        <div className="ar-trw__axis" aria-hidden="true">
+          <span />
+          <span className="ar-trw__ticks">
+            {axis.map((t, i) => (
+              <span key={t} style={{ left: `${(i / 4) * 100}%` }}>
+                {ms(t)}
               </span>
             ))}
-            {state === "running" && <span className="ui-trw__now" />}
-          </div>
-          <div className="ui-trw__axis" aria-hidden="true">
-            <span>Span</span>
-          </div>
-          <div ref={rowsRef} className="ui-trw__rows" role="tree" aria-label={title}>
-            {rows.map((r) => (
-              <SpanRow
-                key={r.leaving !== undefined ? `${r.span.id}~out` : r.span.id}
-                span={r.span}
-                depth={r.depth}
-                hidden={r.hidden}
-                leaving={r.leaving}
-                folded={(r.span.children ?? []).length > 0 && folded.includes(r.span.id)}
-                open={wantOpen === r.span.id}
-                focusable={!r.hidden && r.leaving === undefined && activeId === r.span.id}
-                slowest={slowest?.id === r.span.id}
-                now={liveIds.has(r.span.id) ? now : undefined}
-                range={range}
-                trackW={trackW}
-                delay={enterDelay.current.get(r.span.id) ?? 0}
-                formatCost={formatCost}
-                on={on}
-              />
-            ))}
-          </div>
-          {popSpan && details(popSpan)}
+          </span>
         </div>
-      </div>
-    </div>
+        <div ref={treeRef} className="ar-trw__tree" role="tree" aria-label={title}>
+          {rows.map(({ span, depth }, i) => {
+            const kids = span.children?.length ?? 0;
+            const folded = collapsed.includes(span.id);
+            const end = span.end ?? now;
+            const left = (Math.max(0, span.start) / range) * 100;
+            const width = Math.max(0.4, ((Math.max(span.start, end) - span.start) / range) * 100);
+            const isSlow = slowest === span.id;
+            return (
+              <div
+                key={span.id}
+                className="ar-trw__row"
+                role="treeitem"
+                aria-level={depth + 1}
+                aria-expanded={kids ? !folded : undefined}
+                aria-selected={openId === span.id}
+                data-span={span.id}
+                data-kind={span.kind}
+                data-status={span.status}
+                tabIndex={span.id === tabStop ? 0 : -1}
+                onFocus={() => setFocusId(span.id)}
+                onClick={() => setOpen(span)}
+                onKeyDown={(e) => onKey(e, i)}
+              >
+                <span className="ar-trw__label" style={{ paddingLeft: depth * 14 }}>
+                  {kids > 0 ? (
+                    <span
+                      className="ar-trw__fold"
+                      data-folded={folded ? "" : undefined}
+                      aria-hidden="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleFold(span.id);
+                      }}
+                    >
+                      ▸
+                    </span>
+                  ) : (
+                    <span className="ar-trw__fold" data-leaf="" aria-hidden="true" />
+                  )}
+                  <span className="ar-trw__icon" aria-hidden="true">
+                    {span.icon ?? <span className="ar-trw__swatch" />}
+                  </span>
+                  <span className="ar-trw__name">{span.name}</span>
+                  {span.detail && <span className="ar-trw__detail">{span.detail}</span>}
+                  {span.status === "failed" && <span className="ar-trw__flag" data-bad="">failed</span>}
+                  {isSlow && <span className="ar-trw__flag">slowest</span>}
+                </span>
+                <span className="ar-trw__lane">
+                  <span className="ar-trw__bar" style={{ left: `${left}%`, width: `${Math.min(100 - left, width)}%` }} />
+                  <span className="ar-trw__dur" style={{ left: `${Math.min(92, left + width)}%` }}>
+                    {ms(Math.max(0, end - span.start))}
+                  </span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {open && (
+          <div className="ar-trw__panel" role="region" aria-label={`Details: ${open.name}`}>
+            <div className="ar-trw__panel-head">
+              <span className="ar-trw__panel-title">{open.name}</span>
+              <span className="ar-trw__kind">{KIND_LABEL[open.kind]}</span>
+              <button type="button" className="ar-trw__close" aria-label="Close details" onClick={() => setOpen(null)}>
+                ×
+              </button>
+            </div>
+            <dl className="ar-trw__facts">
+              {open.model && (
+                <div>
+                  <dt>Model</dt>
+                  <dd>{open.model}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Duration</dt>
+                <dd>
+                  {ms(Math.max(0, (open.end ?? now) - open.start))}
+                  {open.status === "running" ? " so far" : ""}
+                </dd>
+              </div>
+              <div>
+                <dt>Started</dt>
+                <dd>+{ms(open.start)}</dd>
+              </div>
+              {(open.tokensIn !== undefined || open.tokensOut !== undefined) && (
+                <div>
+                  <dt>Tokens</dt>
+                  <dd>
+                    {tokens(open.tokensIn ?? 0)} in · {tokens(open.tokensOut ?? 0)} out
+                  </dd>
+                </div>
+              )}
+              {(open.cost !== undefined || (open.children?.length ?? 0) > 0) && (
+                <div>
+                  <dt>Cost</dt>
+                  <dd>
+                    {formatCost(open.cost ?? 0)}
+                    {(open.children?.length ?? 0) > 0 ? ` own · ${formatCost(totals(open).cost)} total` : ""}
+                  </dd>
+                </div>
+              )}
+            </dl>
+            {open.error && <pre className="ar-trw__pre" data-bad="">{open.error}</pre>}
+            {open.input && (
+              <>
+                <p className="ar-trw__pre-label">Input</p>
+                <pre className="ar-trw__pre">{open.input}</pre>
+              </>
+            )}
+            {open.output && (
+              <>
+                <p className="ar-trw__pre-label">Output</p>
+                <pre className="ar-trw__pre">{open.output}</pre>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+    </>
   );
 }
 
-const css = /* css */ `
-/* Colors, sizes and motion as variables – override them on .ui-trw */
-.ui-trw {
-  --ui-trw-tray: var(--aui-subtle, #f0f0f0);
-  --ui-trw-card: #ffffff;
-  --ui-trw-strong: var(--aui-ink, #171717);
-  --ui-trw-ink: var(--aui-ink, #171717);
-  --ui-trw-text: var(--aui-muted, #6b6b6b);
-  --ui-trw-muted: var(--aui-muted, #8a8a8a);
-  --ui-trw-faint: var(--aui-placeholder, #b8b8b8);
-  --ui-trw-line: var(--aui-border, #ececec);
-  --ui-trw-grid: #f1f1f1;
-  --ui-trw-guide: #e6e6e6;
-  --ui-trw-hover: var(--aui-subtle, rgba(0, 0, 0, 0.022));
-  --ui-trw-selected: color-mix(in srgb, var(--aui-blue, #0190fe) 5%, transparent);
-  --ui-trw-chip: var(--aui-subtle, #f5f5f5);
-  --ui-trw-wash: #f7f7f7;
-  --ui-trw-accent: var(--aui-blue, #4fb0fe);
-  --ui-trw-now: color-mix(in srgb, var(--aui-blue, #0190fe) 55%, transparent);
-  /* Bars by kind: a tint, its edge, the ink on it and the small mark a folded parent shows */
-  --ui-trw-agent-bg: #eef0f3;
-  --ui-trw-agent-edge: #d3d8e0;
-  --ui-trw-agent-ink: #4b5363;
-  --ui-trw-agent-mark: #9aa3b2;
-  --ui-trw-llm-bg: #f5eefd;
-  --ui-trw-llm-edge: #ddc5f8;
-  --ui-trw-llm-ink: #8a35d6;
-  --ui-trw-llm-mark: var(--aui-purple, #b98af0);
-  --ui-trw-tool-bg: #e4f5f3;
-  --ui-trw-tool-edge: #a9ddd6;
-  --ui-trw-tool-ink: #0b8576;
-  --ui-trw-tool-mark: var(--aui-teal, #4fc3b4);
-  --ui-trw-error-bg: #fde8e5;
-  --ui-trw-error-edge: #ff8a7a;
-  --ui-trw-error-ink: var(--aui-danger, #c4320a);
-  --ui-trw-error-mark: var(--aui-red, #f04438);
-  --ui-trw-brand-bg: #eaf1ff;
-  --ui-trw-brand-fg: #2456d6;
-  --ui-trw-ok-bg: #e6f6ed;
-  --ui-trw-ok-fg: var(--aui-success, #1e8a4f);
-  --ui-trw-slow-bg: #fff1e0;
-  --ui-trw-slow-fg: var(--aui-warning, #b25e00);
-  --ui-trw-focus: var(--aui-focus, rgba(0, 96, 226, 0.7));
-  --ui-trw-shine: #c4c4c4;
-  --ui-trw-shadow: 0 0 0 1px #ececec, 0 1px 2px rgba(0, 0, 0, 0.04);
-  --ui-trw-pop: 0 0 0 1px #ececec, 0 16px 36px -12px rgba(0, 0, 0, 0.22);
-  --ui-trw-row: 32px;
-  --ui-trw-bar: 16px;
-  --ui-trw-axis: 30px;
-  --ui-trw-name: 236px;
-  --ui-trw-pad: 10px;
-  --ui-trw-gap: 14px;
-  --ui-trw-end: 16px;
-  --ui-trw-indent: 14px;
-  /* Deeper levels stop indenting, so a deep tree keeps room for its names */
-  --ui-trw-depth: 8;
-  --ui-trw-ease: var(--aui-ease, cubic-bezier(0.22, 1, 0.36, 1));
-  --ui-trw-range: 10000;
-  position: relative;
-  box-sizing: border-box;
-  width: 100%;
-  padding: 4px;
-  border-radius: calc(var(--aui-radius-lg, 16px) + 4px);
-  background: var(--ui-trw-tray);
-  container: ui-trw / inline-size;
-  font-family: var(--aui-font, "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 20px;
-  letter-spacing: -0.006em;
-  color: var(--ui-trw-text);
-  text-align: left;
-  -webkit-font-smoothing: antialiased;
-}
-.ui-trw *, .ui-trw *::before, .ui-trw *::after { box-sizing: border-box; }
-:where(.ui-trw) button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.ui-trw button:focus-visible { outline: 2px solid var(--ui-trw-focus); outline-offset: 2px; }
-.ui-trw :is(p, dl, dd) { margin: 0; }
-.ui-trw svg { display: block; flex: none; }
-
-/* ----- On the tray: what ran, and whether it still runs ----- */
-.ui-trw__bar-head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 8px 12px 12px; }
-.ui-trw__spark { display: grid; flex: none; place-items: center; width: 16px; color: var(--ui-trw-accent); }
-.ui-trw__heading { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; color: var(--ui-trw-strong); }
-.ui-trw__task { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; color: var(--ui-trw-muted); white-space: nowrap; text-overflow: ellipsis; }
-.ui-trw__pill { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--ui-trw-chip); font-size: 12px; font-weight: 500; line-height: 16px; color: var(--ui-trw-text); white-space: nowrap; }
-.ui-trw__bar-head .ui-trw__pill { background: var(--ui-trw-card); box-shadow: var(--ui-trw-shadow); }
-.ui-trw__pill[data-status="running"] { color: var(--ui-trw-brand-fg); }
-.ui-trw__pop .ui-trw__pill[data-status="running"] { background: var(--ui-trw-brand-bg); }
-.ui-trw__pill[data-status="done"] { color: var(--ui-trw-ok-fg); }
-.ui-trw__pop .ui-trw__pill[data-status="done"] { background: var(--ui-trw-ok-bg); }
-.ui-trw__pill[data-status="failed"] { color: var(--ui-trw-error-ink); }
-.ui-trw__pop .ui-trw__pill[data-status="failed"] { background: var(--ui-trw-error-bg); }
-.ui-trw__pulse { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: ui-trw-pulse 1400ms ease-in-out infinite; }
-
-/* ----- The white card: the run in numbers, then the waterfall ----- */
-.ui-trw__card { border-radius: var(--aui-radius-lg, 16px); background: var(--aui-surface, var(--ui-trw-card)); box-shadow: var(--aui-shadow-card, var(--ui-trw-shadow)); }
-.ui-trw__stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 14px 0; border-bottom: 1px solid var(--ui-trw-line); }
-.ui-trw__stat { display: grid; gap: 2px; min-width: 0; padding: 0 16px; }
-/* The first value a little further from the edge, the last one a little closer – so the row looks even */
-.ui-trw__stat:first-child { padding-left: 22px; }
-.ui-trw__stat:last-child { padding-right: 10px; }
-.ui-trw__stat + .ui-trw__stat { border-left: 1px solid var(--ui-trw-line); }
-.ui-trw__stat dt { overflow: hidden; font-size: 12px; line-height: 16px; color: var(--ui-trw-muted); white-space: nowrap; text-overflow: ellipsis; }
-.ui-trw__stat dd { overflow: hidden; font-size: 16px; font-weight: 600; line-height: 22px; letter-spacing: -0.01em; color: var(--ui-trw-ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ui-trw__stat[data-kind="failed"] dd { color: var(--ui-trw-error-ink); }
-
-.ui-trw__body { position: relative; padding-bottom: 18px; }
-/* The axis and its grid lines run behind the rows; the range glides, so everything is placed in calc() */
-.ui-trw__layer { position: absolute; top: 0; bottom: 0; left: calc(var(--ui-trw-pad) + var(--ui-trw-name) + var(--ui-trw-gap)); right: var(--ui-trw-end); overflow: hidden; pointer-events: none; }
-.ui-trw__tick { position: absolute; top: 0; bottom: 0; left: calc(var(--v) * 100% / var(--ui-trw-range)); width: 1px; background: var(--ui-trw-grid); animation: ui-trw-fade 420ms ease both; transition: opacity 420ms ease; }
-.ui-trw__tick[data-zero] { background: var(--ui-trw-line); }
-.ui-trw__tick[data-leaving] { opacity: 0; }
-.ui-trw__tick > span { position: absolute; top: 8px; left: 6px; font-size: 11px; line-height: 14px; color: var(--ui-trw-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ui-trw__now { position: absolute; top: 0; bottom: 0; left: calc(var(--ui-trw-at) * 100% / var(--ui-trw-range)); width: 1px; background: var(--ui-trw-now); }
-.ui-trw__now::before { content: ""; position: absolute; top: calc(var(--ui-trw-axis) - 3px); left: -2.5px; width: 6px; height: 6px; border-radius: 50%; background: var(--ui-trw-accent); box-shadow: 0 0 0 3px var(--aui-surface, var(--ui-trw-card)); }
-.ui-trw__axis { display: flex; align-items: center; height: var(--ui-trw-axis); padding-left: calc(var(--ui-trw-pad) + 6px); border-bottom: 1px solid var(--ui-trw-line); font-size: 11px; line-height: 14px; color: var(--ui-trw-muted); }
-.ui-trw__rows { position: relative; padding-top: 4px; }
-
-/* ----- One row: its name on the left, its bar on the right ----- */
-.ui-trw__row {
-  display: grid;
-  grid-template-columns: var(--ui-trw-name) minmax(0, 1fr);
-  column-gap: var(--ui-trw-gap);
-  height: var(--ui-trw-row);
-  padding: 0 var(--ui-trw-end) 0 var(--ui-trw-pad);
-  overflow: hidden;
-  outline: none;
-  cursor: pointer;
-  transition: height 360ms var(--ui-trw-ease), opacity 260ms ease, background-color 140ms ease;
-  animation: ui-trw-row 420ms var(--ui-trw-ease) backwards;
-}
-.ui-trw__row:hover { background: var(--ui-trw-hover); }
-.ui-trw__row[data-open] { background: var(--ui-trw-selected); }
-.ui-trw__row:focus-visible { outline: 2px solid var(--ui-trw-focus); outline-offset: -2px; }
-/* Folded away or leaving: the row closes to no height */
-.ui-trw__row:is([data-hidden], [data-leaving]) { height: 0; opacity: 0; pointer-events: none; }
-.ui-trw__row[data-leaving] { animation: ui-trw-leave ${EXIT}ms var(--ui-trw-ease) both; }
-.ui-trw__row[data-leaving][data-hidden] { animation: none; }
-.ui-trw__row[data-leaving] :is(.ui-trw__bar, .ui-trw__tag, .ui-trw__more, .ui-trw__slow) { animation: none; }
-
-.ui-trw__name { display: flex; align-items: center; min-width: 0; height: var(--ui-trw-row); }
-/* One faint line per level, under the chevron of each parent */
-.ui-trw__guides { flex: none; align-self: stretch; background: repeating-linear-gradient(90deg, transparent 0 7.5px, var(--ui-trw-guide) 7.5px 8.5px, transparent 8.5px var(--ui-trw-indent)); }
-.ui-trw__chev { display: grid; flex: none; place-items: center; width: 16px; height: 20px; margin-right: 4px; border-radius: calc(var(--aui-radius-sm, 7px) - 2px); color: var(--ui-trw-muted); transition: background-color 140ms ease, color 140ms ease; }
-.ui-trw__chev:not([data-leaf]):hover { background: var(--ui-trw-chip); color: var(--ui-trw-ink); }
-.ui-trw__chev > svg { transition: transform 240ms var(--ui-trw-ease); }
-.ui-trw__row[data-folded] .ui-trw__chev > svg { transform: rotate(-90deg); }
-.ui-trw__icon { display: grid; flex: none; place-items: center; width: 20px; height: 20px; margin-right: 8px; border-radius: 6px; background: var(--ui-trw-card); box-shadow: 0 0 0 1px var(--ui-trw-line), 0 1px 2px rgba(0, 0, 0, 0.06); }
-.ui-trw__icon > svg { width: 12px; height: 12px; }
-.ui-trw__swatch { width: 8px; height: 8px; border-radius: 2.5px; background: var(--k-mark); }
-.ui-trw__label { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
-.ui-trw__title { flex: none; max-width: 100%; overflow: hidden; font-size: 13px; color: var(--ui-trw-ink); text-overflow: ellipsis; }
-.ui-trw__row[data-parent] .ui-trw__title { font-weight: 500; }
-.ui-trw__detail { min-width: 0; overflow: hidden; font-size: 12px; color: var(--ui-trw-muted); text-overflow: ellipsis; }
-.ui-trw__more { flex: none; height: 18px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--ui-trw-chip); font-size: 11px; font-weight: 500; line-height: 18px; color: var(--ui-trw-text); font-variant-numeric: tabular-nums; animation: ui-trw-pop 220ms var(--ui-trw-ease) both; }
-.ui-trw__state { display: grid; flex: none; place-items: center; width: 16px; margin-left: 4px; }
-.ui-trw__state[data-status="running"] { color: var(--ui-trw-brand-fg); }
-.ui-trw__state[data-status="failed"] { color: var(--ui-trw-error-ink); }
-.ui-trw__spin { animation: ui-trw-spin 900ms linear infinite; }
-.ui-trw__meta { display: none; }
-
-/* ----- The bar ----- */
-.ui-trw [data-kind] { --k-bg: var(--ui-trw-agent-bg); --k-edge: var(--ui-trw-agent-edge); --k-ink: var(--ui-trw-agent-ink); --k-mark: var(--ui-trw-agent-mark); }
-.ui-trw [data-kind="llm"] { --k-bg: var(--ui-trw-llm-bg); --k-edge: var(--ui-trw-llm-edge); --k-ink: var(--ui-trw-llm-ink); --k-mark: var(--ui-trw-llm-mark); }
-.ui-trw [data-kind="tool"] { --k-bg: var(--ui-trw-tool-bg); --k-edge: var(--ui-trw-tool-edge); --k-ink: var(--ui-trw-tool-ink); --k-mark: var(--ui-trw-tool-mark); }
-.ui-trw [data-kind][data-status="failed"] { --k-bg: var(--ui-trw-error-bg); --k-edge: var(--ui-trw-error-edge); --k-ink: var(--ui-trw-error-ink); --k-mark: var(--ui-trw-error-mark); }
-.ui-trw__track { position: relative; min-width: 0; height: var(--ui-trw-row); overflow: hidden; }
-.ui-trw__bar {
-  position: absolute;
-  top: calc(50% - var(--ui-trw-bar) / 2);
-  left: calc(var(--s) * 100% / var(--ui-trw-range));
-  width: max(3px, calc(var(--d) * 100% / var(--ui-trw-range)));
-  height: var(--ui-trw-bar);
-  overflow: hidden;
-  border-radius: 5px;
-  background: var(--k-bg);
-  box-shadow: inset 0 0 0 1px var(--k-edge);
-  transition: box-shadow 160ms ease, background-color 240ms ease, opacity 240ms ease;
-  animation: ui-trw-grow 560ms var(--ui-trw-ease) backwards;
-}
-.ui-trw__row:is(:hover, [data-open]) .ui-trw__bar { box-shadow: inset 0 0 0 1px var(--k-mark); }
-/* Folded: the parent bar steps back, its children show on it as small marks */
-.ui-trw__row[data-folded] .ui-trw__bar { opacity: 0.75; }
-.ui-trw__mark { position: absolute; top: calc(50% - 3px); left: calc(var(--s) * 100% / var(--ui-trw-range)); width: max(2px, calc(var(--d) * 100% / var(--ui-trw-range))); height: 6px; border-radius: 2px; background: var(--k-mark); opacity: 0; transform: scaleY(0.2); transition: opacity 200ms ease, transform 200ms var(--ui-trw-ease); pointer-events: none; }
-.ui-trw__row[data-folded] .ui-trw__mark { opacity: 0.85; transform: none; transition-delay: 140ms; }
-/* Still running: a sheen sweeps along and the leading edge glows */
-.ui-trw__bar[data-status="running"]::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--ui-trw-card), transparent) -60px 0 / 60px 100% no-repeat; opacity: 0.7; animation: ui-trw-sweep 1500ms linear infinite; }
-.ui-trw__bar[data-status="running"]::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: min(28px, 100%); background: linear-gradient(90deg, transparent, var(--k-edge)); animation: ui-trw-glow 1100ms ease-in-out infinite alternate; }
-
-/* How long it took, after the bar – or inside its end, or before it, when there is no room */
-/* It sits on the card's color, so grid lines and the "now" line pass behind it */
-.ui-trw__tag { position: absolute; top: calc(50% - 9px); display: flex; align-items: center; gap: 6px; height: 18px; padding: 0 4px; border-radius: 5px; background: var(--aui-surface, var(--ui-trw-card)); font-size: 11.5px; line-height: 16px; color: var(--ui-trw-text); white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
-.ui-trw__tag[data-side="after"] { left: calc((var(--s) + var(--d)) * 100% / var(--ui-trw-range) + 2px); }
-.ui-trw__tag[data-side="inside"] { right: calc(100% - (var(--s) + var(--d)) * 100% / var(--ui-trw-range) + 2px); flex-direction: row-reverse; background: none; color: var(--k-ink); }
-.ui-trw__tag[data-side="before"] { right: calc(100% - var(--s) * 100% / var(--ui-trw-range) + 2px); flex-direction: row-reverse; }
-.ui-trw__row[data-open] .ui-trw__tag { background: none; }
-.ui-trw__row[data-status="failed"] .ui-trw__tag { color: var(--ui-trw-error-ink); }
-.ui-trw__slow { flex: none; height: 16px; padding: 0 5px; border-radius: calc(var(--aui-radius-sm, 7px) - 3px); background: var(--ui-trw-slow-bg); font-size: 10.5px; font-weight: 500; line-height: 16px; color: var(--ui-trw-slow-fg); animation: ui-trw-pop 260ms var(--ui-trw-ease) both; }
-/* Numbers that still climb: a light shimmer runs over them */
-.ui-trw__amount[data-live] {
-  background: linear-gradient(90deg, currentColor 0%, currentColor 38%, var(--ui-trw-shine) 50%, currentColor 62%, currentColor 100%) 0 0 / 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: ui-trw-shine 1100ms linear infinite;
-}
-
-/* ----- The details window ----- */
-.ui-trw__pop { position: absolute; top: 0; left: 0; z-index: 5; display: grid; gap: 10px; width: min(330px, calc(100% - 16px)); padding: 12px; border-radius: var(--aui-radius-lg, 16px); background: var(--aui-overlay, var(--ui-trw-card)); box-shadow: var(--aui-shadow-popover, var(--ui-trw-pop)); cursor: auto; transform-origin: 24px top; animation: ui-trw-open 220ms var(--ui-trw-ease) both; }
-.ui-trw__pop[data-side="above"] { transform-origin: 24px bottom; }
-.ui-trw__pop[data-closing] { animation: ui-trw-close 160ms ease forwards; pointer-events: none; }
-.ui-trw__pop-head { display: flex; align-items: center; gap: 0; min-width: 0; }
-.ui-trw__pop-head .ui-trw__icon { width: 28px; height: 28px; margin-right: 10px; border-radius: 8px; }
-.ui-trw__pop-head .ui-trw__icon > svg { width: 15px; height: 15px; }
-.ui-trw__pop-who { display: grid; flex: 1; min-width: 0; }
-.ui-trw__pop-name { overflow: hidden; font-size: 13.5px; font-weight: 600; line-height: 18px; color: var(--ui-trw-strong); overflow-wrap: anywhere; }
-.ui-trw__pop-kind { overflow: hidden; font-size: 12px; line-height: 16px; color: var(--ui-trw-muted); overflow-wrap: anywhere; }
-.ui-trw__pop-head .ui-trw__pill { height: 20px; margin-left: 8px; padding: 0 7px; font-size: 11px; }
-.ui-trw__close { display: grid; flex: none; place-items: center; width: 28px; height: 28px; margin: -2px -4px 0 4px; border-radius: calc(var(--aui-radius-sm, 7px) + 1px); color: var(--ui-trw-muted); transition: background-color 140ms ease, color 140ms ease; }
-.ui-trw__close:hover { background: var(--ui-trw-chip); color: var(--ui-trw-ink); }
-.ui-trw__pop-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 10px 12px; border-radius: calc(var(--aui-radius-lg, 16px) - 6px); background: var(--ui-trw-wash); }
-.ui-trw__pop-stats dt { font-size: 11px; line-height: 14px; color: var(--ui-trw-muted); }
-.ui-trw__pop-stats dd { font-size: 13px; font-weight: 600; line-height: 18px; color: var(--ui-trw-ink); font-variant-numeric: tabular-nums; }
-.ui-trw__pop-error { display: flex; gap: 8px; padding: 8px 10px; border-radius: calc(var(--aui-radius-lg, 16px) - 6px); background: var(--ui-trw-error-bg); font-size: 12.5px; line-height: 17px; color: var(--ui-trw-error-ink); }
-.ui-trw__pop-error > svg { margin-top: 2.5px; }
-.ui-trw__pop-error-text { min-width: 0; overflow-wrap: anywhere; }
-.ui-trw__pop-io { display: grid; gap: 2px; }
-.ui-trw__pop-io > span { font-size: 11px; line-height: 14px; color: var(--ui-trw-muted); }
-.ui-trw__pop-io > p { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; font-size: 12.5px; line-height: 17px; color: var(--ui-trw-text); -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
-
-/* ----- Narrow: the name on its own line, its bar under it across the whole width ----- */
-@container ui-trw (max-width: 560px) {
-  .ui-trw__bar-head { padding: 8px 8px 10px 10px; }
-  .ui-trw__stats { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 12px; padding: 12px 0; }
-  .ui-trw__stat { padding: 0 12px; }
-  .ui-trw__stat:is(:first-child, :nth-child(4)) { padding-left: 16px; }
-  .ui-trw__stat:is(:nth-child(3), :last-child) { padding-right: 8px; }
-  .ui-trw__stat:nth-child(4) { border-left: 0; }
-  .ui-trw__stat dd { font-size: 15px; }
-  /* A container query can't restyle its own container – the sizes change on the card */
-  .ui-trw__card { --ui-trw-row: 48px; --ui-trw-depth: 6; --ui-trw-bar: 10px; --ui-trw-end: 12px; }
-  .ui-trw__layer { left: var(--ui-trw-pad); right: var(--ui-trw-end); }
-  /* The grid lines would cross the names – here they only mark the axis, and "now" is a dot on it */
-  .ui-trw__tick { bottom: auto; height: var(--ui-trw-axis); }
-  .ui-trw__tick[data-zero] { background: var(--ui-trw-grid); }
-  .ui-trw__now { bottom: auto; height: var(--ui-trw-axis); }
-  .ui-trw__axis > span { display: none; }
-  .ui-trw__row { grid-template-columns: minmax(0, 1fr); grid-template-rows: 30px 12px; column-gap: 0; }
-  .ui-trw__name { height: 30px; }
-  .ui-trw__track { height: 12px; }
-  .ui-trw__bar { border-radius: 3.5px; }
-  .ui-trw__mark { top: calc(50% - 2px); height: 4px; }
-  .ui-trw__tag { display: none; }
-  .ui-trw__meta { display: flex; flex: none; align-items: center; gap: 6px; margin-left: 8px; font-size: 11.5px; line-height: 16px; color: var(--ui-trw-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .ui-trw__row[data-status="failed"] .ui-trw__meta { color: var(--ui-trw-error-ink); }
-  .ui-trw__pop-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-/* Phones: the name gets the room – only the duration beside it, "Slowest" becomes a small dot */
-@container ui-trw (max-width: 400px) {
-  .ui-trw__meta-cost { display: none; }
-  .ui-trw__meta .ui-trw__slow { width: 6px; height: 6px; padding: 0; border-radius: 50%; background: var(--ui-trw-slow-fg); font-size: 0; }
-}
-@container ui-trw (max-width: 360px) {
-  .ui-trw__detail { display: none; }
-}
-
-@keyframes ui-trw-row { from { height: 0; opacity: 0; transform: translateY(-4px); } }
-@keyframes ui-trw-leave { from { height: var(--ui-trw-row); opacity: 1; } to { height: 0; opacity: 0; } }
-@keyframes ui-trw-grow { from { clip-path: inset(0 100% 0 0 round 5px); } to { clip-path: inset(0 0 0 0 round 5px); } }
-@keyframes ui-trw-fade { from { opacity: 0; } }
-@keyframes ui-trw-pop { from { opacity: 0; transform: scale(0.9); } }
-@keyframes ui-trw-open { from { opacity: 0; transform: translateY(-4px) scale(0.96); } }
-@keyframes ui-trw-close { to { opacity: 0; transform: translateY(-3px) scale(0.97); } }
-@keyframes ui-trw-sweep { to { background-position: calc(100% + 60px) 0; } }
-@keyframes ui-trw-glow { from { opacity: 0.45; } to { opacity: 1; } }
-@keyframes ui-trw-pulse { 50% { opacity: 0.35; } }
-@keyframes ui-trw-spin { to { transform: rotate(360deg); } }
-@keyframes ui-trw-shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
-
-@media (pointer: coarse) {
-  .ui-trw__chev { width: 24px; height: 28px; margin-left: -4px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ui-trw *, .ui-trw *::before, .ui-trw *::after { animation: none !important; transition: none !important; }
-}
-
-/* Dark mode: follows a .dark class or data-theme="dark" on any ancestor, e.g. <html> */
-:where(.dark, [data-theme="dark"]) .ui-trw {
-  --ui-trw-tray: var(--aui-subtle, #19191c);
-  --ui-trw-card: #232326;
-  --ui-trw-strong: var(--aui-ink, #ededed);
-  --ui-trw-ink: var(--aui-ink, #ededed);
-  --ui-trw-text: var(--aui-muted, #a1a1a6);
-  --ui-trw-muted: var(--aui-muted, #7c7c82);
-  --ui-trw-faint: var(--aui-placeholder, #4a4a50);
-  --ui-trw-line: var(--aui-border, #2e2e33);
-  --ui-trw-grid: #2a2a2e;
-  --ui-trw-guide: #34343a;
-  --ui-trw-hover: var(--aui-subtle, rgba(255, 255, 255, 0.025));
-  --ui-trw-selected: color-mix(in srgb, var(--aui-blue, #4fb0fe) 8%, transparent);
-  --ui-trw-chip: var(--aui-subtle, #2c2c30);
-  --ui-trw-wash: #1d1d20;
-  --ui-trw-accent: var(--aui-blue, #4fb0fe);
-  --ui-trw-now: color-mix(in srgb, var(--aui-blue, #4fb0fe) 60%, transparent);
-  --ui-trw-agent-bg: #2c2f35;
-  --ui-trw-agent-edge: #41464f;
-  --ui-trw-agent-ink: #b8c0cc;
-  --ui-trw-agent-mark: #7a8291;
-  --ui-trw-llm-bg: #362248;
-  --ui-trw-llm-edge: #723fa0;
-  --ui-trw-llm-ink: #d1b3f5;
-  --ui-trw-llm-mark: var(--aui-purple, #b98af0);
-  --ui-trw-tool-bg: #16302d;
-  --ui-trw-tool-edge: #0b8576;
-  --ui-trw-tool-ink: var(--aui-teal, #4fc3b4);
-  --ui-trw-tool-mark: var(--aui-teal, #4fc3b4);
-  --ui-trw-error-bg: #3b1c14;
-  --ui-trw-error-edge: #743a2a;
-  --ui-trw-error-ink: var(--aui-danger, #ff8a7a);
-  --ui-trw-error-mark: var(--aui-red, #f04438);
-  --ui-trw-brand-bg: #16243f;
-  --ui-trw-brand-fg: #8ab4ff;
-  --ui-trw-ok-bg: #123020;
-  --ui-trw-ok-fg: var(--aui-green, #5fc88a);
-  --ui-trw-slow-bg: #3a2610;
-  --ui-trw-slow-fg: var(--aui-warning, #ffb35c);
-  --ui-trw-focus: var(--aui-focus, rgba(77, 141, 255, 0.8));
-  --ui-trw-shine: #6a6a70;
-  --ui-trw-shadow: 0 0 0 1px #2e2e33, 0 1px 2px rgba(0, 0, 0, 0.3);
-  --ui-trw-pop: 0 0 0 1px #34343a, 0 16px 36px -12px rgba(0, 0, 0, 0.6);
-}
+const css = `
+.ar-trw { min-width: 0; border-radius: var(--aui-radius-lg, 6px); background: var(--aui-surface, #fff); box-shadow: var(--aui-shadow-card, 0 0 0 1px #e2e6eb); color: var(--aui-ink, #0f1419); font-family: var(--aui-font, system-ui, sans-serif); font-size: 13px; overflow: hidden; }
+.ar-trw__head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--aui-border, #e2e6eb); }
+.ar-trw__title { margin: 0; font-size: 14px; font-weight: 600; }
+.ar-trw__state { padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--aui-success-soft, #e8f4ee); color: var(--aui-success, #277350); }
+.ar-trw__state[data-status="running"] { background: var(--aui-info-soft, #edf1f8); color: var(--aui-info, #3d5a99); }
+.ar-trw__state[data-status="failed"] { background: var(--aui-danger-soft, #fdecec); color: var(--aui-danger, #c23838); }
+.ar-trw__sum { display: flex; gap: 16px; margin: 0 0 0 auto; }
+.ar-trw__sum > div { display: flex; gap: 6px; align-items: baseline; }
+.ar-trw__sum dt { color: var(--aui-muted, #52606d); font-size: 12px; }
+.ar-trw__sum dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 600; }
+.ar-trw__axis, .ar-trw__row { display: grid; grid-template-columns: minmax(180px, 38%) 1fr; gap: 12px; padding: 0 16px; }
+.ar-trw__axis { height: 22px; align-items: center; color: var(--aui-muted, #52606d); font-size: 11px; font-variant-numeric: tabular-nums; border-bottom: 1px solid var(--aui-border, #e2e6eb); }
+.ar-trw__ticks { position: relative; height: 100%; margin-right: 36px; }
+.ar-trw__ticks > span { position: absolute; top: 4px; transform: translateX(-50%); }
+.ar-trw__ticks > span:first-child { transform: none; }
+.ar-trw__ticks > span:last-child { transform: translateX(-100%); }
+.ar-trw__tree { padding: 4px 0; }
+.ar-trw__row { align-items: center; height: 28px; cursor: pointer; outline: none; }
+.ar-trw__row:hover { background: var(--aui-subtle, #f4f6f8); }
+.ar-trw__row[aria-selected="true"] { background: var(--aui-info-soft, #edf1f8); }
+.ar-trw__row:focus-visible { box-shadow: inset 0 0 0 2px var(--aui-focus, #3d5a99); }
+.ar-trw__label { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.ar-trw__fold { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--aui-muted, #52606d); font-size: 10px; transform: rotate(90deg); transition: transform 120ms ease; }
+.ar-trw__fold[data-folded] { transform: none; }
+.ar-trw__fold[data-leaf] { visibility: hidden; }
+.ar-trw__icon { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; }
+.ar-trw__icon > svg, .ar-trw__icon > img { width: 14px; height: 14px; }
+.ar-trw__swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--ar-trw-kind); }
+.ar-trw__name { overflow: hidden; text-overflow: ellipsis; }
+.ar-trw__row[data-kind="agent"] .ar-trw__name, .ar-trw__row[data-kind="subagent"] .ar-trw__name { font-weight: 600; }
+.ar-trw__detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--aui-muted, #52606d); }
+.ar-trw__flag { flex: none; padding: 0 5px; border-radius: 999px; font-size: 10px; line-height: 16px; background: var(--aui-warning-soft, #fff5d6); color: var(--aui-warning, #875e00); }
+.ar-trw__flag[data-bad] { background: var(--aui-danger-soft, #fdecec); color: var(--aui-danger, #c23838); }
+.ar-trw__lane { position: relative; height: 100%; margin-right: 36px; }
+.ar-trw__bar { position: absolute; top: 9px; height: 10px; min-width: 2px; border-radius: 2px; background: var(--ar-trw-kind); }
+.ar-trw__row[data-status="running"] .ar-trw__bar { animation: ar-trw-pulse 1.4s ease-in-out infinite; }
+.ar-trw__row[data-status="failed"] .ar-trw__bar { background: var(--aui-red, #eb5757); }
+.ar-trw__dur { position: absolute; top: 7px; margin-left: 6px; font-size: 11px; color: var(--aui-muted, #52606d); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ar-trw__row[data-kind="agent"] { --ar-trw-kind: var(--aui-primary, #101a38); }
+.ar-trw__row[data-kind="subagent"] { --ar-trw-kind: var(--aui-purple, #6d4ab8); }
+.ar-trw__row[data-kind="llm"] { --ar-trw-kind: var(--aui-blue, #3d5a99); }
+.ar-trw__row[data-kind="tool"] { --ar-trw-kind: #2a9d8f; }
+.ar-trw__panel { margin: 4px 16px 16px; padding: 10px 12px; border-radius: var(--aui-radius, 4px); background: var(--aui-subtle, #f4f6f8); }
+.ar-trw__panel-head { display: flex; align-items: center; gap: 8px; }
+.ar-trw__panel-title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.ar-trw__kind { color: var(--aui-muted, #52606d); font-size: 12px; }
+.ar-trw__close { margin-left: auto; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--aui-radius-sm, 3px); background: transparent; color: var(--aui-muted, #52606d); font-size: 16px; line-height: 1; cursor: pointer; }
+.ar-trw__close:focus-visible { outline: 2px solid var(--aui-focus, #3d5a99); }
+.ar-trw__facts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 0; }
+.ar-trw__facts dt { color: var(--aui-muted, #52606d); font-size: 11px; }
+.ar-trw__facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ar-trw__pre-label { margin: 10px 0 4px; color: var(--aui-muted, #52606d); font-size: 11px; }
+.ar-trw__pre { margin: 0; padding: 8px; border-radius: var(--aui-radius-sm, 3px); background: var(--aui-surface, #fff); font-family: var(--aui-font-mono, ui-monospace, monospace); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
+.ar-trw__pre[data-bad] { margin-top: 8px; color: var(--aui-danger, #c23838); background: var(--aui-danger-soft, #fdecec); }
+@keyframes ar-trw-pulse { 50% { opacity: 0.55; } }
+@media (prefers-reduced-motion: reduce) { .ar-trw__row[data-status="running"] .ar-trw__bar { animation: none; } .ar-trw__fold { transition: none; } }
 `;

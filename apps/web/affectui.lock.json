@@ -1,26 +1,4 @@
 {
-  "agent-ledger": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/agent-ledger.tsx",
-        "sha256": "998dab22586056c462737e21111e90928b01081a70cc51235f1acb36da45d7fd"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
-  "agent-trail": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/agent-trail.tsx",
-        "sha256": "0471d3988c632e0bf7e092cbbb9b5148e6c5f024bc3edb68bcc1afe0b349ec17"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
   "avatar": {
     "tier": "free",
     "files": [
@@ -109,45 +87,12 @@
     "dependencies": [],
     "registryDependencies": []
   },
-  "command-menu": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/command-menu.tsx",
-        "sha256": "b804be9cb15b7ff256a8eef5f0dd8e73eff121b67518c14fb97386b33d39a699"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
   "context-menu": {
     "tier": "free",
     "files": [
       {
         "path": "src/components/ui/context-menu.tsx",
         "sha256": "bcaa9ad15bc53524b8845594fece53c2fdad6e67bac8ef4c2f282642597ef775"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
-  "cost-waterfall": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/cost-waterfall.tsx",
-        "sha256": "f04d0b0ccbd85c6c6f4b9acfa82a766fd74ba55121cc42ab89e72d6283637927"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
-  "data-table": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/data-table.tsx",
-        "sha256": "9e17c7cce3969e704fa9c77f567d30fb274b2d1f14a2b7d19ec58ffe86793db6"
       }
     ],
     "dependencies": [],
@@ -175,17 +120,6 @@
     "dependencies": [],
     "registryDependencies": []
   },
-  "diff-timeline": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/diff-timeline.tsx",
-        "sha256": "25560ccf9d509c96d7e00c69752555ba9dbfe09e867219f8c441c291b18b2fce"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
   "dropdown-menu": {
     "tier": "free",
     "files": [
@@ -203,17 +137,6 @@
       {
         "path": "src/components/ui/empty-state.tsx",
         "sha256": "425c9c03937cbb1d289cc1632958f4b94e018bcdb9de2c980b60968ff929793f"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
-  "fan-out-grid": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/fan-out-grid.tsx",
-        "sha256": "b9a356f5f156d0125e7c12e1162bdd4c1b22bbcb0ebe5935d0eb6f946fc824d1"
       }
     ],
     "dependencies": [],
@@ -296,17 +219,6 @@
     "dependencies": [],
     "registryDependencies": []
   },
-  "parallel-attempts": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/parallel-attempts.tsx",
-        "sha256": "ede9d906a045584c862503aec2294755bb296e96ad87fe24a0830eca78e103ad"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
   "popover": {
     "tier": "free",
     "files": [
@@ -335,28 +247,6 @@
       {
         "path": "src/components/ui/resizable.tsx",
         "sha256": "81446094762dccb6eaf2fd1e981bc19e1897efae2d5d331a86f154bf3ace7d90"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
-  "review-center": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/review-center.tsx",
-        "sha256": "c119ab296a182bfd53e569c8255694476b68bbb08a28da8b1571354f61395baf"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
-  "running-now": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/running-now.tsx",
-        "sha256": "b58630594d89eb8ec4520e2619e8db7e9bf23ea99cbf90732813bd90db376e07"
       }
     ],
     "dependencies": [],
@@ -428,17 +318,6 @@
     "dependencies": [],
     "registryDependencies": []
   },
-  "stat-card": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/stat-card.tsx",
-        "sha256": "2123c9085dcb45d2a59ee00d46203f8d9cb19286d0916cd3714085f7d84844e0"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
   "switch": {
     "tier": "free",
     "files": [
@@ -483,17 +362,6 @@
     "dependencies": [],
     "registryDependencies": []
   },
-  "toaster": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/toaster.tsx",
-        "sha256": "489cda966577694c24c67d01aa9bc1a677aa76fdbcff590ac221b55d5e1e3f7c"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
   "toggle-group": {
     "tier": "free",
     "files": [
@@ -527,34 +395,12 @@
     "dependencies": [],
     "registryDependencies": []
   },
-  "trace-waterfall": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/trace-waterfall.tsx",
-        "sha256": "970561321da3f547790bfe49f3a2d812c6c8c33bdae90e85c6e0dac2b51c6a66"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
   "tree-view": {
     "tier": "free",
     "files": [
       {
         "path": "src/components/ui/tree-view.tsx",
         "sha256": "d43ffcd54776400684a89a571dc752e8ef895a494832b62447d254cfa7f46a58"
-      }
-    ],
-    "dependencies": [],
-    "registryDependencies": []
-  },
-  "trend-chart": {
-    "tier": "pro",
-    "files": [
-      {
-        "path": "src/components/ui/trend-chart.tsx",
-        "sha256": "7063ba17342f5ad70999ba020f89d54b418b2f4e79b245c6f56f5df8e34dcb7f"
       }
     ],
     "dependencies": [],
