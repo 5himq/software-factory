@@ -44,8 +44,12 @@ import {
   callbackPath,
   completeMobileSsoTransaction,
   exchangeMobileSso,
+  launchMobileSso,
+  launchPath,
   type MobileSsoOptions,
+  mobileSsoCookie,
   pendingMobileSso,
+  readMobileSsoCookie,
   startMobileSso,
 } from "./mobile-sso.ts";
 import {
@@ -163,6 +167,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
   const runnerLoginThrottle = createMobileLoginThrottle();
   const enrollFailures = failureThrottle();
   const pollFailures = failureThrottle(100);
+  const approveFailures = failureThrottle();
   const sinks = hostedSinks(options.placement);
   if (!options.placement) mkdirSync(dir, { recursive: true, mode: 0o700 });
   let provider = options.kms ?? (options.placement ? undefined : kmsProvider(dir));
@@ -461,11 +466,22 @@ export async function createHostedApp(options: HostedOptions = {}) {
       bearer
         ? mobileIdentity(s, bearer, workspaceHeader, directory)
         : identify(s, tx, token, selected, directory);
+    if (path === launchPath && req.method === "GET") {
+      const url = new URL(req.url);
+      const transactionId = url.searchParams.get("transactionId");
+      const launchToken = url.searchParams.get("token");
+      if (!transactionId || !launchToken) fail(401, "Invalid SSO transaction");
+      return storage.catalog.transaction((tx) =>
+        launchMobileSso(tx, transactionId, launchToken, origin, sso),
+      );
+    }
     if (path === callbackPath && req.method === "GET") {
       const transactionId = new URL(req.url).searchParams.get("transactionId");
       if (!transactionId) fail(401, "Provider authentication required");
+      const binding = readMobileSsoCookie(req, origin);
+      if (!binding) fail(401, "Invalid SSO transaction");
       const pending = await storage.catalog.transaction((tx) =>
-        pendingMobileSso(tx, transactionId),
+        pendingMobileSso(tx, transactionId, binding),
       );
       const denyRedirect = () => {
         const redirect = new URL(pending.input.redirectUri);
@@ -473,7 +489,12 @@ export async function createHostedApp(options: HostedOptions = {}) {
         redirect.searchParams.set("state", pending.input.state);
         return new Response(null, {
           status: 302,
-          headers: { location: redirect.href, "referrer-policy": "no-referrer" },
+          headers: {
+            location: redirect.href,
+            "referrer-policy": "no-referrer",
+            "cache-control": "no-store",
+            "set-cookie": mobileSsoCookie("", origin),
+          },
         });
       };
       const provider = sso.providers?.find((p) => p.id === pending.input.providerId);
@@ -481,7 +502,16 @@ export async function createHostedApp(options: HostedOptions = {}) {
       const userId = await provider.authenticate(req, transactionId);
       if (!userId) return denyRedirect();
       return catalog(true, (s, tx) =>
-        completeMobileSsoTransaction(tx, s, transactionId, userId, provider.id, directory),
+        completeMobileSsoTransaction(
+          tx,
+          s,
+          transactionId,
+          userId,
+          provider.id,
+          directory,
+          binding,
+          origin,
+        ),
       );
     }
     if (path.startsWith("/api/hosted/mobile/")) {
@@ -723,7 +753,20 @@ export async function createHostedApp(options: HostedOptions = {}) {
         }
         if (p[2] === "runners" && p[3] === "device" && p[4] === "approve" && p.length === 5) {
           if (method !== "POST") fail(405, "Unsupported method");
-          return approveRunnerDevice(s, w, role, b, u.id, directory);
+          if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
+          const ipKey = `ip/${clientIp(req, peer)}`;
+          const userKey = `user/${u.id}`;
+          if (approveFailures.blocked(ipKey) || approveFailures.blocked(userKey))
+            fail(429, "Too many attempts");
+          try {
+            return approveRunnerDevice(s, w, role, b, u.id, directory);
+          } catch (err) {
+            if (err instanceof HttpError && (err.status === 400 || err.status === 404)) {
+              approveFailures.fail(ipKey);
+              approveFailures.fail(userKey);
+            }
+            throw err;
+          }
         }
         if (p[2] === "runners")
           return manageRunners(w, role, p.slice(3), method, b, origin, u.id, directory);
