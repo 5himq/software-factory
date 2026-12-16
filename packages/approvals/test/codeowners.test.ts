@@ -1,10 +1,11 @@
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { codeOwnerPrincipals, compilePattern, ownersOf, parseCodeOwners } from "../src/index.ts";
 
 function owns(pattern: string, path: string): boolean {
-  const re = compilePattern(pattern);
-  if (!(re instanceof RegExp)) throw Error(re.error);
-  return re.test(path);
+  const matcher = compilePattern(pattern);
+  if ("error" in matcher) throw Error(matcher.error);
+  return matcher.test(path);
 }
 
 describe("CODEOWNERS patterns", () => {
@@ -118,5 +119,95 @@ describe("CODEOWNERS files", () => {
       "org/web": [{ kind: "user", id: "eve" }],
     });
     expect(result.principals).toEqual([{ kind: "user", id: "eve" }]);
+  });
+});
+
+// The regular-expression compiler this package used before the bounded matcher (#130). It is
+// kept here only as an oracle: the new matcher must agree with it on every pattern and path.
+function regexOracle(pattern: string): RegExp {
+  const escapeChar = (ch: string) => (/[.*+?^${}()|[\]\\/]/.test(ch) ? `\\${ch}` : ch);
+  const segment = (text: string) => {
+    let out = "";
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i] as string;
+      if (ch === "\\") out += escapeChar(text[++i] as string);
+      else if (ch === "*") {
+        out += "[^/]*";
+        while (text[i + 1] === "*") i++;
+      } else if (ch === "?") out += "[^/]";
+      else out += escapeChar(ch);
+    }
+    return out;
+  };
+  let p = pattern;
+  const rooted = p.startsWith("/");
+  if (rooted) p = p.slice(1);
+  const dirOnly = p.endsWith("/");
+  if (dirOnly) p = p.slice(0, -1);
+  if (p === "") return /^.+$/;
+  const anchored = rooted || p.includes("/");
+  const segments = p.split("/");
+  let body = "";
+  for (const [i, s] of segments.entries()) {
+    const last = i === segments.length - 1;
+    if (s === "**") body += last ? ".*" : "(?:.*/)?";
+    else body += last ? segment(s) : `${segment(s)}/`;
+  }
+  const lastSegment = segments[segments.length - 1];
+  let suffix = "(?:/.*)?";
+  if (dirOnly) suffix = "/.+";
+  else if (lastSegment === "**") suffix = "";
+  else if (lastSegment === "*" && segments.length > 1) suffix = "";
+  return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${body}${suffix}$`);
+}
+
+describe("CODEOWNERS matcher", () => {
+  const name = fc.constantFrom("a", "b", "ab", "a.md", "x+y", "#n", "src", "docs");
+  const patternSegment = fc.constantFrom(
+    "a",
+    "b",
+    "*",
+    "**",
+    "?",
+    "a*",
+    "*.md",
+    "a?",
+    "x+y",
+    "\\#n",
+  );
+  const pattern = fc
+    .tuple(fc.boolean(), fc.array(patternSegment, { minLength: 1, maxLength: 4 }), fc.boolean())
+    .map(([rooted, segments, dir]) => `${rooted ? "/" : ""}${segments.join("/")}${dir ? "/" : ""}`);
+  const path = fc.array(name, { minLength: 1, maxLength: 6 }).map((s) => s.join("/"));
+
+  it("agrees with the previous regular-expression semantics", () => {
+    fc.assert(
+      fc.property(pattern, path, (p, file) => {
+        const matcher = compilePattern(p);
+        if ("error" in matcher) return;
+        expect(matcher.test(file)).toBe(regexOracle(p).test(file));
+      }),
+      { numRuns: 5_000 },
+    );
+  });
+
+  it("returns a boolean for very deep paths instead of overflowing the stack", () => {
+    const deep = Array.from({ length: 50_000 }, () => "a").join("/");
+    expect(owns("z", deep)).toBe(false);
+    expect(owns("*.js", deep)).toBe(false);
+    expect(owns("docs/", deep)).toBe(false);
+    expect(owns("a", deep)).toBe(true);
+    expect(owns("**/a/**", deep)).toBe(true);
+  });
+
+  it("matches pathological patterns and paths in bounded time", () => {
+    // Many `**` steps and star-heavy segments over a deep path that never matches the tail.
+    const pattern = `${Array.from({ length: 40 }, () => "**/a*a*a*a*").join("/")}/c`;
+    const path = Array.from({ length: 400 }, () => "aaaaaaaaaaaaaaaaaaab").join("/");
+    const matcher = compilePattern(pattern);
+    if ("error" in matcher) throw Error(matcher.error);
+    const started = performance.now();
+    expect(matcher.test(path)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 });

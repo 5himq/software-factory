@@ -21,7 +21,7 @@ export type CodeOwnersRule = {
   line: number;
   pattern: string;
   owners: CodeOwner[];
-  matcher: RegExp;
+  matcher: PathMatcher;
 };
 
 export type CodeOwnersIssue = {
@@ -57,63 +57,139 @@ function fields(line: string): string[] {
   return out;
 }
 
-function escapeRegex(ch: string): string {
-  return /[.*+?^${}()|[\]\\/]/.test(ch) ? `\\${ch}` : ch;
-}
+/**
+ * A compiled CODEOWNERS pattern. Patterns and paths both come from the pull request, so the
+ * matcher never builds a regular expression: it compares segment by segment in time bounded
+ * by pattern length × path length, and no pattern can make it backtrack exponentially.
+ */
+export type PathMatcher = {
+  /** True when the pattern owns the repository-relative `path`. */
+  test(path: string): boolean;
+};
 
-function segmentSource(segment: string): string | { error: string } {
-  let out = "";
-  for (let i = 0; i < segment.length; i++) {
-    const ch = segment[i] as string;
+type Token = { kind: "literal"; char: string } | { kind: "one" } | { kind: "star" };
+
+/**
+ * One step of a compiled pattern: a segment that must match exactly one path segment, or a
+ * run of whole path segments (`min` is 0 for "any number" and 1 for "at least one").
+ */
+type Step = { kind: "segment"; tokens: Token[] } | { kind: "any"; min: 0 | 1 };
+
+function segmentTokens(segment: string): Token[] | { error: string } {
+  const tokens: Token[] = [];
+  const chars = Array.from(segment);
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i] as string;
     if (ch === "\\") {
-      const next = segment[i + 1];
+      const next = chars[i + 1];
       if (next === undefined) return { error: "a pattern can't end with a backslash" };
-      out += escapeRegex(next);
+      tokens.push({ kind: "literal", char: next });
       i++;
     } else if (ch === "*") {
-      out += "[^/]*";
-      while (segment[i + 1] === "*") i++;
-    } else if (ch === "?") out += "[^/]";
+      // Inside a segment `**` is the same as `*`.
+      if (tokens.at(-1)?.kind !== "star") tokens.push({ kind: "star" });
+    } else if (ch === "?") tokens.push({ kind: "one" });
     else if (ch === "[" || ch === "]")
       return { error: "character ranges ([ ]) are not supported in CODEOWNERS" };
-    else out += escapeRegex(ch);
+    else tokens.push({ kind: "literal", char: ch });
   }
-  return out;
+  return tokens;
 }
 
-/** Compiles one CODEOWNERS pattern to a regular expression over repository-relative paths. */
-export function compilePattern(pattern: string): RegExp | { error: string } {
+/** Wildcard match inside one segment. Backtracks only to the latest star, so it stays cheap. */
+function matchSegment(tokens: readonly Token[], text: string): boolean {
+  const chars = Array.from(text);
+  let t = 0;
+  let c = 0;
+  let starToken = -1;
+  let starChar = -1;
+  while (c < chars.length) {
+    const token = tokens[t];
+    if (token && token.kind !== "star" && (token.kind === "one" || token.char === chars[c])) {
+      t++;
+      c++;
+    } else if (token?.kind === "star") {
+      starToken = t++;
+      starChar = c;
+    } else if (starToken !== -1) {
+      t = starToken + 1;
+      c = ++starChar;
+    } else {
+      return false;
+    }
+  }
+  while (tokens[t]?.kind === "star") t++;
+  return t === tokens.length;
+}
+
+/**
+ * Matches a compiled pattern against path segments. `next[p]` says whether steps `p..` match the
+ * segments after `s`; `cur[p]` the same from `s`. Filled bottom-up from the end of the path, so
+ * it uses two rows of memory and no recursion: a path with tens of thousands of segments can't
+ * overflow the stack.
+ */
+function matchSteps(steps: readonly Step[], path: readonly string[]): boolean {
+  const n = steps.length;
+  let next = new Uint8Array(n + 1);
+  let cur = new Uint8Array(n + 1);
+  for (let s = path.length; s >= 0; s--) {
+    const more = s < path.length;
+    cur[n] = more ? 0 : 1;
+    for (let p = n - 1; p >= 0; p--) {
+      const step = steps[p] as Step;
+      let ok: boolean;
+      if (step.kind === "segment")
+        ok = more && next[p + 1] === 1 && matchSegment(step.tokens, path[s] as string);
+      else if (step.min === 0) ok = cur[p + 1] === 1 || (more && next[p] === 1);
+      else ok = more && (next[p + 1] === 1 || next[p] === 1);
+      cur[p] = ok ? 1 : 0;
+    }
+    [next, cur] = [cur, next];
+  }
+  return next[0] === 1;
+}
+
+function matcherOf(steps: readonly Step[]): PathMatcher {
+  return { test: (path) => matchSteps(steps, path.split("/")) };
+}
+
+/** Compiles one CODEOWNERS pattern to a matcher over repository-relative paths. */
+export function compilePattern(pattern: string): PathMatcher | { error: string } {
   if (pattern.startsWith("!")) return { error: "negation (!) is not supported in CODEOWNERS" };
   let p = pattern;
   const rooted = p.startsWith("/");
   if (rooted) p = p.slice(1);
   const dirOnly = p.endsWith("/");
   if (dirOnly) p = p.slice(0, -1);
-  if (p === "") return rooted ? /^.+$/ : { error: "empty pattern" };
+  if (p === "") return rooted ? { test: (path) => path !== "" } : { error: "empty pattern" };
   // A slash anywhere but the end anchors the pattern to the repository root.
   const anchored = rooted || p.includes("/");
   const segments = p.split("/");
   if (segments.some((s) => s === "")) return { error: "a pattern can't contain `//`" };
-  let body = "";
+  const steps: Step[] = anchored ? [] : [{ kind: "any", min: 0 }];
   for (const [i, segment] of segments.entries()) {
     const last = i === segments.length - 1;
     if (segment === "**") {
-      body += last ? ".*" : "(?:.*/)?";
+      // A middle `**` matches zero or more directories; a trailing one, everything below.
+      steps.push({ kind: "any", min: last ? 1 : 0 });
       continue;
     }
-    const source = segmentSource(segment);
-    if (typeof source !== "string") return source;
-    body += last ? source : `${source}/`;
+    const tokens = segmentTokens(segment);
+    if (!Array.isArray(tokens)) return tokens;
+    steps.push({ kind: "segment", tokens });
   }
   const lastSegment = segments[segments.length - 1];
-  let suffix: string;
-  if (dirOnly) suffix = "/.+";
-  else if (lastSegment === "**") suffix = "";
+  if (dirOnly) steps.push({ kind: "any", min: 1 });
+  else if (lastSegment === "**") {
+    // Nothing more: the trailing `**` already covers everything below.
+  }
   // GitHub: `docs/*` matches `docs/a.md` but not `docs/sub/b.md`.
-  else if (lastSegment === "*" && segments.length > 1) suffix = "";
+  else if (lastSegment === "*" && segments.length > 1) {
+    // The pattern ends at the direct child.
+  }
   // Otherwise the pattern names a file, or a directory and everything under it.
-  else suffix = "(?:/.*)?";
-  return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${body}${suffix}$`);
+  else steps.push({ kind: "any", min: 0 });
+  return matcherOf(steps);
 }
 
 export function parseCodeOwners(text: string): CodeOwners {
@@ -126,7 +202,7 @@ export function parseCodeOwners(text: string): CodeOwners {
     const [pattern, ...ownerFields] = parts;
     if (pattern === undefined) continue;
     const matcher = compilePattern(pattern);
-    if (!(matcher instanceof RegExp)) {
+    if ("error" in matcher) {
       issues.push({ line, kind: "invalid_pattern", message: `${pattern}: ${matcher.error}` });
       continue;
     }

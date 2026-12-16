@@ -9,6 +9,7 @@ export {
   compilePattern,
   matchingRule,
   ownersOf,
+  type PathMatcher,
   parseCodeOwners,
 } from "./codeowners.ts";
 export { durationMs } from "./duration.ts";
