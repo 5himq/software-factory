@@ -275,6 +275,21 @@ for (const tier of ["low", "medium", "high"] as const) {
       );
     const hash = approval.bindsTo.find((b) => b.name === "change")?.hash;
     const diff = { path: "file.ts", side: "new", line: 2, body: "A note", artifactHash: hash };
+    if (tier === "low") {
+      for (const payload of [
+        { kind: "answer", questionId: "test", text: "Test" },
+        { kind: "retry" },
+        { kind: "rerun_gate", gate: "tests" },
+      ]) {
+        const result = await call("POST", path + "/actions", payload, {
+          ...bearer(session),
+          [MOBILE_WORKSPACE_HEADER]: w.id,
+          "idempotency-key": payload.kind,
+        });
+        if (payload.kind === "rerun_gate") expect(result.status, await result.text()).toBe(202);
+        else expect(await result.json()).toMatchObject({ code: "not_applicable" });
+      }
+    }
     if (tier === "high") {
       for (const kind of ["waive_gate", "resolve_gate", "revert"]) {
         const payload = {

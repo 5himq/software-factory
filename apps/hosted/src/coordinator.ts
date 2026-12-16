@@ -1143,6 +1143,8 @@ export function coordinator(
         });
     }
     for (const r of runs) {
+      // The demo shows a fixed running attempt without scheduling a worker.
+      if (r.id === "r_demoreviewrunning" && (await workspace()).appReviewDemo) continue;
       if (event) {
         if (!["running", "approved", "awaiting_approval", "applying", "queued"].includes(r.status))
           continue;
