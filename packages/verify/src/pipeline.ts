@@ -58,7 +58,14 @@ import { withRunLock, withSimulationLock } from "./lock.ts";
 import type { VerifyFact, VerifyLog } from "./log.ts";
 import { countReopens, localPeriod } from "./periods.ts";
 import { resolveVerifyPlan, type VerifyPlan } from "./resolve.ts";
-import { FINAL, type LoggedPass, passIdFor, reusablePass, runStateOf } from "./state.ts";
+import {
+  FINAL,
+  type LoggedPass,
+  PASS_KEY_HEX,
+  passIdFor,
+  reusablePass,
+  runStateOf,
+} from "./state.ts";
 
 export type PullRequestVerifierDeps = {
   agentrail?: AgentrailAccess;
@@ -139,11 +146,13 @@ function nonce(): string {
  * What a pass ran on: the effective plan (the workflow, its gates and runner, all from the base
  * revision) and the change's mutable inputs (title, body, labels, author). A completed pass with
  * the same artifact and key still answers for the change; any difference verifies it again
- * (R1 finding GATE-01). 12 hex digits, carried in the pass id.
+ * (R1 finding GATE-01). 32 hex digits (128 bits), carried in the pass id: the change's author
+ * controls the mutable inputs, so a shorter key could be ground offline until it collides with
+ * an earlier pass and reuses that verdict without running the gates the base now requires.
  */
 async function passKey(plan: VerifyPlan, change: Change): Promise<string> {
   const digest = await digestOf({ plan: plan.configDigest, inputs: changeInputsDigest(change) });
-  return digest.slice("sha256:".length, "sha256:".length + 12);
+  return digest.slice("sha256:".length, "sha256:".length + PASS_KEY_HEX);
 }
 
 // A restart creates a new Factory pass, but must replay the original paid request.

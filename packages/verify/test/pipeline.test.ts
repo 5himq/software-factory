@@ -4,15 +4,19 @@
  */
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { type FactoryEvent, validate } from "@agentrail/contracts";
+import { digestOfSync } from "@agentrail/gates";
 import { projectLedger } from "@agentrail/ledger";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   baseConfigLoader,
   createPullRequestVerifier,
   evidenceRows,
+  type FactoryConfig,
   memoryEvidenceSink,
   memoryVerifyLog,
   type PullRequestVerifierDeps,
+  passKeyOf,
+  resolveVerifyPlan,
   type VerifyOutcome,
   type VerifyResult,
   verifyRunIdFor,
@@ -72,6 +76,21 @@ async function setup(
 }
 
 const types = (events: readonly FactoryEvent[]) => events.map((e) => e.type);
+
+/**
+ * Rewrites a logged pass as one written before 128-bit keys: its id keeps only the first 12 hex
+ * digits of the key, as a pass logged by an earlier release would.
+ */
+function asLegacyPass(log: { readonly events: readonly FactoryEvent[] }, passId: string) {
+  const key = passKeyOf(passId);
+  if (key === undefined) throw new Error(`no key in ${passId}`);
+  const legacy = passId.replace(`.${key}-`, `.${key.slice(0, 12)}-`);
+  const events = log.events as FactoryEvent[];
+  for (const [i, e] of events.entries())
+    events[i] = JSON.parse(JSON.stringify(e).replaceAll(passId, legacy)) as FactoryEvent;
+  expect(passKeyOf(legacy)).toBe(key.slice(0, 12));
+  return legacy;
+}
 
 describe("createPullRequestVerifier", () => {
   it("verifies a labeled PR: a successful check run, the lifecycle events, a ledger entry", async () => {
@@ -299,6 +318,7 @@ spec:
     const { gh, log, verify } = await setup([{ number: 15, base, head, labels: LABEL }]);
     try {
       const first = verified(await verify({ repo: SLUG, number: 15 }, { signal: signal() }));
+      expect(passKeyOf(first.passId)).toMatch(/^[0-9a-f]{32}$/);
       expect(skippedReason(await verify({ repo: SLUG, number: 15 }, { signal: signal() }))).toBe(
         "already_verified",
       );
@@ -343,6 +363,24 @@ spec:
       await gh.close();
     }
   }, 30_000); // Three verifications with real git: 2-3 s alone, over 5 s on a loaded 2-CPU runner.
+
+  it("verifies again instead of reusing a completed pass logged with a legacy 12-hex key", async () => {
+    const head = await repo.commit({ "src/app.txt": "two\n" });
+    const { gh, log, verify } = await setup([{ number: 16, base, head, labels: LABEL }]);
+    try {
+      const first = verified(await verify({ repo: SLUG, number: 16 }, { signal: signal() }));
+      const legacy = asLegacyPass(log, first.passId);
+      const again = verified(await verify({ repo: SLUG, number: 16 }, { signal: signal() }));
+      expect(again.passId).not.toBe(legacy);
+      expect(again.artifactHash).toBe(first.artifactHash);
+      expect(passKeyOf(again.passId)).toBe(passKeyOf(first.passId));
+      expect(skippedReason(await verify({ repo: SLUG, number: 16 }, { signal: signal() }))).toBe(
+        "already_verified",
+      );
+    } finally {
+      await gh.close();
+    }
+  });
 
   it("skips a repository whose base has no .factory/ and reports a broken workflow as an error", async () => {
     const bare = await fixtureRepo();
@@ -595,6 +633,69 @@ it("resumes a linked execution when its ID could not be written to the saved req
     expect(row?.metrics).toMatchObject({ attempt: 1, launch_unconfirmed: 0 });
     expect(row?.evidence?.[0]?.url).toBe(`https://app.agentrail.co/executions/${id}?attempt=1`);
   } finally {
+    await gh.close();
+  }
+});
+
+it("launches again instead of resuming a timed-out launch logged with a legacy 12-hex key", async () => {
+  const sink = memoryEvidenceSink();
+  const blocked = Promise.withResolvers<void>();
+  const { gh, log, target, keys, launchDir, settings } = await simulationFixture(0, {
+    async put(input) {
+      await blocked.promise;
+      return sink.put(input);
+    },
+  });
+  let config: FactoryConfig | undefined;
+  const verify = createPullRequestVerifier({
+    ...settings,
+    async loadConfig(change, signal) {
+      const loaded = await settings.loadConfig(change, signal);
+      if (loaded.ok && loaded.config) config = loaded.config;
+      return loaded;
+    },
+  });
+  try {
+    const first = verified(await verify(target, { signal: signal() }));
+    blocked.resolve();
+    const timeout = evidenceRows(log.events, first.artifactHash, first.passId)[0];
+    expect(timeout?.summary).toContain("Timed out");
+    expect(timeout?.metrics).toBeUndefined();
+    expect(keys).toHaveLength(1);
+
+    // The launch record a release with 12-hex keys would have saved for the same launch, so
+    // only the key comparison in the pass log stands between the next pass and replaying it.
+    if (!config) throw new Error("no config loaded");
+    const resolved = await resolveVerifyPlan(config, "verify.pull-request");
+    if (!resolved.ok) throw new Error(resolved.error);
+    const gate = resolved.plan.gates.find((g) => g.name === "signup");
+    if (!gate) throw new Error("no signup gate");
+    const launchKeyOf = (passId: string) =>
+      digestOfSync({
+        passId,
+        artifact: first.artifactHash,
+        gate: gate.name,
+        definition: gate.definitionDigest,
+      }).replace(/^sha256:/, "");
+    expect(launchKeyOf(first.passId)).toBe(keys[0]);
+    const legacy = asLegacyPass(log, first.passId);
+    const legacyKey = launchKeyOf(legacy);
+    const saved = JSON.parse(await readFile(`${launchDir}/${keys[0]}.json`, "utf8"));
+    await writeFile(
+      `${launchDir}/${legacyKey}.json`,
+      JSON.stringify({ ...saved, key: legacyKey, passId: legacy }),
+    );
+
+    // With the current key the next pass replays the timed-out launch (see the test below).
+    // A legacy key never equals it, so the pass starts a launch of its own.
+    const retried = verified(await verify(target, { signal: signal(), rerun: ["signup"] }));
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(keys[1]).not.toBe(legacyKey);
+    const row = evidenceRows(log.events, retried.artifactHash, retried.passId)[0];
+    expect(row?.metrics).toMatchObject({ attempt: 1, launch_unconfirmed: 0 });
+  } finally {
+    blocked.resolve();
     await gh.close();
   }
 });
