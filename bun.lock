@@ -305,6 +305,14 @@
         "pg": "^8.16.3",
       },
     },
+    "packages/daemon": {
+      "name": "@agentrail/daemon",
+      "version": "0.0.0",
+      "dependencies": {
+        "@agentrail/contracts": "workspace:*",
+        "@agentrail/sandbox": "workspace:*",
+      },
+    },
     "packages/design-tokens": {
       "name": "@agentrail/design-tokens",
       "version": "0.0.0",
@@ -914,6 +922,8 @@
     "@agentrail/contracts": ["@agentrail/contracts@workspace:packages/contracts"],
 
     "@agentrail/core": ["@agentrail/core@workspace:packages/core"],
+
+    "@agentrail/daemon": ["@agentrail/daemon@workspace:packages/daemon"],
 
     "@agentrail/design-tokens": ["@agentrail/design-tokens@workspace:packages/design-tokens"],
 

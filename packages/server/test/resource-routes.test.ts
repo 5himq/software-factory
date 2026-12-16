@@ -88,6 +88,8 @@ spec:
   git(repo, ["worktree", "add", "-b", "feat/stale", wtStale]);
   git(repo, ["worktree", "add", "-b", "feat/active", wtActive]);
   writeFileSync(join(wtStale, "scratch.bin"), "x".repeat(4096));
+  git(wtStale, ["add", "scratch.bin"]);
+  git(wtStale, ["commit", "-m", "scratch"]);
   return { repo, wtStale, wtActive };
 }
 
