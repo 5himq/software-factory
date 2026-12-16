@@ -5,7 +5,8 @@ import type { Change } from "@agentrail/gates";
 import type { AuthorModel, CatalogEntry } from "./types.ts";
 
 /** Same pattern as common.schema.json#/$defs/ModelSelector. */
-const SELECTOR = /^([a-z0-9][a-z0-9_-]*)\/([A-Za-z0-9*][A-Za-z0-9.*:_-]*)$/;
+const SELECTOR =
+  /^([a-z0-9][a-z0-9_-]*)\/([A-Za-z0-9*][A-Za-z0-9.*:_-]*(?:\/[A-Za-z0-9*][A-Za-z0-9.*:_-]*)*)$/;
 
 export type Selector = { vendor: string; model: RegExp; text: string };
 

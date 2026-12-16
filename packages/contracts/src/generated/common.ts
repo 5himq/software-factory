@@ -55,14 +55,17 @@ export type Permissions = "read_only" | "workspace_write";
 export type IsolationTier = "microvm" | "container" | "vm" | "direct";
 
 /**
- * A model as '<vendor>/<model>'. The model part may contain '*' to match any model, as in
- * 'openai/*'.
+ * A model as '<vendor>/<model>'. The model part may carry further '/'-separated segments, as
+ * namespaced ids do ('openai/Qwen/Qwen2.5-Coder-7B-Instruct'), and may contain '*' to match any
+ * model, as in 'openai/*'. Every segment starts with a letter or digit, so an empty or traversing
+ * ('..') segment is not a model.
  */
 export type ModelSelector = string;
 
 /**
- * A concrete model as '<vendor>/<model>' without wildcards. Required for model router targets and
- * benchmark variants.
+ * A concrete model as '<vendor>/<model>' without wildcards, the model part optionally carrying
+ * further '/'-separated segments ('openai/meta-llama/llama-3.3-70b-instruct:free'). Required for
+ * model router targets and benchmark variants.
  */
 export type ConcreteModel = string;
 

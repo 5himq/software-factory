@@ -54,6 +54,10 @@ function validatePattern(key: string, index: number): string | undefined {
   if (key.length === 0) return `${at}: model pattern must not be empty`;
   if (FORBIDDEN_KEYS.has(key)) return `${at}: invalid model pattern`;
   if (/\s/.test(key)) return `${at}: invalid model pattern: must not contain whitespace`;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: a control character in a key is exactly what this refuses.
+  if (/[\u0000-\u001f\u007f]/.test(key)) {
+    return `${at}: invalid model pattern: must not contain control characters`;
+  }
 
   const firstStar = key.indexOf("*");
   if (firstStar !== -1 && firstStar !== key.length - 1) {
@@ -62,9 +66,6 @@ function validatePattern(key: string, index: number): string | undefined {
 
   const slash = key.indexOf("/");
   if (slash !== -1) {
-    if (key.indexOf("/", slash + 1) !== -1) {
-      return `${at}: invalid model pattern: expected at most one "/" (vendor/model)`;
-    }
     const vendor = key.slice(0, slash);
     const model = key.slice(slash + 1);
     if (!VENDOR_PATTERN.test(vendor)) {
@@ -72,6 +73,12 @@ function validatePattern(key: string, index: number): string | undefined {
     }
     if (model.length === 0) {
       return `${at}: invalid model pattern: missing model id or prefix after "/"`;
+    }
+    // Namespaced upstream ids keep every segment after the vendor (openai/Qwen/Qwen2.5-Coder-7B).
+    for (const segment of model.split("/")) {
+      if (segment.length === 0 || segment === "." || segment === "..") {
+        return `${at}: invalid model pattern: every "/" segment after the vendor must be a non-empty name, not "." or ".."`;
+      }
     }
   }
   return undefined;
@@ -432,8 +439,9 @@ function uniqueVendorWildcard(prices: PriceInput, bareModel: string): ModelPrice
  *
  * Resolution order:
  * 1. Exact match on the qualified id (`${provider}/${model}` when `provider` is supplied and
- *    `model` has no `/`, else `model`).
- * 2. Exact match on the bare model id (without `vendor/`).
+ *    `model` is not already prefixed with it, else `model`).
+ * 2. Exact match on the bare model id (without `vendor/`), which keeps any owner segment of a
+ *    namespaced id (`Qwen/Qwen2.5-Coder-7B-Instruct`).
  * 3. When `model` has no `/` and `provider` is unknown, a unique `vendor/${model}` exact match.
  * 4. Longest prefix wildcard matching the qualified id (e.g. `anthropic/claude-sonnet-*`,
  *    `anthropic/*`, `*`).
@@ -451,8 +459,21 @@ export function priceFor(
 
   const slash = trimmed.indexOf("/");
   const hasSlash = slash >= 0;
-  const qualified = !hasSlash && provider ? `${provider}/${trimmed}` : trimmed;
-  const bare = hasSlash ? trimmed.slice(slash + 1) : trimmed;
+  // A known provider names the vendor, so any other '/' belongs to the model's own owner
+  // ("Qwen/Qwen2.5-Coder-7B-Instruct"). Only an unknown provider has to read the first
+  // segment as the vendor.
+  const qualified =
+    provider === undefined
+      ? trimmed
+      : trimmed.startsWith(`${provider}/`)
+        ? trimmed
+        : `${provider}/${trimmed}`;
+  const bare =
+    provider === undefined
+      ? hasSlash
+        ? trimmed.slice(slash + 1)
+        : trimmed
+      : qualified.slice(provider.length + 1);
 
   if (Object.hasOwn(prices, qualified)) {
     const exact = prices[qualified];

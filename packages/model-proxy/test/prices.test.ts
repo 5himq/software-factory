@@ -132,7 +132,7 @@ describe("price table parsing and file loading", () => {
       {
         "anthropic/claude-*": { inputPerMTok: 1, outputPerMTok: 2, [`x ${secret}`]: 1 },
         [`Bearer ${secret}`]: { inputPerMTok: 1, outputPerMTok: 2 },
-        [`${secret}/a/b`]: { inputPerMTok: 1, outputPerMTok: 2 },
+        [`${secret}/a//b`]: { inputPerMTok: 1, outputPerMTok: 2 },
       },
       "bad.json",
     );
@@ -141,7 +141,7 @@ describe("price table parsing and file loading", () => {
     expect(res.error.problems).toEqual([
       'model "anthropic/claude-*": unknown field (a name that isn\'t shown) (allowed: inputPerMTok, outputPerMTok, cacheReadPerMTok, cacheWritePerMTok)',
       "entry #2: invalid model pattern: must not contain whitespace",
-      'entry #3: invalid model pattern: expected at most one "/" (vendor/model)',
+      'entry #3: invalid model pattern: every "/" segment after the vendor must be a non-empty name, not "." or ".."',
     ]);
     expect(res.error.message).not.toContain("test-token");
   });
@@ -158,7 +158,8 @@ describe("price table parsing and file loading", () => {
         "": { inputPerMTok: 1, outputPerMTok: 2 },
         "anthropic/*/sonnet": { inputPerMTok: 1, outputPerMTok: 2 },
         "anthropic/": { inputPerMTok: 1, outputPerMTok: 2 },
-        "a/b/c": { inputPerMTok: 1, outputPerMTok: 2 },
+        "a/b//c": { inputPerMTok: 1, outputPerMTok: 2 },
+        "a/../c": { inputPerMTok: 1, outputPerMTok: 2 },
         "bad space": { inputPerMTok: 1, outputPerMTok: 2 },
         "openai/bad-entry": "not-an-object",
         "openai/missing-output": { inputPerMTok: 1 },
@@ -176,7 +177,9 @@ describe("price table parsing and file loading", () => {
     expect(res.error.problems.some((p) => p.includes('missing model id or prefix after "/"'))).toBe(
       true,
     );
-    expect(res.error.problems.some((p) => p.includes('at most one "/"'))).toBe(true);
+    expect(
+      res.error.problems.filter((p) => p.includes('every "/" segment after the vendor')),
+    ).toHaveLength(2);
     expect(res.error.problems.some((p) => p.includes("whitespace"))).toBe(true);
     expect(res.error.problems.some((p) => p.includes("expected an object"))).toBe(true);
     expect(

@@ -71,14 +71,14 @@
       "enum": ["microvm", "container", "vm", "direct"]
     },
     "ModelSelector": {
-      "description": "A model as '<vendor>/<model>'. The model part may contain '*' to match any model, as in 'openai/*'.",
+      "description": "A model as '<vendor>/<model>'. The model part may carry further '/'-separated segments, as namespaced ids do ('openai/Qwen/Qwen2.5-Coder-7B-Instruct'), and may contain '*' to match any model, as in 'openai/*'. Every segment starts with a letter or digit, so an empty or traversing ('..') segment is not a model.",
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9_-]*/[A-Za-z0-9*][A-Za-z0-9.*:_-]*$"
+      "pattern": "^[a-z0-9][a-z0-9_-]*/[A-Za-z0-9*][A-Za-z0-9.*:_-]*(?:/[A-Za-z0-9*][A-Za-z0-9.*:_-]*)*$"
     },
     "ConcreteModel": {
-      "description": "A concrete model as '<vendor>/<model>' without wildcards. Required for model router targets and benchmark variants.",
+      "description": "A concrete model as '<vendor>/<model>' without wildcards, the model part optionally carrying further '/'-separated segments ('openai/meta-llama/llama-3.3-70b-instruct:free'). Required for model router targets and benchmark variants.",
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9_-]*/[A-Za-z0-9][A-Za-z0-9.:_-]*$"
+      "pattern": "^[a-z0-9][a-z0-9_-]*/[A-Za-z0-9][A-Za-z0-9.:_-]*(?:/[A-Za-z0-9][A-Za-z0-9.:_-]*)*$"
     },
     "Harness": {
       "description": "An agent harness, such as 'claude-code' or 'codex'.",
