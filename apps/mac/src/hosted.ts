@@ -336,10 +336,10 @@ export async function hostedWorkspaces(
   }
 }
 
-/** Reads a persisted hosted session if valid and matching `expectedOrigin` (when given). */
-export function readHostedSession(path: string, expectedOrigin?: string): HostedSession | null {
+/** Checks a persisted hosted session, and that it is for `expectedOrigin` (when given). */
+export function parseHostedSession(value: unknown, expectedOrigin?: string): HostedSession | null {
   try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const raw = value as Record<string, unknown>;
     if (
       typeof raw.origin !== "string" ||
       typeof raw.deviceId !== "string" ||
@@ -370,6 +370,15 @@ export function readHostedSession(path: string, expectedOrigin?: string): Hosted
       ...(workspaceId ? { workspaceId } : {}),
       workspaces: raw.workspaces,
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a hosted session from the plaintext file that `keychain-session.ts` replaces. */
+export function readHostedSession(path: string, expectedOrigin?: string): HostedSession | null {
+  try {
+    return parseHostedSession(JSON.parse(readFileSync(path, "utf8")), expectedOrigin);
   } catch {
     return null;
   }
