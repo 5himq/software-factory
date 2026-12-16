@@ -7,19 +7,14 @@ import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { AgentStageDeps } from "@agentrail/agent-stage";
+import { isolatedGitEnv } from "@agentrail/verify";
 import type { RepoInfo, Result } from "@agentrail/workflow";
 import { gitTop, resolveCommit } from "./git-config.ts";
 
 export const LOCAL_REPO = "local/checkout";
 const BASE_REF = "factory-base";
 const exec = promisify(execFile);
-const gitEnv = {
-  PATH: process.env.PATH,
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_NO_REPLACE_OBJECTS: "1",
-};
+const gitEnv = isolatedGitEnv();
 const git = async (dir: string, args: string[], signal?: AbortSignal) =>
   (await exec("git", ["-C", dir, ...args], { env: gitEnv, signal })).stdout.trim();
 

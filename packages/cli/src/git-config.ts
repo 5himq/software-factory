@@ -4,35 +4,25 @@
  * second revision).
  *
  * Only git objects are read: no checkout, no hooks, no file from the revision is executed. Git's
- * ambient configuration, prompts and replacement objects are off, as for the verify pipeline's
- * base-configuration read (packages/verify/src/git-tree.ts). Only regular files are written;
- * symlinks and submodules in the tree are skipped.
+ * ambient configuration, prompts and replacement objects are off, through the same
+ * `isolatedGitEnv` the verify pipeline uses (packages/verify/src/git-env.ts). Only regular files
+ * are written; symlinks and submodules in the tree are skipped.
  */
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { isolatedGitEnv } from "@agentrail/verify";
 
 const run = promisify(execFile);
 
 export type GitResult<T> = { ok: true; value: T } | { ok: false; error: string };
 
-function gitEnv(): NodeJS.ProcessEnv {
-  return {
-    PATH: process.env.PATH,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_NO_REPLACE_OBJECTS: "1",
-    GIT_OPTIONAL_LOCKS: "0",
-  };
-}
-
 async function git(cwd: string, args: string[], signal?: AbortSignal): Promise<string | undefined> {
   try {
     const { stdout } = await run("git", ["-C", cwd, ...args], {
-      env: gitEnv(),
+      env: isolatedGitEnv(),
       maxBuffer: 64 * 1024 * 1024,
       ...(signal ? { signal } : {}),
     });
@@ -144,7 +134,7 @@ export async function readTreeAt(
       if (files > MAX_FILES || bytes > MAX_BYTES)
         throw new Error(`${rel} is larger than ${MAX_FILES} files or ${MAX_BYTES} bytes`);
       const blob = await run("git", ["-C", top, "cat-file", "blob", object], {
-        env: gitEnv(),
+        env: isolatedGitEnv(),
         encoding: "buffer",
         maxBuffer: MAX_BYTES,
       });

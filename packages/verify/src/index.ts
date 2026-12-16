@@ -45,6 +45,7 @@ export {
   gitChangeSource,
   parseDiff,
 } from "./git-change.ts";
+export { isolatedGitEnv } from "./git-env.ts";
 export {
   baseConfigLoader,
   type FactoryTree,

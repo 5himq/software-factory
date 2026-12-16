@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Change } from "@agentrail/gates";
 import type { ConfigLoader, LoadConfigResult } from "./config.ts";
+import { isolatedGitEnv } from "./git-env.ts";
 
 const run = promisify(execFile);
 
@@ -41,20 +42,6 @@ export type FactoryTree =
   | { ok: false; error: string };
 
 const GIT_SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-
-function gitEnv(home: string): NodeJS.ProcessEnv {
-  return {
-    PATH: process.env.PATH,
-    HOME: home,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_PROTOCOL_FROM_USER: "0",
-    // A local clone's `refs/replace/*` could make the base SHA name other bytes on a laptop than
-    // in a fresh Action checkout (R1 finding GIT-01). Read the objects themselves.
-    GIT_NO_REPLACE_OBJECTS: "1",
-  };
-}
 
 /** A path git stored in a tree, checked before it is joined onto a directory. */
 function safeRelative(path: string): boolean {
@@ -94,7 +81,7 @@ export async function readFactoryTree(
   if (!GIT_SHA.test(sha)) return { ok: false, error: "the base revision is not a full commit id" };
   const root = await mkdtemp(join(tmpdir(), "factory-base-config-"));
   const dispose = () => rm(root, { recursive: true, force: true });
-  const env = gitEnv(root);
+  const env = isolatedGitEnv(root);
   try {
     let gitDir: string;
     if (options.localRepo && (await hasCommit(options.localRepo, sha, env, signal))) {

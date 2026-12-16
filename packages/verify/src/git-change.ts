@@ -22,6 +22,7 @@ import { promisify } from "node:util";
 import type { WorkItem } from "@agentrail/contracts";
 import type { Change, ChangeAuthor, ChangeFile, ChangeReader } from "@agentrail/gates";
 import type { ChangeStats, GitChange, Result } from "@agentrail/workflow";
+import { isolatedGitEnv } from "./git-env.ts";
 import type { GitAuth } from "./git-tree.ts";
 
 const run = promisify(execFile);
@@ -61,18 +62,6 @@ export interface ChangeSource {
   ): Promise<Result<{ change: Change; reader: ChangeReader }>>;
   /** Paths and size, for the risk rules and approval resolvers (`describeChange`). */
   stats(git: GitChange, signal?: AbortSignal): Promise<ChangeStats | undefined>;
-}
-
-function gitEnv(home: string): NodeJS.ProcessEnv {
-  return {
-    PATH: process.env.PATH,
-    HOME: home,
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_PROTOCOL_FROM_USER: "0",
-    GIT_NO_REPLACE_OBJECTS: "1",
-  };
 }
 
 const branchOf = (ref: string) => ref.replace(/^refs\/heads\//, "");
@@ -171,7 +160,7 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
   async function git(args: string[], signal: AbortSignal | undefined, extra = {}) {
     const dir = await home();
     return run("git", args, {
-      env: { ...gitEnv(dir), ...extra },
+      env: { ...isolatedGitEnv(dir), ...extra },
       maxBuffer: MAX_OUTPUT,
       ...(signal ? { signal } : {}),
     });
@@ -180,7 +169,7 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
   async function gitBytes(args: string[], signal: AbortSignal | undefined): Promise<Uint8Array> {
     const dir = await home();
     const { stdout } = await run("git", args, {
-      env: gitEnv(dir),
+      env: isolatedGitEnv(dir),
       encoding: "buffer",
       maxBuffer: MAX_FILE_BYTES + 1,
       ...(signal ? { signal } : {}),
