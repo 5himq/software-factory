@@ -256,6 +256,7 @@ Full index: [docs/README.md](docs/README.md)
 | [From Symphony / Attractor / DIY Loops](docs/from-symphony.md) | Concept mapping, example workflow catalog, and local gate setup |
 | [GitHub Action & verify-only mode](action/README.md) | Deterministic gates and `.factory/` config diffs on pull requests in GitHub Actions |
 | [Verify-only mode](docs/verify-only.md) | `factory gate run --pr` and local `--base/--head`, exit codes, verifier images, and the web app's verify-only views |
+| [Choose your agent and model](docs/agents-and-models.md) | Harnesses, `harness:`/`model:` settings, model-proxy env vars, local/hosted upstreams, pricing and token caps |
 | [Approvals](docs/approvals.md) | Exact-artifact binding, invalidation on a new version, CODEOWNERS, separation of duties, and approval channels |
 | [Team context](docs/team-context.md) | Versioned decisions, conventions and runbooks packed into agent prompts; coordinator and read-only replicas |
 | [Config Studio](docs/config-studio.md) | Browser editor for `.factory/` with schema validation, router form, filter simulator, and atomic apply |

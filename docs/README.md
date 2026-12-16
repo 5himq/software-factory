@@ -18,6 +18,7 @@ Software Factory is an open-source, local-first orchestration and verification p
 
 | Guide | What it covers |
 | --- | --- |
+| [Choose your agent and model](agents-and-models.md) | Harnesses (Claude Code, Codex, Gemini, OpenCode, Pi, ACP), `harness:`/`model:` settings, proxy env vars and `*_UPSTREAM_URL`, local models, pricing and token caps |
 | [Approvals](approvals.md) | Exact-artifact binding (plan hash, commit SHA), invalidation on a new version, CODEOWNERS, separation of duties, and the approval channels with their verification status |
 | [Team Context](team-context.md) | Context record kinds and scopes, the revision digest guard, prompt context packs and intent briefings, and read-only replicas |
 | [Config Studio](config-studio.md) | Browser editor for `.factory/`: schema validation, model router form, filter and router simulator, atomic apply, and when it is read-only |
