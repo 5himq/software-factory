@@ -122,15 +122,21 @@ export function findFactoryDir(arg: string | undefined, cwd: string): FindResult
 }
 
 /**
- * Every file under `dir`. `.factory/resources/` at the top is left out: it is the git catalog of
- * task profiles' resources (P2-36), not configuration, and the resolver reads it.
+ * Every file under `dir`. Two top-level directories are left out:
+ * `.factory/resources/`, the git catalog of task profiles' resources (P2-36), which is not
+ * configuration and which the resolver reads; and `community/`, which holds standalone
+ * community recipes (`examples/community/<recipe>/.factory/...`, each validated on its own
+ * with `factory validate examples/community/<recipe>`), not part of the enclosing workspace.
+ * Without the exclusion a recipe's files would merge into the parent workspace, colliding
+ * with its names and breaking its file inventory.
  */
 function listFiles(dir: string, top = true): string[] {
   const out: string[] = [];
   for (const name of readdirSync(dir).sort()) {
     const abs = join(dir, name);
     if (statSync(abs).isDirectory()) {
-      if (!(top && name === RESOURCE_CATALOG_DIR)) out.push(...listFiles(abs, false));
+      if (!(top && (name === RESOURCE_CATALOG_DIR || name === "community")))
+        out.push(...listFiles(abs, false));
     } else out.push(abs);
   }
   return out;
