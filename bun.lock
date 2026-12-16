@@ -304,6 +304,10 @@
         "pg": "^8.16.3",
       },
     },
+    "packages/design-tokens": {
+      "name": "@agentrail/design-tokens",
+      "version": "0.0.0",
+    },
     "packages/directory": {
       "name": "@agentrail/directory",
       "version": "0.0.0",
@@ -909,6 +913,8 @@
     "@agentrail/contracts": ["@agentrail/contracts@workspace:packages/contracts"],
 
     "@agentrail/core": ["@agentrail/core@workspace:packages/core"],
+
+    "@agentrail/design-tokens": ["@agentrail/design-tokens@workspace:packages/design-tokens"],
 
     "@agentrail/directory": ["@agentrail/directory@workspace:packages/directory"],
 
