@@ -15,6 +15,8 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useMobileSession } from "../../src/auth/context.tsx";
+import { deleteAccount } from "../../src/control/controller.ts";
+import { Governance } from "../../src/control/Governance.tsx";
 import type { AppearanceMode, WidgetPrivacyMode } from "../../src/model/preferences.ts";
 import { useMobileNotifications } from "../../src/notifications/context.tsx";
 import {
@@ -128,10 +130,13 @@ export default function SettingsScreen() {
     }
     setDeletingAccount(true);
     setDeleteError(undefined);
-    const result = await controller.deleteAccount({
+    const result = await deleteAccount(session.client, {
       confirmEmail: confirmEmail.trim().toLowerCase(),
       ...(deletePassword.trim() ? { password: deletePassword } : {}),
     });
+    const current = controller.getSnapshot();
+    if (current.status !== "signed_in" || current.client !== session.client) return;
+    if (result.ok) await controller.signOut();
     setDeletingAccount(false);
     if (!result.ok) {
       setDeleteError(result.error.message);
@@ -330,6 +335,15 @@ export default function SettingsScreen() {
           </Card>
         </View>
 
+        {session.workspaceClient && !session.signingOut && (
+          <Governance
+            key={session.activeWorkspace?.id}
+            client={session.workspaceClient}
+            manage={
+              session.activeWorkspace?.role === "owner" || session.activeWorkspace?.role === "admin"
+            }
+          />
+        )}
         {/* Active Device Sessions */}
         <View style={styles.section}>
           <Text
@@ -566,7 +580,10 @@ export default function SettingsScreen() {
         subtitle="Permanent and irreversible"
         closeLabel="Cancel"
         dismissDisabled={deletingAccount}
-        onClose={() => setDeleteOpen(false)}
+        onClose={() => {
+          setDeletePassword("");
+          setDeleteOpen(false);
+        }}
       >
         <Card style={styles.dangerCard}>
           <Text {...dynamicTypeProps("subheading")} style={baseStyles.subheading}>
