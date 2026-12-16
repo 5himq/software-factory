@@ -3,8 +3,8 @@
  * startup price warnings, and the run tokens it accepts.
  *
  * - The upstream keys come from this process's environment (`ANTHROPIC_API_KEY`,
- *   `OPENAI_API_KEY`, and the optional `*_UPSTREAM_URL`s), are held in memory by the proxy and
- *   are never written anywhere, logged or handed to a sandbox.
+ *   `OPENAI_API_KEY`, `GEMINI_API_KEY`, and the optional `*_UPSTREAM_URL`s), are held in memory
+ *   by the proxy and are never written anywhere, logged or handed to a sandbox.
  * - Each run gets one `sfrun_` token, issued the first time one of its agent attempts needs it,
  *   with the run's budget: a token cap always, and the run's `max_cost_usd` as a dollar cap when
  *   a price table is supplied. If a model has no price in the table, dollar enforcement fails open
@@ -156,7 +156,7 @@ export const ledgerMarker = (leaseFile: string) => `${leaseFile}.created`;
 
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const isName = (v: unknown): v is string => typeof v === "string" && v.length > 0;
-const PROVIDERS: readonly string[] = ["anthropic", "openai"];
+const PROVIDERS: readonly string[] = ["anthropic", "openai", "gemini"];
 
 /** What is wrong with a run's account in the ledger, if anything. */
 function accountProblem(value: unknown): string | undefined {

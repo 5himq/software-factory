@@ -67,11 +67,16 @@ export function defaultHarnessModel(harness: string): string | undefined {
   return undefined;
 }
 
-/** OpenCode and Pi choose a provider per selector. Claude Code and Codex have fixed routes. */
+/**
+ * OpenCode and Pi choose a provider per selector. Claude Code, Codex and Gemini CLI have fixed
+ * routes. Gemini CLI carries no default model here: the vendor's own default is whatever the
+ * installed CLI ships with, and naming one would pin a model this repository cannot check.
+ */
 export function harnessModelProvider(
   harness: string,
   selector?: string,
-): "anthropic" | "openai" | undefined {
+): "anthropic" | "openai" | "gemini" | undefined {
+  if (harness === "gemini") return "gemini";
   const selectable = harness === "opencode" || harness === "pi";
   const model = selectable && selector?.includes("/") ? selector : defaultHarnessModel(harness);
   const vendor = model?.split("/")[0];

@@ -50,6 +50,11 @@ interface Route {
   needsModel: boolean;
   /** The provider charges for a successful answer on this path. */
   billable: boolean;
+  /**
+   * Gemini names the model in the path rather than the body, so `pattern`'s first capture group
+   * holds it. The other providers carry it in the body's `model`.
+   */
+  modelInPath?: boolean;
 }
 
 /** Only these upstream paths are reachable. Everything else (files, admin, batches) is refused. */
@@ -79,6 +84,35 @@ const ROUTES: Record<Provider, Route[]> = {
       billable: false,
     },
   ],
+  gemini: [
+    {
+      method: "POST",
+      pattern: /^\/v1beta\/models\/([A-Za-z0-9][A-Za-z0-9._-]*):generateContent$/,
+      needsModel: true,
+      billable: true,
+      modelInPath: true,
+    },
+    {
+      method: "POST",
+      pattern: /^\/v1beta\/models\/([A-Za-z0-9][A-Za-z0-9._-]*):streamGenerateContent$/,
+      needsModel: true,
+      billable: true,
+      modelInPath: true,
+    },
+    {
+      method: "POST",
+      pattern: /^\/v1beta\/models\/([A-Za-z0-9][A-Za-z0-9._-]*):countTokens$/,
+      needsModel: true,
+      billable: false,
+      modelInPath: true,
+    },
+    {
+      method: "GET",
+      pattern: /^\/v1beta\/models(\/[A-Za-z0-9._-]+)?$/,
+      needsModel: false,
+      billable: false,
+    },
+  ],
 };
 
 const SAFE_PATH = /^\/[A-Za-z0-9._~\-/:]*$/;
@@ -96,6 +130,7 @@ const STRIP_REQUEST_HEADERS = new Set([
   "content-length",
   "authorization",
   "x-api-key",
+  "x-goog-api-key",
   "cookie",
   "accept-encoding",
   "forwarded",
@@ -122,12 +157,19 @@ function jsonError(status: number, type: string, message: string): Response {
   });
 }
 
-/** Anthropic clients send `x-api-key`; OpenAI clients send a bearer token. Either is accepted on both. */
+/**
+ * Anthropic clients send `x-api-key`; OpenAI clients send a bearer token; Gemini CLI and the
+ * `@google/genai` SDK send `x-goog-api-key`. Each provider prefers its own, and accepts the
+ * others. The key is never taken from the query string, so a run token cannot end up in a URL.
+ */
 function clientToken(headers: Headers, provider: Provider): string | undefined {
   const key = headers.get("x-api-key") ?? undefined;
+  const goog = headers.get("x-goog-api-key") ?? undefined;
   const auth = headers.get("authorization");
   const bearer = auth ? /^Bearer\s+(\S+)$/i.exec(auth)?.[1] : undefined;
-  return provider === "anthropic" ? (key ?? bearer) : (bearer ?? key);
+  if (provider === "anthropic") return key ?? goog ?? bearer;
+  if (provider === "gemini") return goog ?? bearer ?? key;
+  return bearer ?? goog ?? key;
 }
 
 async function readBounded(req: Request, max: number): Promise<Uint8Array | "too_large"> {
@@ -156,10 +198,24 @@ async function readBounded(req: Request, max: number): Promise<Uint8Array | "too
   return out;
 }
 
+function positiveInt(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.ceil(v) : undefined;
+}
+
 function requestedOutput(body: Record<string, unknown>, fallback: number): number {
   for (const key of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
-    const v = body[key];
-    if (typeof v === "number" && Number.isFinite(v) && v > 0) return Math.ceil(v);
+    const v = positiveInt(body[key]);
+    if (v !== undefined) return v;
+  }
+  // Gemini nests its own cap, in either spelling its REST API accepts. Without this every
+  // Gemini request would reserve the whole default worst case however little it asked for.
+  for (const holder of [body.generationConfig, body.generation_config]) {
+    if (typeof holder !== "object" || holder === null) continue;
+    const config = holder as Record<string, unknown>;
+    for (const key of ["maxOutputTokens", "max_output_tokens"]) {
+      const v = positiveInt(config[key]);
+      if (v !== undefined) return v;
+    }
   }
   return fallback;
 }
@@ -253,7 +309,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
       });
     };
 
-    const seg = /^\/(anthropic|openai)(\/.*)?$/.exec(url.pathname);
+    const seg = /^\/(anthropic|openai|gemini)(\/.*)?$/.exec(url.pathname);
     if (!seg) {
       const key = clientToken(req.headers, "anthropic");
       const owner = key ? await opts.registry.lookup(key) : undefined;
@@ -340,7 +396,11 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
         return jsonError(400, "invalid_request_error", "body must be a JSON object");
       }
       if (route.needsModel) {
-        model = typeof parsed.model === "string" ? parsed.model : null;
+        model = route.modelInPath
+          ? (route.pattern.exec(subPath)?.[1] ?? null)
+          : typeof parsed.model === "string"
+            ? parsed.model
+            : null;
         if (!model || !modelMatches(grant.models, model, provider)) {
           record({ ...base, model, status: 403, outcome: "refused_model" });
           return jsonError(403, "permission_error", "model not allowed for this run");
@@ -377,6 +437,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
     }
     headers.set("accept-encoding", "identity");
     if (provider === "anthropic") headers.set("x-api-key", upstream.apiKey);
+    else if (provider === "gemini") headers.set("x-goog-api-key", upstream.apiKey);
     else headers.set("authorization", `Bearer ${upstream.apiKey}`);
 
     const abort = new AbortController();
