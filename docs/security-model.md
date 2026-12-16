@@ -34,6 +34,30 @@ The design follows the **Rule of Two** (also described in Meta's *Agents Rule of
 
 ---
 
+## Execution Modes: Governed Sandbox vs. Direct Local (BYOS)
+
+When running via the local workspace daemon (`factoryd`, see [ADR-0030](decisions/0030-desktop-daemon-and-electron-shell.md)), AgentRail supports two distinct execution modes. **Direct Local (`local_byos`, bring your own subscription) runs explicitly outside the Rule-of-Two sandbox boundary.**
+
+| Property | Governed Sandbox (default) | Direct Local (`local_byos`) |
+| --- | --- | --- |
+| **Execution boundary** | Isolated agent sandbox (`--network=none` + allowlisted proxies) | Git worktree on the host running as the user's OS account |
+| **Reachable credentials** | Scoped per-run `sfrun_` proxy token only | Everything the user's OS account can read, including their agent CLI login |
+| **Network egress** | Deny-by-default; allowlisted model/git/MCP proxies only | Unrestricted host network |
+| **Verification** | Mandatory in a fresh offline (`--network=none`) verifier container | Optional: `factory gate run --base <rev>` before PR creation |
+| **Rule of Two** | Enforced by architecture | **Not enforced** |
+| **Factory apply / merge** | Allowed after mandatory gates and human approval | Only after submitting the commit to governed verification |
+
+Key guardrails for Direct Local (`local_byos`):
+
+- **A worktree isolates files, not privileges.** Neither the Desktop shell nor the Mobile app may describe Direct Local as sandboxed.
+- **Explicit per-repository opt-in:** Direct Local must be enabled per repository in `factoryd`. Workflows, deep links, and paired phones cannot select it, and a governed run never falls back to Direct Local.
+- **Always visibly badged:** Desktop tabs, runs, the menu bar, and the Mobile UI display the authoritative execution mode badge (`Sandbox` vs. `Direct Local`) recorded by `factoryd`, never trusted from client input. (Note: `factory up --agents --local` remains a **Governed Sandbox** mode that skips only GitHub; the UI always spells out **Direct Local** in full to avoid confusion.)
+- **No credential scraping:** `factoryd` invokes the user's own agent CLI under the user's own login without reading, copying, proxying, or sharing subscription credentials.
+- **Protected mobile terminal input:** Terminal input from a paired phone is off by default on the desktop; on a Direct Local session it additionally requires per-session biometric or device passcode confirmation (Face ID / Touch ID / passcode).
+- **Optional offline gate verification before PR creation:** Users can run `factory gate run --base <rev>` (using its default `--isolation docker` `--network=none` verifier) to obtain independent offline gate evidence before opening a PR. Running `factory gate run --isolation local` executes on the host without isolation and is never labeled "offline verified".
+
+---
+
 ## Docker Red-Team Suite
 
 The repository includes an automated Docker red-team suite in [`packages/redteam/`](../packages/redteam/README.md) that runs a simulated compromised agent against the real Docker sandbox, egress gateway (`factory-net`), git proxy, model proxy, and verifier gates (with GitHub and upstream models faked).
