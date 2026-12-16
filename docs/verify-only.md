@@ -9,7 +9,7 @@ There are four ways to run it:
 | Your machine, two git revisions | `factory gate run --base <rev> [--head <rev>]` | No | Terminal (or `--json`), exit code |
 | Your machine, a GitHub pull request | `factory gate run --pr <n>` | Yes (`GITHUB_TOKEN` or a stored GitHub App) | Terminal, exit code, "Factory gates" check run, optional ledger file |
 | GitHub Actions | The composite action in [`action/`](../action/README.md) | The workflow's `github.token` | "Factory gates" check run, job summary, ledger artifact, `exit-code` output |
-| GitLab CI | The template in [`examples/gitlab-ci/`](../examples/gitlab-ci/.gitlab-ci.yml) (`--base` mode) | No | Job status, JSON report artifact |
+| GitLab CI | The template in [`docs/examples/gitlab-ci/`](examples/gitlab-ci/.gitlab-ci.yml) (`--base` mode) | No | Job status, JSON report artifact |
 
 `factory up --verify` also verifies pull requests continuously from a long-running process; see the [Solo Quickstart](quickstart.md).
 
@@ -119,7 +119,7 @@ The workflow to copy, its inputs, and how to reference the action from another r
 
 ## GitLab CI
 
-Copy [`examples/gitlab-ci/.gitlab-ci.yml`](../examples/gitlab-ci/.gitlab-ci.yml) into your project's `.gitlab-ci.yml`. On each merge request it installs a checksum-pinned release of the CLI and runs local mode, `factory gate run --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head <head> --isolation docker --json`. It uploads `factory-gate-report.json` and `factory-gate.log` as artifacts, even when the gate fails.
+Copy [`docs/examples/gitlab-ci/.gitlab-ci.yml`](examples/gitlab-ci/.gitlab-ci.yml) into your project's `.gitlab-ci.yml`. On each merge request it installs a checksum-pinned release of the CLI and runs local mode, `factory gate run --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head <head> --isolation docker --json`. It uploads `factory-gate-report.json` and `factory-gate.log` as artifacts, even when the gate fails.
 
 - **Head commit.** The template uses `CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`, falling back to `CI_COMMIT_SHA`. The gate compares the base and head trees directly, and in a merged-results pipeline `CI_COMMIT_SHA` is a merge commit that also contains the target branch's newer changes. The gates therefore check the merge request's own commits, not the merged result. `GIT_DEPTH: "0"` makes sure both commits are present.
 - **Gates.** Gate documents (`kind: Gate` under `.factory/gates/`) and the verify workflow must be committed on the target branch. The job reads them from the merge base (`CI_MERGE_REQUEST_DIFF_BASE_SHA`), not the target branch tip, so a branch must be rebased to pick up newer gates. Local mode reads `.factory/` from the working tree, so the job replaces it with the merge base's copy before running, and it exits 2 if the merge base has none. Add `.gitlab-ci.yml` and `.factory/**` to your `protected_paths` gate.

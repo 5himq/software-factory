@@ -419,7 +419,7 @@ spec:
   });
 
   it("verifies a merged-results MR by its source tip, not the merge commit (GitLab template)", async () => {
-    // examples/gitlab-ci/.gitlab-ci.yml passes CI_MERGE_REQUEST_SOURCE_BRANCH_SHA as --head when
+    // docs/examples/gitlab-ci/.gitlab-ci.yml passes CI_MERGE_REQUEST_SOURCE_BRANCH_SHA as --head when
     // set: the diff is base..head as trees, so a merge commit also carries the target's changes.
     const source = await repo.commit({ "src/app.txt": "two\n" });
     await repo.checkout(base);
@@ -578,7 +578,7 @@ describe("gate run mode-specific flags", () => {
       ],
       ["run", "--pr", "3", "--head", sha],
       ["run", "--base", "main", "--head", "HEAD", "--repo", "acme/widgets"],
-      // examples/gitlab-ci/.gitlab-ci.yml
+      // docs/examples/gitlab-ci/.gitlab-ci.yml
       ["run", "--base", sha, "--head", sha, "--isolation", "docker", "--json"],
     ];
     for (const argv of valid) {
