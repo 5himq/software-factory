@@ -1,0 +1,38 @@
+# Starter verifier (gates-only) runner image for Java repositories.
+# Includes Eclipse Temurin JDK 21, Maven 3.9, Python 3.13 (required by the verifier process
+# wrapper), and git. Gradle projects use their committed wrapper (`./gradlew`): pre-populate
+# the wrapper distribution and dependency cache at build time as shown below, because the
+# wrapper cannot download anything in the offline sandbox.
+# Note: this image is for offline verification gates (`factory baseline`, `factory gate run`),
+# not live agent runs (which also need the agent CLI; see `action/runner/Dockerfile.agent`).
+#
+# Build from your repository root using the image tag written into `.factory/runners/default.yaml`
+# (typically `<repo>-factory-runner:latest`). Add a `.dockerignore` excluding `.git`, `target`,
+# and `build` so Docker does not upload them in the build context:
+#   docker build -f action/runner/Dockerfile.java -t <repo>-factory-runner:latest .
+FROM maven:3.9-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS java
+
+FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+COPY --from=java /opt/java/openjdk /opt/java/openjdk
+COPY --from=java /usr/share/maven /usr/share/maven
+RUN ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn && \
+    apt-get update && apt-get install -y --no-install-recommends git ca-certificates && \
+    rm -rf /var/lib/apt/lists/* && \
+    mkdir -p /opt/m2 /opt/gradle
+ENV JAVA_HOME=/opt/java/openjdk \
+    PATH="/opt/java/openjdk/bin:${PATH}" \
+    MAVEN_CONFIG=/opt/m2 \
+    GRADLE_USER_HOME=/opt/gradle
+# Pre-populate the offline dependency cache outside the sandbox (uncomment for your build tool;
+# the bind mount gives it every module manifest without copying your source into the image):
+# Maven — resolve all dependencies and plugins into /opt/m2/repository:
+# RUN --mount=type=bind,source=.,target=/src \
+#     cd /src && mvn -B -Dmaven.repo.local=/opt/m2/repository dependency:go-offline && \
+#     chmod -R a+rX /opt/m2
+# Gradle — fetch the wrapper distribution and resolve dependencies into /opt/gradle:
+# RUN --mount=type=bind,source=.,target=/src \
+#     cd /src && ./gradlew --no-daemon dependencies && chmod -R a+rX /opt/gradle
+# Then run gates offline, e.g. `mvn -o -Dmaven.repo.local=/opt/m2/repository test` or
+# `./gradlew --offline test`. Caches live under /opt (world-readable) and writable state
+# under /tmp, so the image works as uid 65534 with a read-only root filesystem.
+ENV HOME=/tmp
