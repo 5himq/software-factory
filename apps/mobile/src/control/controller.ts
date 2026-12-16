@@ -1,10 +1,13 @@
 import {
   type MobileAccountDeleteRequest,
+  type MobilePushEnvironment,
   type PruneResourcesResponse,
   parseMobileAccountDeleteRequest,
   type ResourcesResponse,
 } from "@agentrail/contracts";
 import type { FactoryClient, HostedMobileClient, Result } from "@agentrail/sdk";
+
+import type { LiveActivityHandle, WidgetSyncController } from "../widgets/controller.ts";
 
 type ControlClient = Pick<
   FactoryClient,
@@ -110,4 +113,94 @@ export async function deleteAccount(
   if (!result.ok && result.error.status === 401)
     return failed("Check your password or sign in again.");
   return result;
+}
+
+type WidgetClient = Pick<
+  HostedMobileClient,
+  "requestWidgetToken" | "registerLiveActivity" | "unregisterLiveActivity"
+>;
+type Activity = { runId: string; workspaceId: string; activityId: string };
+
+/** One token per device family. Serialize issuance so an old workspace cannot rotate a newer token away. */
+export function createWidgetRegistration() {
+  let queue: Promise<unknown> = Promise.resolve();
+  const activities = new Map<string, Activity>();
+  const pendingRemoval = new Map<string, WidgetClient>();
+  async function remove(client: WidgetClient, activityId: string) {
+    pendingRemoval.set(activityId, client);
+    const result = await client.unregisterLiveActivity(activityId);
+    if (result.ok || result.error.status === 404) pendingRemoval.delete(activityId);
+  }
+  return {
+    syncToken(
+      client: WidgetClient,
+      bridge: Pick<WidgetSyncController, "setWidgetToken">,
+      serverOrigin: string,
+      workspaceId: string,
+      current: () => boolean,
+    ) {
+      const next = queue.then(async () => {
+        if (!current()) return;
+        const result = await client.requestWidgetToken(workspaceId);
+        if (!result.ok || !current()) return;
+        const { token, expiresAt } = result.value;
+        const expiry = Date.parse(expiresAt);
+        if (!token || !(expiry > Date.now())) return;
+        const saved = await bridge.setWidgetToken({ token, serverOrigin, workspaceId });
+        if (saved.ok) return expiry;
+      });
+      const saved = next.catch(() => undefined);
+      queue = saved;
+      return saved;
+    },
+    restore(records: Activity[]) {
+      for (const a of records) if (!activities.has(a.runId)) activities.set(a.runId, a);
+    },
+    follows(runId: string, workspaceId: string | null) {
+      return activities.get(runId)?.workspaceId === workspaceId;
+    },
+    async register(
+      client: WidgetClient,
+      handle: LiveActivityHandle,
+      runId: string,
+      workspaceId: string,
+      environment: MobilePushEnvironment,
+      redacted: boolean,
+    ) {
+      const { activityId, pushTokenHex } = handle;
+      const old = activities.get(runId);
+      if (old && old.activityId !== activityId) void remove(client, old.activityId);
+      const entry = { activityId, runId, workspaceId };
+      activities.set(runId, entry);
+      // Local activity updates still work on devices without an APNs token.
+      if (!pushTokenHex) return true;
+      const saved = await client.registerLiveActivity({
+        activityId,
+        workspaceId,
+        runId,
+        pushToken: pushTokenHex,
+        environment,
+        redacted,
+      });
+      if (activities.get(runId) !== entry || !saved.ok) {
+        if (activities.get(runId) === entry) activities.delete(runId);
+        await remove(client, activityId);
+        return false;
+      }
+      return true;
+    },
+    async unregister(client: WidgetClient, runId: string) {
+      const entry = activities.get(runId);
+      activities.delete(runId);
+      if (entry) await remove(client, entry.activityId);
+    },
+    clear(client?: WidgetClient) {
+      if (client) for (const a of activities.values()) void remove(client, a.activityId);
+      else pendingRemoval.clear();
+      activities.clear();
+    },
+    retryRemovals() {
+      for (const [id, client] of pendingRemoval) void remove(client, id);
+    },
+  };
 }

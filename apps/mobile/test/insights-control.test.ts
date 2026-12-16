@@ -1,7 +1,12 @@
 import type { ResourcesResponse } from "@agentrail/contracts";
 import { createClient, HostedMobileClient } from "@agentrail/sdk";
 import { describe, expect, it } from "vitest";
-import { deleteAccount, loadControl, previewPrune } from "../src/control/controller.ts";
+import {
+  createWidgetRegistration,
+  deleteAccount,
+  loadControl,
+  previewPrune,
+} from "../src/control/controller.ts";
 import {
   budgetProgress,
   loadInsights,
@@ -206,5 +211,135 @@ describe("workspace controls", () => {
       ).ok,
     ).toBe(false);
     expect(methods).toEqual(["DELETE"]);
+  });
+});
+
+describe("widget credential and Live Activity isolation", () => {
+  it("writes only the scoped widget credential and registers and removes activity-specific push tokens", async () => {
+    const requests: { method: string; path: string; workspace: string | null; body: unknown }[] =
+      [];
+    const values: unknown[] = [];
+    const client = new HostedMobileClient({
+      baseUrl,
+      getTokens: () => ({
+        accessToken: "test-token-session",
+        refreshToken: "test-token-refresh",
+        deviceSessionId: "device",
+        expiresAt: "2099-01-01T00:00:00Z",
+      }),
+      fetch: async (url, init) => {
+        requests.push({
+          method: init.method ?? "GET",
+          path: new URL(url).pathname,
+          workspace: new Headers(init.headers).get("x-factory-workspace"),
+          body: init.body ? JSON.parse(String(init.body)) : null,
+        });
+        if (url.endsWith("widget-token"))
+          return Response.json({ token: "test-token-widget", expiresAt: "2099-01-01T00:00:00Z" });
+        return Response.json({ activityId: "activity" });
+      },
+    });
+    const registration = createWidgetRegistration();
+    await registration.syncToken(
+      client,
+      {
+        async setWidgetToken(credential) {
+          values.push(credential);
+          return { ok: true, value: undefined };
+        },
+      },
+      baseUrl,
+      "ws",
+      () => true,
+    );
+    expect(values).toEqual([
+      { token: "test-token-widget", serverOrigin: baseUrl, workspaceId: "ws" },
+    ]);
+    await registration.register(
+      client,
+      { activityId: "activity", pushTokenHex: "test-token-activity" },
+      "r_demo",
+      "ws",
+      "sandbox",
+      true,
+    );
+    expect(registration.follows("r_demo", "ws")).toBe(true);
+    expect(registration.follows("r_demo", "other")).toBe(false);
+    await registration.unregister(client, "r_demo");
+    expect(registration.follows("r_demo", "ws")).toBe(false);
+    expect(requests).toEqual([
+      { method: "POST", path: "/api/hosted/mobile/widget-token", workspace: "ws", body: null },
+      {
+        method: "POST",
+        path: "/api/hosted/mobile/live-activities",
+        workspace: "ws",
+        body: {
+          activityId: "activity",
+          runId: "r_demo",
+          workspaceId: "ws",
+          pushToken: "test-token-activity",
+          environment: "sandbox",
+          redacted: true,
+        },
+      },
+      {
+        method: "DELETE",
+        path: "/api/hosted/mobile/live-activities/activity",
+        workspace: null,
+        body: null,
+      },
+    ]);
+  });
+  it("discards token responses after logout and supports local activities without push", async () => {
+    let active = true;
+    let saved = false;
+    let requests = 0;
+    const client = new HostedMobileClient({
+      baseUrl,
+      fetch: async () => {
+        active = false;
+        requests++;
+        return Response.json({ token: "test-token-obsolete", expiresAt: "2099-01-01T00:00:00Z" });
+      },
+    });
+    const registration = createWidgetRegistration();
+    await registration.syncToken(
+      client,
+      {
+        async setWidgetToken() {
+          saved = true;
+          return { ok: true, value: undefined };
+        },
+      },
+      baseUrl,
+      "old",
+      () => active,
+    );
+    expect(saved).toBe(false);
+    expect(
+      await registration.register(
+        client,
+        { activityId: "local" },
+        "r_demo",
+        "ws",
+        "production",
+        true,
+      ),
+    ).toBe(true);
+    expect(requests).toBe(1);
+  });
+  it("unregisters restored activities after opting out", async () => {
+    const ids: string[] = [];
+    const client = new HostedMobileClient({
+      baseUrl,
+      fetch: async (url) => {
+        ids.push(url);
+        return Response.json({ ok: true });
+      },
+    });
+    const registration = createWidgetRegistration();
+    registration.restore([{ runId: "r_demo", workspaceId: "ws", activityId: "restored" }]);
+    await registration.unregister(client, "r_demo");
+    expect(ids).toEqual([`${baseUrl}/api/hosted/mobile/live-activities/restored`]);
   });
 });
