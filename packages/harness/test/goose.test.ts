@@ -125,6 +125,19 @@ describe("goose tool policy becomes EXTENSIONS", () => {
     expect(dev("shell", "nope")).toEqual(["shell"]);
     expect(dev()).toEqual(["shell", "write", "edit", "tree"]);
   });
+  it("a caller's enabled:false drops the developer extension and survives on MCP entries", () => {
+    const out = ext({
+      permissions: pol("sandbox-boundary", []),
+      env: {
+        EXTENSIONS: JSON.stringify({
+          developer: { enabled: false },
+          docs: { type: "stdio", cmd: "x", enabled: false },
+        }),
+      },
+    });
+    expect(out).not.toHaveProperty("developer");
+    expect(out.docs).toMatchObject({ enabled: false });
+  });
 });
 
 describe("goose invocation", () => {

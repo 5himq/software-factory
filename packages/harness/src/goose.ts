@@ -72,8 +72,11 @@ function extensions(spec: SessionSpec): string {
   } catch {}
   const dev = configured.developer;
   const ownTools = isRecord(dev) && Array.isArray(dev.available_tools) ? dev.available_tools : [];
-  const tools = developerTools(policy).filter((t) => ownTools.length === 0 || ownTools.includes(t));
-  // Empty available_tools means every tool to goose, so no tools means no extension.
+  const off = isRecord(dev) && dev.enabled === false;
+  const tools = off
+    ? []
+    : developerTools(policy).filter((t) => ownTools.length === 0 || ownTools.includes(t));
+  // Empty available_tools means every tool to goose, so no tools (or a caller's disable) means no extension.
   if (tools.length > 0)
     out.developer = { enabled: true, type: "platform", name: "developer", available_tools: tools };
   for (const [name, entry] of Object.entries(configured)) {
