@@ -7,8 +7,8 @@
 # .factory/ is read at the base revision. Don't add steps that check out or run the PR's head here,
 # and don't use isolation: local with this trigger.
 #
-# In this repository the action is ./action. Elsewhere use
-#   agentrail-co/software-factory/action@<full commit SHA> # <tag>
+# The action is pinned to the v0.2.1 release tag. To pin an immutable commit instead, use
+#   agentrail-co/software-factory/action@ee4ef554d6d57e4e561542069845747e3af7ece8 # v0.2.1
 name: Factory gates
 
 on:
@@ -37,7 +37,13 @@ jobs:
           persist-credentials: false
 
       - name: Run the factory's gates
-        uses: ./action
+        uses: agentrail-co/software-factory/action@v0.2.1
         with:
-          # This repository's runner image: Bun 1.4.5 and Node 24 (examples/runners/factory-ci.yaml).
+          # REPLACE for your repository: the Dockerfile of your runner image, relative to your
+          # checkout (start from a starter in agentrail-co/software-factory's action/runner/,
+          # e.g. Dockerfile.node), or remove this input if the image already exists on the runner.
+          # action/runner/Dockerfile is Software Factory's own image (Bun 1.4.5, Node 24); it
+          # exists only in that repository.
           runner-dockerfile: action/runner/Dockerfile
+          # The tag to build it as; it must match your runner's environment.image in .factory/.
+          # runner-image: my-app-factory-runner:latest

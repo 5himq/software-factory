@@ -36,11 +36,28 @@ You need git, [Bun](https://bun.sh) 1.4.5 or newer, and Node.js 24. The commands
 
    Both commands should report no failures.
 4. Make your change. While you work, run the test files next to it with the same two commands.
-5. Run the full check. The focused tests are only for quick feedback; a pull request needs this to pass:
+5. Run the full check. The focused tests are only for quick feedback; a pull request needs this to pass.
+
+   The full check runs more of the system than the first test did, so it needs a few more tools on your `PATH`:
+
+   - **Python 3.12 or later** (`python3`): the sandbox's process wrapper and egress relay, used by harness and sandbox tests.
+   - **Go** 1.24 or later: tests that build `go/factory-net`. Each `go.mod` pins its Go version, and Go downloads that toolchain automatically.
+   - **OpenSSL** (`openssl`): tests that create TLS certificates for HTTPS workers and nodes.
+
+   Docker is optional: the Docker suites skip when no Docker daemon is reachable.
 
    ```sh
    bun run check
    ```
+
+   Before you open the pull request, also run the checks CI runs on every pull request:
+
+   ```sh
+   bun run secrets:scan                          # gitleaks over the history; skips with a hint if gitleaks is missing
+   bash scripts/ci/dco-check.sh origin/main HEAD # every commit carries a matching Signed-off-by
+   ```
+
+   `bash scripts/ci/install-gitleaks.sh` installs the pinned gitleaks.
 
 6. Commit with a [DCO sign-off](#sign-off-your-commits) and push to your fork:
 
@@ -55,9 +72,19 @@ You need git, [Bun](https://bun.sh) 1.4.5 or newer, and Node.js 24. The commands
 ## Ground rules
 
 - Read [AGENTS.md](AGENTS.md); its toolchain and code-style rules apply to humans too.
-- `bun run check` must pass.
+- `bun run check`, `bun run secrets:scan` and the DCO check must pass.
 - Copied third-party code needs an entry in [THIRD_PARTY.md](THIRD_PARTY.md).
 - Open a pull request against `main`. It merges once the `CI passed` check is green.
+
+## Checklist by area
+
+Contracts each area relies on. Check the ones your change touches.
+
+- **Harness drivers** (`packages/harness`): implement the `HarnessDriver` interface and parse the agent CLI's event stream from recorded, sanitized fixtures. Never start a real agent CLI or call a model API in tests. The sandbox never receives upstream model keys, forge write tokens or SSH keys.
+- **Gates** (`packages/gates`, `packages/verify`): gates run offline and deterministically in the verifier, and read their policy from `.factory/` at the trusted base commit, never from the change under test. Every result produces an evidence card a reviewer can rerun. `packages/gates/src/contract.ts` and `packages/verify/src/contract.ts` are shared contracts: propose changes to them in an issue first.
+- **CLI** (`packages/cli`): each command's help lives in its `*-args.ts` (`*_USAGE` and `*_USAGE_LINE`) and is listed in `USAGE` in `src/args.ts`, so `factory --help` stays complete. Keep exit codes consistent (0 success, 1 the checked thing failed, 2 usage) and update `packages/cli/README.md` for user-visible changes.
+- **Persistence** (`packages/store` and callers): the event log is append-only. Code must run on both Bun and Node, so runtime-specific APIs (`bun:sqlite`, `node:sqlite`) stay in adapter files with a twin for the other runtime (`@agentrail/store/sqlite-bun`, `@agentrail/store/sqlite-node`). A schema change must keep a store written by the previous release readable (as the 0.1 to 0.2 upgrade in `CHANGELOG.md` does), with a test that opens such a store.
+- **Tests**: put them in `test/` next to `src/`, named `*.test.ts`. They must pass under Vitest on Node 24 and under `bun test`, so import from `vitest` and use only `describe`, `it`, `expect`, `beforeEach`/`afterEach`, `vi.fn` and `vi.spyOn`. No `vi.mock`: inject dependencies instead. Use fixtures and fakes for forges and models, and obviously fake secrets (`test-token-…`).
 
 ## License
 

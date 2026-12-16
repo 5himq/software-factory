@@ -67,6 +67,7 @@ import {
 } from "./migration-args.ts";
 import { NODE_USAGE, type NodeArgs, parseNodeArgs } from "./node-args.ts";
 import type { PackArgs } from "./pack.ts";
+import { PHASE4_USAGE, PHASE4_USAGE_LINES } from "./phase4/usage.ts";
 import { PLAN_USAGE, PLAN_USAGE_LINE, type PlanArgs, parsePlanArgs } from "./plan-args.ts";
 import { parseRelayArgs, RELAY_USAGE, RELAY_USAGE_LINE, type RelayArgs } from "./relay-args.ts";
 import {
@@ -434,11 +435,11 @@ Usage:
   factory validate [dir] [--json] [--team-policy <file|->]
   factory validate <file.yaml> [--kind <Kind>] [--json]
   ${DOCTOR_USAGE_LINE}
-  ${COORDINATOR_USAGE}
+  ${COORDINATOR_USAGE} [experimental]
   factory change-group <create|list|show|approve|apply> [--help]
   ${IMPORT_USAGE}
   ${EXPORT_USAGE}
-  ${BACKUP_USAGE}
+  ${BACKUP_USAGE} [experimental]
   ${NODE_USAGE}
   ${INIT_USAGE_LINE}
   ${BASELINE_USAGE_LINE}
@@ -465,6 +466,11 @@ Usage:
   ${TEAM_USAGE_LINE}
   ${TEAM_POLICY_USAGE_LINES.join("\n  ")}
   ${LOGIN_USAGE_LINE}
+  ${PHASE4_USAGE_LINES.join("\n  ")}
+
+[experimental] commands are not supported for production use yet: a team coordinator has no
+standby, promotion or handoff, and restoring a live coordinator from a backup is unsupported
+(see CHANGELOG.md and docs/runbooks/backups.md).
 
 pack      Install a directory or tar archive containing pack.yaml or pack.json, or a YAML/JSON
           bundle. A manifest has name, version, optional description, and files with path and
@@ -528,4 +534,5 @@ team policy  Read or set the team policy (ADR-0019) on the running coordinator, 
 
   ${TEAM_POLICY_USAGE_LINES.join("\n  ")}
 
-${LOGIN_USAGE}`;
+${LOGIN_USAGE}
+${PHASE4_USAGE}`;

@@ -58,8 +58,8 @@ Review and commit the gate on the trusted base branch. Run `factory up --verify`
 using the [verify-only setup](verify-only.md) and open a matching PR in Factory.
 The simulation runs when the pass reaches the external checks. Use **Re-run simulation**
 on an eligible run for a new execution. From a trusted local checkout with a working
-verifier runner, `factory gate run --base main --head HEAD` uses the working tree's
-policy. The command prints the verdict and execution link. `factory baseline` and
+verifier runner, `factory gate run --base main --head HEAD` uses the policy committed
+at the base commit (`main`), not the working tree. The command prints the verdict and execution link. `factory baseline` and
 `factory simulate` do not launch Agentrail executions.
 
 ## Choose one setup under `with`

@@ -2,9 +2,13 @@
 
 # Software Factory
 
-**Run Claude Code, OpenAI Codex, Gemini CLI, OpenCode, Pi, or ACP agents on your repository in sandboxes with no write credentials, verify every change with offline gates, and approve the exact plan or commit before it merges.**
+### Verify AI-generated pull requests offline.
 
-[![Try the demo](docs/ui/try-demo.svg)](#try-the-demo)
+**Whether Claude Code, Codex, Copilot, Cursor, Gemini CLI, OpenCode, Pi, or an ACP agent wrote it, Software Factory re-checks every pull request in a fresh network-isolated (`--network=none`) container against the gate policy from the trusted base commit, so a change cannot weaken its own checks. Then grow into full agent orchestration and team governance: sandboxed agent runs, exact-commit human approvals, and shared policy.**
+
+[![Try the demo](docs/ui/try-demo.svg)](https://factory.agentrail.co/runs/r_v913?data=fixtures&tab=gates)
+
+Zero install: the button opens a live demo run in your browser. [Run the demo locally](#try-the-demo) or [install the CLI](#install).
 
 [Download for your OS](https://github.com/agentrail-co/software-factory/releases) · [**Join Discord**](https://discord.gg/sH6g2jAQk) · [**Good first issues**](https://github.com/agentrail-co/software-factory/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22) · [Contributor roadmap](docs/roadmap.md)
 
@@ -16,7 +20,7 @@ Built by [AgentRail](https://agentrail.co/?utm_source=github&utm_medium=readme&u
 [![Runtime: Bun + Node 24](https://img.shields.io/badge/runtime-Bun%201.4.5%2B%20%7C%20Node%2024-black.svg)](#quickstart)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
 
-[Why Software Factory](#why-software-factory) · [Quickstart](#quickstart) · [Example Workflows](#example-workflows) · [Security Model](#security-model-the-rule-of-two) · [How It Compares](#how-it-compares) · [Docs](docs/README.md)
+[Why Software Factory](#why-software-factory) · [Install](#install) · [Quickstart](#quickstart) · [Example Workflows](#example-workflows) · [Security Model](#security-model-the-rule-of-two) · [How It Compares](#how-it-compares) · [Docs](docs/README.md)
 
 <img src="docs/ui/screens/decision.png" alt="The Software Factory decision view: a reviewer approves one exact commit, with test, diff-limit, protected-path and secret-scan gate evidence from a fresh sandbox listed beside the agent's summary" width="880">
 
@@ -28,7 +32,7 @@ Built by [AgentRail](https://agentrail.co/?utm_source=github&utm_medium=readme&u
 
 Running one coding agent in a terminal is easy; running agents across a team is not. Software Factory brings five pieces together in one open-source control plane:
 
-1. **Rule-of-Two security & offline verification** — Agent sandboxes hold **zero** GitHub tokens, `~/.ssh`, or upstream model API keys. Every proposed commit is re-checked out in a fresh **offline (`--network=none`) verifier container** before a human approves the exact plan or commit SHA. See [Security Model](docs/security-model.md).
+1. **Rule-of-Two security & offline verification** — Agent sandboxes hold no upstream model keys, forge write tokens, or SSH keys; they get only a scoped, per-run `sfrun_` token for the factory's model proxy. Every proposed commit is re-checked out in a fresh **offline (`--network=none`) verifier container** before a human approves the exact plan or commit SHA. See [Security Model](docs/security-model.md).
 2. **Team governance & multi-channel approvals** — Shared approval Inbox (*"What needs me?"*), versioned Team Policies, CODEOWNERS & separation-of-duties rules (`exclude: [agent, last_pusher]`), and approvals across the **Web UI**, **GitHub Reviews**, and **Slack cards** (with native mobile approvals in `apps/hosted`).
 3. **Versioned team context** — Team-mode context records (`packages/context`) stored on the team coordinator, replicated read-only to peers, scoped to team, repository, or file paths, and packed into agent prompts.
 4. **Factory as code + Config Studio** — Workflows, gates, approval policies, CEL risk rules, and Markdown agent instructions live in `.factory/` with offline JSON Schema completion, `factory plan` PR diffs, and **Config Studio** (a browser YAML editor with schema validation, a form for model routers, a filter simulator, and atomic apply).
@@ -60,7 +64,7 @@ No single component handles untrusted input, holds write credentials, **and** mu
 
 | Boundary | Inside the Agent Sandbox | Outside the Sandbox (Coordinator & Effector) |
 | --- | --- | --- |
-| **Credentials** | **Zero** forge tokens, deploy keys, or upstream LLM API keys | Holds GitHub App credentials (macOS Keychain, `0600` file on Linux, or KMS in `apps/hosted`), upstream model keys, and OAuth tokens |
+| **Credentials** | No upstream model keys, forge write tokens, deploy keys, or SSH keys; only a scoped per-run `sfrun_` model-proxy token | Holds GitHub App credentials (macOS Keychain, `0600` file on Linux, or KMS in `apps/hosted`), upstream model keys, and OAuth tokens |
 | **Network Egress** | Deny-by-default; reaches only scoped model, git, and MCP proxies | Enforces per-run token/dollar limits (for priced models), daily admission budgets, branch-scoped git pushes, and filtered MCP tool lists |
 | **Host Isolation** | Run-owned config dir & throwaway `HOME` — never mounts `~/.claude` or `~/.codex` | Re-checks out the agent's commit in a **fresh offline (`--network=none`) verifier container** |
 | **Mutations** | Can only propose code on `factory/<run>/…` branches | Opens/merges PRs **only** after mandatory gates pass and a human approves the exact plan or commit SHA |
@@ -71,11 +75,30 @@ Covered by a dedicated Docker red-team suite (`packages/redteam/`) that pits a s
 
 ## Try the demo
 
-Explore a review with sample data. No API key, Docker, or GitHub account is required.
+**In your browser, nothing to install:** open the [live demo run](https://factory.agentrail.co/runs/r_v913?data=fixtures&tab=gates). It shows a verify-only run of a pull request with its gate evidence, using sample data.
+
+**Locally**, with the same sample data. No API key, Docker, or GitHub account is required.
+
+```sh
+npx agentrail-factory@0.2.1 up --demo     # Node 18+; or, after installing below: factory up --demo
+```
+
+Or from a release archive:
 
 1. Download the archive for your platform and `SHA256SUMS` from [GitHub Releases](https://github.com/agentrail-co/software-factory/releases). [Verify the archive](docs/release.md#verify-downloaded-archives), then extract it. Keep the directory intact. You can also [build from source](#quickstart).
 2. From the extracted directory run `./bin/factory up --demo` on macOS or Linux, or `.\bin\factory.exe up --demo` in Windows PowerShell.
 3. Open [127.0.0.1:7347](http://127.0.0.1:7347). Pick a run in the Inbox, inspect its gate results and compare the commit under review with the evidence. Press `Ctrl+C` to discard the in-memory demo.
+
+## Install
+
+| Channel | Command |
+| --- | --- |
+| macOS and Linux | `curl -fsSL https://get.agentrail.co \| sh` |
+| Windows (PowerShell) | `irm https://get.agentrail.co/install.ps1 \| iex` |
+| npm (Node 18+) | `npm i -g agentrail-factory`, or run once with `npx agentrail-factory@0.2.1 up --demo` |
+| Release archives | [GitHub Releases](https://github.com/agentrail-co/software-factory/releases) with `SHA256SUMS` ([verify](docs/release.md#verify-downloaded-archives)) |
+
+The installers verify the archive against `SHA256SUMS` before installing. Read [Release & install channels](docs/release.md) for options such as `--version`, enrollment and running as a service. Then run `factory doctor` in your repository to check its prerequisites.
 
 ## Quickstart
 
@@ -127,7 +150,7 @@ git switch -c try-factory
 factory gate run --base main --head HEAD --isolation local
 ```
 
-The workflow comes from the working tree. Commit the policy on the **base branch** so the verifier can read the protected paths there. Only committed changes are checked. The pinned scanner installer supports Linux x64 and Apple Silicon macOS. Keep `FACTORY_GITLEAKS_PATH` set for local runs.
+`factory gate run` reads `.factory/` from the trusted **base commit**, not the working tree or the head, so a change cannot weaken its own gates. Commit the policy on the base branch first (as above). Only committed changes are checked. The pinned scanner installer supports Linux x64 and Apple Silicon macOS. Keep `FACTORY_GITLEAKS_PATH` set for local runs.
 
 For offline Docker verification (`--isolation docker`), start from one of the verifier (gates-only) Dockerfiles and layer your project's dependencies:
 - [Node/TypeScript](action/runner/Dockerfile.node) · [Python](action/runner/Dockerfile.python) · [Go](action/runner/Dockerfile.go) · [Rust](action/runner/Dockerfile.rust)
@@ -135,7 +158,9 @@ For offline Docker verification (`--isolation docker`), start from one of the ve
 
 ---
 
-### Check a deployed product with Agentrail
+### Check the product you ship with AgentRail Cloud
+
+Software Factory checks the code your agents produce. [AgentRail](https://agentrail.co/?utm_source=github&utm_medium=readme&utm_campaign=software-factory) checks whether agents can successfully use the product you ship.
 
 [Add an Agentrail simulation](docs/agentrail-simulations.md) to run a user journey and
 see the execution verdict in **Gates**. Try the sample in the demo’s **Trim whitespace
@@ -163,14 +188,16 @@ Every transition is recorded in an **append-only event log**, so any run can be 
 
 | Capability | Software Factory | Warp Factories | OpenAI Symphony | OpenHands | GitHub `gh-aw` |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| **Open-source control plane** | Yes (Apache-2.0; see [NOTICE](NOTICE)) | No ([hosted](https://docs.warp.dev/factories/self-hosting/)) | Yes ([SPEC](https://github.com/openai/symphony/blob/main/SPEC.md)) | Yes | Yes |
-| **Multi-harness** (Claude Code, Codex, Gemini, OpenCode, Pi) | Yes | Yes | Codex-centric | Own loop | Yes |
-| **Zero write credentials in agent sandbox** | Yes | Partial | No (trusted env) | Partial | Yes ([safe-outputs](https://github.github.com/gh-aw/reference/safe-outputs/)) |
-| **Offline (`--network=none`) verifier sandbox** | Yes (fail-closed) | Advisory / CI | Host / CI | Own sandbox | Actions runner |
-| **Exact-commit-SHA human approval binding** | Yes | No | No | No | PR review |
+| **Open-source control plane** | Yes (Apache-2.0; see [NOTICE](NOTICE)) | No: Warp hosts the control plane; [self-hosted workers](https://docs.warp.dev/factories/self-hosting/) run the workloads (Enterprise plan) | Spec + reference implementation ([SPEC](https://github.com/openai/symphony/blob/main/SPEC.md)) | Yes | Yes |
+| **Multi-harness** (Claude Code, Codex, Gemini, OpenCode, Pi) | Yes | Yes | Codex app-server | Own agent, plus Claude Code and Codex via [ACP](https://docs.openhands.dev/) | Yes |
+| **No upstream model keys, forge write tokens, or SSH keys in the agent sandbox** | Yes (only a scoped per-run `sfrun_` proxy token) | Partial: on self-hosted workers, Claude Code and Codex call their providers from the execution environment | Left to implementations (the spec keeps tracker secrets out of the agent process) | Partial | Yes ([safe-outputs](https://github.github.com/gh-aw/reference/safe-outputs/)) |
+| **Offline (`--network=none`) verifier sandbox** | Yes (fail-closed) | Advisory / CI | Left to implementations | Own sandbox | Actions runner |
+| **Exact-commit-SHA human approval binding** | Yes | No | Left to implementations | No | PR review |
 | **Team directory, policies & scoped context** | Yes (team mode) | Hosted | No | No | Repo-level |
-| **Local SQLite → Tailnet team → Self-hosted** | Yes | Cloud-centric | Local daemon | Docker / Cloud | GitHub Actions only |
+| **Local SQLite → Tailnet team → Self-hosted** | Yes | Hosted control plane, self-hosted workers | Local daemon | Docker / Cloud | GitHub Actions only |
 | **Verify-only mode for PRs from *any* agent** | Yes | No | No | No | Partial |
+
+Comparison checked against each project's public docs in December 2026; corrections welcome.
 
 Coming from Symphony, Attractor, or custom agent loops? Read [Moving from Symphony, Attractor, or Custom Loops](docs/from-symphony.md).
 
@@ -211,7 +238,7 @@ Software Factory is **pre-1.0** (version `0.2.1`). The `factory/v1beta1` configu
 | --- | --- |
 | `bun run web:build` fails with `SyntaxError: ... 'node:util' does not provide an export named 'styleText'` | Node is older than 24. Run `nvm use` in the repo, or install Node 24, then rebuild. |
 | `bun install --frozen-lockfile` fails | Check `bun --version`. This repo requires Bun 1.4.5 or later (`bun upgrade`). |
-| `factory: command not found` | Define the shell function from Option A in your Factory checkout. |
+| `factory: command not found` | [Install the CLI](#install), or define the shell function from Option A in your Factory checkout. |
 | `factory up` can't bind port 7347 | Another process is using it. Pass `--port <n>`. |
 | Live agent runs fail at startup with a Docker or gateway error | Live agent runs require Docker, the egress gateway image, and an agent runner image containing the agent CLI (see [`action/runner/Dockerfile.agent`](action/runner/Dockerfile.agent) and [Solo Quickstart](docs/quickstart.md)). |
 
@@ -232,11 +259,11 @@ Full index: [docs/README.md](docs/README.md)
 | [Approvals](docs/approvals.md) | Exact-artifact binding, invalidation on a new version, CODEOWNERS, separation of duties, and approval channels |
 | [Team context](docs/team-context.md) | Versioned decisions, conventions and runbooks packed into agent prompts; coordinator and read-only replicas |
 | [Config Studio](docs/config-studio.md) | Browser editor for `.factory/` with schema validation, router form, filter simulator, and atomic apply |
-| [CLI reference](packages/cli/README.md) | `init`, `baseline`, `gate`, `validate`, `plan`, `explain`, `simulate`, `replay`, `findings`, `up`, `github-app`, `worker`, `runner`, `replica`, `relay`, `team`, `pack`, and CEL scopes |
+| [CLI reference](packages/cli/README.md) | `init`, `baseline`, `schemas`, `plan`, `explain`, `validate`, `doctor`, `simulate`, `run`, `change-group`, `replay`, `findings`, `up`, `github-app`, and CEL scopes. Run `factory --help` for every command, including `worker`, `runner`, `replica`, `relay`, `team`, `pack`, and `autonomy` |
 | [Config examples](examples/README.md) | Validated `factory/v1beta1` configs for code, fanout, SRE, DevOps, performance, and self-improvement workflows |
 | [Mac app](apps/mac/README.md) | Building and running the macOS app against a local engine, team coordinator, or hosted server |
 | [Deploy on Render](docs/deploy-render.md) | Running `apps/hosted` locally or on Render with SQLite or Postgres RLS |
-| [Release & install channels](docs/release.md) | Packaging targets, planned installers, Mac DMG, and runner images |
+| [Release & install channels](docs/release.md) | `get.agentrail.co` installers, npm, release archives and verification, Mac DMG, and runner images |
 | [Operator runbooks](docs/runbooks/) | Coordinator restarts, offline workers, backups, upgrades, and hosted operations |
 | [Architecture plan](docs/architecture-plan.md) | System design, trust boundaries, event log, sandboxes, and roadmap |
 | [Decisions (ADRs)](docs/decisions/) | Architecture decision records |

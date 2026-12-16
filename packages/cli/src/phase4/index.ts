@@ -1,6 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { API_PREFIX, type AuthorityFence, type SwitchTarget } from "@agentrail/contracts";
 import { send } from "@agentrail/net";
+import { PHASE4_COMMANDS, PHASE4_OPTIONS_LINE, PHASE4_USAGE_LINES } from "./usage.ts";
 
 type Answer = { status: number; body: unknown };
 type Request = (path: string, body?: unknown) => Promise<Answer>;
@@ -10,24 +11,8 @@ export type Phase4CommandDeps = {
   err(text: string): void;
 };
 
-const commands: Record<string, string> = {
-  "autonomy status": "[scope]",
-  "autonomy eligibility": "<scope>",
-  "autonomy demote": "<scope> <reason>",
-  "autonomy promote": "<scope> <shadow|auto>",
-  "autonomy kill": "<scope|global> <expected-generation> <reason>",
-  "autonomy resume": "<scope|global> <expected-generation> <reason>",
-  "audit list": "<scope>",
-  "audit decide": "<scope> <audit-id> <pass|fail> <reason>",
-  "calibration show": "<workflow>",
-  "replay compare": "<report-id>",
-  "evidence show": "<run-id>",
-  "opaque resolve": "<ref>",
-};
-const usage =
-  Object.entries(commands)
-    .map(([cmd, args]) => `factory ${cmd} ${args}`)
-    .join("\n") + "\nOptions: --json, --policy-digest <digest>, --state-dir <directory>\n";
+const commands = PHASE4_COMMANDS;
+const usage = `${PHASE4_USAGE_LINES.join("\n")}\nOptions: ${PHASE4_OPTIONS_LINE}\n`;
 const data = (value: unknown) =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
 

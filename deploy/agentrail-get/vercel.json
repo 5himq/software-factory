@@ -9,5 +9,14 @@
       "has": [{ "type": "host", "value": "get.agentrail.co" }],
       "destination": "/install.sh"
     }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)\\.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/schema+json; charset=utf-8" },
+        { "key": "Access-Control-Allow-Origin", "value": "*" }
+      ]
+    }
   ]
 }

@@ -1,0 +1,6 @@
+# Release, install and deploy paths need a maintainer's review. A change here can alter what
+# users download and run (installers, release scripts, CI workflows, hosted deploy config).
+/.github/workflows/ @rajharsh81070 @GoyalSidhant
+/scripts/release/ @rajharsh81070 @GoyalSidhant
+/install/ @rajharsh81070 @GoyalSidhant
+/deploy/ @rajharsh81070 @GoyalSidhant

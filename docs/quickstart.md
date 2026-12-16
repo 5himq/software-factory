@@ -101,7 +101,7 @@ Run these in a clone of your repository, on its default branch.
    ```sh
    factory init
    ```
-   Success: the list of created files, then `factory validate: ok. 0 errors, 0 warnings in 13 files.`, then a short "Next:" list. This guide covers that list.
+   Success: the list of created files, then `factory validate: ok. 0 errors, 0 warnings in 14 files.`, then a short "Next:" list. This guide covers that list.
 
    | File | What it is |
    |---|---|
@@ -109,7 +109,7 @@ Run these in a clone of your repository, on its default branch.
    | `.factory/workflows/dev.issue-to-pr.yaml` | The issue-to-PR workflow, as a small overlay on the built-in one. It sets the per-run limits, lists the gates your change must pass, and turns on solo mode, so you can approve your own issue's change. |
    | `.factory/workflows/verify.pull-request.yaml` | Verify-only mode: the same gates on pull requests that other agents or people open. |
    | `.factory/agents/` | `triage.md`, `plan.md` and `implement.md`: what each agent is told. Edit them like any Markdown file. |
-   | `.factory/gates/` | One file per gate: `protected_paths`, `diff_limits`, `secret_scan`, and `tests`, `typecheck` and `lint` when those commands exist. |
+   | `.factory/gates/` | One file per gate: `protected_paths`, `diff_limits`, `secret_scan`, and `tests`, `typecheck` and `lint` when those commands exist, plus `fail_to_pass` when the test runner can name the tests a change adds (Vitest, Jest, `bun test` or pytest). |
    | `.factory/policy/protected-paths.txt` | Extra paths no agent may change. `.factory/**` and `.github/workflows/**` are always protected. |
    | `.factory/runners/default.yaml` | The sandbox image and the commands the gates run. You build that image in step 4. |
    | `.factory/.schemas/`, `.vscode/settings.json` | JSON Schemas so your editor completes and checks the files above. |
@@ -118,7 +118,7 @@ Run these in a clone of your repository, on its default branch.
    ```sh
    factory validate
    ```
-   Success: `factory validate: ok. 0 errors, 0 warnings in 13 files.` When something is wrong, it gives the file, line and what to change.
+   Success: `factory validate: ok. 0 errors, 0 warnings in 14 files.` When something is wrong, it gives the file, line and what to change.
 
 Measured: each of these commands takes under a second.
 
