@@ -11,10 +11,13 @@ import { resolveVerifyPlan } from "@agentrail/verify";
 import { compileFactory, readFactoryDir } from "@agentrail/workflow";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../src/args.ts";
+import type { BaselineResult } from "../src/baseline.ts";
+import { BASELINE_EXIT } from "../src/baseline-args.ts";
 import { loadFactoryConfig } from "../src/gate-config.ts";
 import { factoryName, githubSlug } from "../src/init.ts";
 import { run, runAsync } from "../src/main.ts";
 import {
+  BUN_NO_DEPS_REPO,
   BUN_REPO,
   DEVCONTAINER,
   EMPTY_REPO,
@@ -22,7 +25,10 @@ import {
   GO_REPO,
   GRADLE_REPO,
   MAVEN_REPO,
+  MIXED_REPO,
+  NPM_NO_DEPS_REPO,
   NPM_REPO,
+  PIP_PYPROJECT_REPO,
   PIP_REPO,
   PYTHON_REPO,
   RUBY_REPO,
@@ -328,9 +334,6 @@ describe("factory init", () => {
       "# action/runner/Dockerfile in the software-factory repository is a worked example.",
     );
     expect(verifyRunner).not.toContain("claude");
-    expect(v.stdout).toContain(
-      "(the toolchain, the installed dependencies and Python 3.12+; action/runner/Dockerfile in the software-factory repository is a worked example)",
-    );
     expect(v.stdout).not.toContain("Dockerfile.agent");
 
     // Without --verify-only the agents run in the same runner, so it needs git and `claude`.
@@ -342,32 +345,279 @@ describe("factory init", () => {
     expect(fullRunner).toContain("git and the `claude` CLI at a");
     expect(fullRunner).toContain("action/runner/Dockerfile.agent is a worked example for agents");
     expect(fullRunner).toContain("action/runner/Dockerfile one for the gates alone");
-    expect(f.stdout).toContain(
-      "(the toolchain, the installed dependencies, Python 3.12+, git and the `claude` CLI, since the agents run in it too; action/runner/Dockerfile.agent in the software-factory repository is a worked example for agents, action/runner/Dockerfile for the gates alone)",
-    );
 
-    // A stock image (Python's) has none of that either.
-    const python = repoOf(PYTHON_REPO);
-    const p = init(python);
-    expect(p.code).toBe(0);
-    expect(p.stdout).toContain(
-      "The runner uses python:3.13-slim, which has no project dependencies, git or `claude` CLI.",
-    );
-    expect(p.stdout).toContain("action/runner/Dockerfile.agent");
-    const pv = init(repoOf(PYTHON_REPO), "--verify-only");
-    expect(pv.stdout).toContain(
-      "The runner uses python:3.13-slim, which has no project dependencies. Build an image with the toolchain, the installed dependencies and Python 3.12+",
-    );
+    // Full mode names the stack's gates starter and Dockerfile.agent for the agent CLI.
+    for (const [files, starter] of [
+      [NPM_REPO, "action/runner/Dockerfile.node"],
+      [PYTHON_REPO, "action/runner/Dockerfile.python"],
+      [GO_REPO, "action/runner/Dockerfile.go"],
+      [BUN_REPO, "action/runner/Dockerfile "],
+    ] as const) {
+      const out = init(repoOf(files));
+      expect(out.code).toBe(0);
+      expect(out.stdout).toContain(`starter, ${starter}`);
+      expect(out.stdout).toMatch(
+        /The agents run in this image too: add git, the `claude` CLI at a pinned version and a non-root user, as action\/runner\/Dockerfile\.agent does \(https:\/\/raw\.githubusercontent\.com\/agentrail-co\/software-factory\/v\d+\.\d+\.\d+\/action\/runner\/Dockerfile\.agent\)/,
+      );
+    }
   });
 
-  it("names a devcontainer in the runner and says the verifier needs an image", () => {
-    const repo = repoOf({ ...PYTHON_REPO, ...DEVCONTAINER });
+  it("names the starter Dockerfile for each stack, how to get it and how to build it", () => {
+    const URL =
+      /https:\/\/raw\.githubusercontent\.com\/agentrail-co\/software-factory\/v\d+\.\d+\.\d+\/action\/runner\//;
+    const NODE_SETUP =
+      '- "if [ -d /opt/deps/node_modules ]; then cp -R /opt/deps/node_modules ./node_modules; fi"';
+    const cases: Array<{
+      name: string;
+      files: Files;
+      starter?: string;
+      setup?: string;
+      says: string[];
+      lacks?: string[];
+    }> = [
+      {
+        name: "bun",
+        files: BUN_REPO,
+        starter: "action/runner/Dockerfile",
+        setup: '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci',
+        says: ["`bun install --frozen-lockfile`; nothing to edit"],
+      },
+      {
+        name: "npm",
+        files: NPM_REPO,
+        starter: "action/runner/Dockerfile.node",
+        setup: NODE_SETUP,
+        says: ["run `npm ci`", "a .dockerignore with .git and node_modules"],
+      },
+      {
+        name: "pnpm",
+        files: {
+          "package.json": JSON.stringify({
+            packageManager: "pnpm@9.0.0",
+            scripts: { test: "vitest" },
+          }),
+          "pnpm-lock.yaml": "",
+        },
+        starter: "action/runner/Dockerfile.node",
+        setup: NODE_SETUP,
+        says: ["`RUN npm install -g pnpm` first", "`pnpm install --frozen-lockfile`"],
+      },
+      {
+        name: "yarn",
+        files: {
+          "package.json": JSON.stringify({
+            packageManager: "yarn@4.5.0",
+            scripts: { test: "vitest" },
+          }),
+          "yarn.lock": "",
+        },
+        starter: "action/runner/Dockerfile.node",
+        setup: NODE_SETUP,
+        says: [
+          "`RUN npm install -g @yarnpkg/cli-dist@4.5.0` first; copy .yarnrc.yml too, and set `nodeLinker: node-modules` in it, since Yarn's default creates no node_modules",
+          "`yarn install --immutable`",
+        ],
+        lacks: ["npm install -g yarn`"],
+      },
+      {
+        name: "yarn 2+ found by .yarnrc.yml, version unknown",
+        files: {
+          "package.json": JSON.stringify({ scripts: { test: "vitest" } }),
+          "yarn.lock": "",
+          ".yarnrc.yml": "nodeLinker: node-modules\n",
+        },
+        starter: "action/runner/Dockerfile.node",
+        setup: NODE_SETUP,
+        says: [
+          "`RUN npm install -g @yarnpkg/cli-dist` first; copy .yarnrc.yml too",
+          "`yarn install --immutable`",
+        ],
+      },
+      {
+        name: "yarn 1",
+        files: {
+          "package.json": JSON.stringify({
+            packageManager: "yarn@1.22.22",
+            scripts: { test: "vitest" },
+          }),
+          "yarn.lock": "",
+        },
+        starter: "action/runner/Dockerfile.node",
+        setup: NODE_SETUP,
+        says: ["`RUN npm install -g yarn` first", "`yarn install --frozen-lockfile`"],
+        lacks: ["@yarnpkg/cli-dist", ".yarnrc.yml", "nodeLinker"],
+      },
+      {
+        name: "uv",
+        files: PYTHON_REPO,
+        starter: "action/runner/Dockerfile.python",
+        says: [
+          "`uv sync --frozen`",
+          "install uv in it first",
+          'Then set `environment.image` in .factory/runners/default.yaml to "',
+          "(it is python:3.13-slim now",
+        ],
+      },
+      {
+        name: "pip",
+        files: PIP_REPO,
+        starter: "action/runner/Dockerfile.python",
+        says: ["`pip install -r requirements.txt`", "(it is python:3.13-slim now"],
+      },
+      {
+        name: "go",
+        files: GO_REPO,
+        starter: "action/runner/Dockerfile.go",
+        says: ["copy go.mod and go.sum and run `go mod download`", "a .dockerignore with .git,"],
+      },
+      {
+        name: "maven",
+        files: MAVEN_REPO,
+        says: ["a JDK and Maven", "`./mvnw dependency:go-offline`"],
+      },
+      { name: "gradle", files: GRADLE_REPO, says: ["a JDK and Gradle", "one `./gradlew build`"] },
+      { name: "ruby", files: RUBY_REPO, says: ["Ruby and Bundler", "`bundle install --frozen`"] },
+      { name: "unknown", files: EMPTY_REPO, says: ["your toolchain", "your install command"] },
+    ];
+    for (const c of cases) {
+      const repo = repoOf(c.files);
+      const out = init(repo, "--verify-only");
+      expect(out.code, c.name).toBe(0);
+      const tag = `${repo.dir.split("/").pop()?.toLowerCase()}-factory-runner:latest`;
+      expect(out.stdout, c.name).toContain(
+        `docker build -f .factory/runner.Dockerfile -t ${tag} .`,
+      );
+      for (const text of c.says) expect(out.stdout, c.name).toContain(text);
+      for (const text of c.lacks ?? []) expect(out.stdout, c.name).not.toContain(text);
+      if (c.starter) {
+        expect(out.stdout, c.name).toContain(
+          `starter, ${c.starter} in the software-factory repository`,
+        );
+        expect(out.stdout, c.name).toMatch(URL);
+        expect(out.stdout, c.name).toContain(`curl -fsSL -o .factory/runner.Dockerfile`);
+      } else {
+        expect(out.stdout, c.name).toContain("There's no starter Dockerfile for this stack");
+        expect(out.stdout, c.name).not.toMatch(URL);
+        expect(out.stdout, c.name).toContain("Python 3.12+");
+      }
+      const runner = read(repo, ".factory/runners/default.yaml");
+      if (c.setup) expect(runner, c.name).toContain(c.setup);
+      else expect(runner, c.name).not.toContain("setup:");
+      if (c.name === "uv" || c.name === "pip")
+        expect(runner).toContain('environment: { image: "python:3.13-slim" }');
+    }
+  });
+
+  it("warns that a devcontainer needs a prebuilt image, and how to build one", () => {
+    const repo = repoOf({ ...NPM_REPO, ...DEVCONTAINER });
     const out = init(repo, "--verify-only");
     expect(out.code).toBe(0);
-    expect(read(repo, ".factory/runners/default.yaml")).toContain(
-      'environment: { devcontainer: ".devcontainer/devcontainer.json" }',
+    const runner = read(repo, ".factory/runners/default.yaml");
+    expect(runner).toContain('environment: { devcontainer: ".devcontainer/devcontainer.json" }');
+    expect(runner).toContain("devcontainer build --workspace-folder . --image-name");
+    // The checkout has no node_modules, so a devcontainer image needs the setup step too.
+    expect(runner).toContain(
+      '- "if [ -d /opt/deps/node_modules ]; then cp -R /opt/deps/node_modules ./node_modules; fi"',
     );
-    expect(out.stdout).toContain("Build an image from .devcontainer/devcontainer.json");
+    expect(out.stdout).toContain("Warning: the verifier can't build a devcontainer.");
+    expect(out.stdout).toContain(
+      "the gates that need the sandbox (tests, lint, typecheck, secret_scan) can't run",
+    );
+    expect(out.stdout).not.toContain("before any gate runs");
+    expect(out.stdout).toContain("with --isolation docker and --isolation local alike");
+    expect(out.stdout).toMatch(
+      /devcontainer build --workspace-folder \. --image-name sf-p1-17-\w+-factory-runner:latest/,
+    );
+    expect(out.stdout).toContain("doesn't run postCreateCommand");
+    expect(out.stdout).toContain("in the devcontainer's Dockerfile, into /opt/deps");
+    expect(out.stdout).not.toContain("curl -fsSL");
+
+    const bun = repoOf({ ...BUN_REPO, ...DEVCONTAINER });
+    const b = init(bun, "--verify-only");
+    expect(b.code).toBe(0);
+    expect(read(bun, ".factory/runners/default.yaml")).toContain(
+      '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci',
+    );
+    expect(b.stdout).toContain("in the devcontainer's Dockerfile, into /opt/factory-ci");
+
+    // Not Node: no node_modules to copy, and no folder to name.
+    const python = repoOf({ ...PYTHON_REPO, ...DEVCONTAINER });
+    const p = init(python, "--verify-only");
+    expect(p.code).toBe(0);
+    expect(read(python, ".factory/runners/default.yaml")).not.toContain("setup:");
+    expect(p.stdout).toContain("in the devcontainer's Dockerfile; the image also needs git");
+  });
+
+  it("says how to gate a second stack, and following it validates", async () => {
+    const single = init(repoOf(NPM_REPO), "--verify-only");
+    expect(single.stdout).not.toContain("Also found");
+
+    const repo = repoOf(MIXED_REPO);
+    const out = init(repo, "--verify-only");
+    expect(out.code).toBe(0);
+    expect(out.stdout).toContain("Also found python, not used: init wrote gates only for node.");
+    expect(out.stdout).toContain(
+      'add `test_python: "python -m pytest"` (or the command you use) under verify_commands',
+    );
+    expect(out.stdout).toContain(
+      'copy .factory/gates/tests.yaml to .factory/gates/tests_python.yaml, and in the copy set `metadata: { name: tests_python }` and `run: "{{ runner.verify_commands.test_python }}"`',
+    );
+    expect(out.stdout).toContain(
+      "add tests_python to the gate list in .factory/workflows/verify.pull-request.yaml",
+    );
+
+    // Follow the printed steps.
+    const runner = read(repo, ".factory/runners/default.yaml");
+    repo.write({
+      ".factory/runners/default.yaml": runner.replace(
+        "  verify_commands:\n",
+        '  verify_commands:\n    test_python: "python -m pytest"\n',
+      ),
+      ".factory/gates/tests_python.yaml": read(repo, ".factory/gates/tests.yaml")
+        .replace("metadata: { name: tests }", "metadata: { name: tests_python }")
+        .replace("{{ runner.verify_commands.test }}", "{{ runner.verify_commands.test_python }}"),
+      ".factory/workflows/verify.pull-request.yaml": read(
+        repo,
+        ".factory/workflows/verify.pull-request.yaml",
+      ).replace("        - tests\n", "        - tests\n        - tests_python\n"),
+    });
+    const checked = await runAsync(["validate", "--json"], { cwd: repo.dir });
+    const report = JSON.parse(checked.stdout);
+    expect(report.problems).toEqual([]);
+    expect(report.ok).toBe(true);
+    const loaded = loadFactoryConfig(join(repo.dir, ".factory"));
+    if (!loaded.ok || !loaded.config) throw new Error("the configuration did not load");
+    const plan = await resolveVerifyPlan(loaded.config, "verify.pull-request");
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.plan.gates.map((g) => g.name)).toContain("tests_python");
+  });
+
+  it("never suggests `pip install -e .` for plain pip with only pyproject.toml", () => {
+    const repo = repoOf(PIP_PYPROJECT_REPO);
+    const out = init(repo, "--verify-only");
+    expect(out.code).toBe(0);
+    const runner = read(repo, ".factory/runners/default.yaml");
+    expect(runner).toContain("`pip install -r requirements.txt`");
+    expect(runner).toContain("Never `pip install -e .`");
+    expect(runner).not.toContain("(`pip install -e .`)");
+    expect(out.stdout).toContain("Never `pip install -e .`");
+    expect(out.stdout).not.toContain("with `pip install -e .`");
+  });
+
+  it("keeps `factory baseline --isolation local` passing after init: setup is a no-op without the image", async () => {
+    for (const files of [NPM_NO_DEPS_REPO, BUN_NO_DEPS_REPO]) {
+      const repo = repoOf(files);
+      expect(init(repo, "--verify-only").code).toBe(0);
+      expect(read(repo, ".factory/runners/default.yaml")).toContain("setup:");
+      repo.init();
+      repo.commit("init");
+      const out = await runAsync(["baseline", "--isolation", "local", "--json"], { cwd: repo.dir });
+      expect(out.stderr).toBe("");
+      const r = JSON.parse(out.stdout) as BaselineResult;
+      expect(r.verdict).toBe("ready");
+      expect(out.code).toBe(BASELINE_EXIT.ready);
+      expect(r.gates.map((g) => [g.gate, g.result])).toContainEqual(["tests", "pass"]);
+    }
   });
 
   it("never overwrites a file without --force", () => {

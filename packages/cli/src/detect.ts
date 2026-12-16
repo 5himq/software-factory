@@ -217,14 +217,17 @@ function detectPython(dir: string, evidence: string[]): Omit<Stack, "devcontaine
     commands.typecheck = tool("pyright");
     evidence.push("pyright is configured");
   }
-  const installs: Record<string, string> = {
+  // Plain pip needs a requirements file: `pip install -e .` (or `.`) in the image would make the
+  // tests import that stale copy of the package instead of the checkout under test.
+  const installs: Record<string, string | undefined> = {
     uv: "uv sync --frozen",
     poetry: "poetry install --no-interaction",
     pdm: "pdm install --frozen-lockfile",
     pipenv: "pipenv install --dev --deploy",
-    pip: has("requirements.txt") ? "pip install -r requirements.txt" : "pip install -e .",
+    pip: has("requirements.txt") ? "pip install -r requirements.txt" : undefined,
   };
-  commands.install = installs[pm] as string;
+  const install = installs[pm];
+  if (install) commands.install = install;
   return { kind: "python", packageManager: pm, commands, failToPass: pytest, evidence };
 }
 

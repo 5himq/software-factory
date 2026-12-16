@@ -29,6 +29,17 @@ merged pull request:
 - `agents/triage.md`, `plan.md` and `implement.md`: the default agents, from the copies
   embedded in `@agentrail/agent-stage`, so the compiled binary needs no files on disk.
 
+The first next step builds the runner image. For npm, pnpm and yarn, Python and Go it names
+the starter Dockerfile in this repository (`action/runner/Dockerfile.node`, `.python`,
+`.go`; Bun uses `action/runner/Dockerfile`), the `curl` command that fetches it at the
+CLI's release tag into `.factory/runner.Dockerfile`, what to edit in it, and the exact
+`docker build` command; JVM and Ruby get written steps, as there is no starter. Node
+runners get a `setup` step that copies the image's `node_modules` into each checkout, and
+does nothing when the image has none, so `factory baseline --isolation local` still works.
+A stack found beside the one used (a Python service in a Node repository) gets no gates;
+init says how to add them. A devcontainer can't be used until you build an image from it:
+init prints the `devcontainer build` command (which doesn't run `postCreateCommand`).
+
 It prints the next steps: `factory baseline`, `factory simulate`,
 `factory github-app create --preset 1b`, then `factory up --agents`, then label an issue.
 
