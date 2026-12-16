@@ -188,15 +188,11 @@ export function reopenForIndependence(m: DecisionContext, a: ApprovalRecord, eff
 
 /** Retire the entire round atomically. The forge bridge replays surviving votes. */
 export function dismissReview(m: DecisionContext, approvalId: string, reviewId: number) {
-  const { current, approvals, runId } = m.s;
+  const { current, approvals } = m.s;
   if (current.kind !== "approval" || current.approvalId !== approvalId) return;
   const a = approvals[approvalId];
-  const stale = a?.bindsTo[0];
   if (
-    !a ||
-    !stale ||
-    a.status !== "open" ||
-    a.guidance?.length ||
+    a?.status !== "open" ||
     !a.decisions.some(
       (d) =>
         d.decision === "approve" &&
@@ -205,6 +201,15 @@ export function dismissReview(m: DecisionContext, approvalId: string, reviewId: 
     )
   )
     return;
+  reopenForReview(m, a, `GitHub review ${reviewId} was dismissed.`);
+}
+
+/** At submission the approval stage already succeeded. Cancel the refused merge instead. */
+export function reopenForReview(m: DecisionContext, a: ApprovalRecord, message: string) {
+  const { current, runId } = m.s;
+  const { approvalId } = a;
+  const stale = a.bindsTo[0];
+  if (!stale || (current.kind !== "approval" && current.kind !== "effect")) return;
   emit(m, "approval.invalidated", {
     runId,
     approvalId,
@@ -215,9 +220,9 @@ export function dismissReview(m: DecisionContext, approvalId: string, reviewId: 
   for (const t of Object.values(m.s.timers))
     if (t.open && t.approvalId === approvalId)
       emit(m, "timer.canceled", { timerId: t.timerId, reason: "approval_closed" });
-  stageCompleted(m, a.stage, "canceled", undefined, {
-    code: "review_dismissed",
-    message: `GitHub review ${reviewId} was dismissed.`,
+  stageCompleted(m, current.stage, "canceled", undefined, {
+    code: current.kind === "effect" ? "review_quorum_lost" : "review_dismissed",
+    message,
   });
   restartApproval(m, a);
 }

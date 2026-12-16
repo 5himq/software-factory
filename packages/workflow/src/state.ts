@@ -1315,6 +1315,8 @@ export function reduceRun(
     }
     case "approval.requested": {
       const p = e.payload;
+      // A dismissal retires votes, but already-receipted guidance still needs an answer.
+      const guidance = dismissedPredecessor(s, p.stage)?.guidance;
       s.approvals[p.approvalId] = {
         approvalId: p.approvalId,
         stage: p.stage,
@@ -1325,6 +1327,7 @@ export function reduceRun(
         ...(p.expiresAt === undefined ? {} : { expiresAt: p.expiresAt }),
         status: "open",
         decisions: [],
+        ...(guidance?.length && { guidance }),
       };
       if (s.current.kind === "approval" && same(s.current.stage, p.stage))
         s.current.approvalId = p.approvalId;
@@ -1375,7 +1378,12 @@ export function reduceRun(
       const a = s.approvals[e.payload.approvalId];
       if (a) {
         a.status = "invalidated";
-        if (e.payload.cause === "approver_ineligible") a.dismissedReview = true;
+        if (e.payload.cause === "approver_ineligible") {
+          a.dismissedReview = true;
+          const cur = s.current;
+          if (cur.kind === "effect" && cur.key && s.effects[cur.key]?.approvalId === a.approvalId)
+            s.approvalRecheck = { approvalStage: a.stage.id, effectStage: cur.stage.id };
+        }
       }
       break;
     }

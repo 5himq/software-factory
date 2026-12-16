@@ -111,7 +111,7 @@ import { spendOf, startModelProxy } from "./up-model-proxy.ts";
 import { peopleDirectoryDomain } from "./up-people.ts";
 import { wirePolicy } from "./up-policy.ts";
 import { wirePreviews } from "./up-previews.ts";
-import { createForgeObserver } from "./up-reviews.ts";
+import { createForgeObserver, mergeReviewCheck } from "./up-reviews.ts";
 import {
   checkAuthority,
   directoryNow,
@@ -286,6 +286,12 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
         stateDir: input.stateDir,
         rt,
         github,
+        verifyMergeApproval: mergeReviewCheck({
+          github,
+          view: (runId) => engine.view(runId),
+          identities: { [owner.id.toLowerCase()]: owner },
+          ...(plan && { directory }),
+        }),
         repoOwner,
         bot,
         source,

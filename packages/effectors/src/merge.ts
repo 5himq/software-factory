@@ -278,6 +278,9 @@ export async function merge(context: Context) {
     return applied({ ...pull, status: "queued", queueEntryId: entry.id });
   }
 
+  // Reconcile previous deliveries first. Only a new write needs live review authority.
+  const refusal = await context.options.verifyMergeApproval?.(request, pull.number, signal);
+  if (refusal) return refusal;
   if (needsQueue) {
     const queued = await graphql(
       context,
