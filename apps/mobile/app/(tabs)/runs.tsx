@@ -1,8 +1,9 @@
-import type { RiskTier, RunStatus, RunSummary } from "@agentrail/contracts";
+import type { RiskTier, RunStatus, RunSummary, WorkItemsResponse } from "@agentrail/contracts";
 import type { SemanticStatusKey } from "@agentrail/design-tokens";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -15,11 +16,13 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useMobileSession } from "../../src/auth/context.tsx";
 import { useMobileInbox } from "../../src/inbox/context.tsx";
+import { createRunsController, type RunsData } from "../../src/runs/controller.ts";
+import { TaskSheet } from "../../src/runs/TaskSheet.tsx";
 import {
   Button,
   Card,
   EmptyState,
-  NativeSheet,
+  SegmentedControl,
   StatusPill,
   TabIcon,
 } from "../../src/ui/components/index.ts";
@@ -71,6 +74,12 @@ function riskStatusKey(risk?: RiskTier): SemanticStatusKey {
 }
 
 export default function RunsScreen() {
+  const { state } = useMobileSession();
+  return state.status === "signed_in" && !state.signingOut ? (
+    <WorkspaceRuns key={`${state.deviceSessionId}/${state.activeWorkspace?.id}`} />
+  ) : null;
+}
+function WorkspaceRuns() {
   const { compose } = useLocalSearchParams<{ compose?: string }>();
   const { state } = useMobileSession();
   const { inbox, controller: inboxController } = useMobileInbox();
@@ -78,7 +87,8 @@ export default function RunsScreen() {
   const { styles } = useMobileStyles(runsStyles);
   const router = useRouter();
 
-  const [runs, setRuns] = useState<readonly RunSummary[]>([]);
+  const [data, setData] = useState<RunsData>();
+  const [view, setView] = useState<"runs" | "items">("runs");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [query, setQuery] = useState("");
@@ -86,44 +96,80 @@ export default function RunsScreen() {
   const [riskFilter, setRiskFilter] = useState<RiskFilter>("all");
 
   const [composerOpen, setComposerOpen] = useState(false);
-  const [taskTitle, setTaskTitle] = useState("");
-  const [taskBody, setTaskBody] = useState("");
-  const [taskRepo, setTaskRepo] = useState("");
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string>();
-
   const session = state.status === "signed_in" ? state : null;
   const workspaceClient = session?.signingOut ? null : (session?.workspaceClient ?? null);
-  const workspaceId = session?.activeWorkspace?.id ?? null;
-
+  const controller = useMemo(
+    () => workspaceClient && createRunsController(workspaceClient),
+    [workspaceClient],
+  );
+  const version = useRef(0);
+  const active = useRef(true);
   useEffect(() => {
-    if (compose === "1") setComposerOpen(true);
-  }, [compose]);
+    active.current = true;
+    return () => {
+      active.current = false;
+      version.current++;
+    };
+  }, []);
+  useEffect(() => {
+    if (compose === "1" && controller) {
+      setComposerOpen(true);
+      router.setParams({ compose: undefined });
+    }
+  }, [compose, controller, router]);
 
   const loadRuns = useCallback(async () => {
-    if (!workspaceClient) {
-      setRuns([]);
+    const current = ++version.current;
+    if (!controller) {
       setLoading(false);
       return;
     }
     setLoading(true);
-    setError(undefined);
-    const result = await workspaceClient.listRuns();
-    if (result.ok) {
-      setRuns(result.value);
-    } else {
-      setError("Couldn’t load runs. Pull down to retry.");
-    }
+    const next = await controller.load();
+    if (current !== version.current) return;
+    setData(next);
+    if (!next.itemsAvailable) setView("runs");
+    setError(next.error);
     setLoading(false);
-  }, [workspaceClient]);
+  }, [controller]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Keep full runs list synchronized with workspace changes and live SSE cursor updates.
   useEffect(() => {
     void loadRuns();
-  }, [loadRuns, workspaceId, inbox.lastEventId]);
+  }, [loadRuns, inbox.lastEventId]);
 
-  const filteredRuns = useMemo(() => {
+  const rows = useMemo<(RunSummary | WorkItemsResponse[number])[]>(() => {
+    const runs = data?.runs ?? [];
     const normalized = query.trim().toLowerCase();
+    if (view === "items") {
+      const byId = new Map(runs.map((run) => [run.id, run]));
+      return (data?.workItems ?? []).filter(({ workItem: w, runIds }) => {
+        const linked = runIds.map((id) => byId.get(id)).filter((r) => !!r);
+        const matches = linked.some(
+          (r) =>
+            (statusFilter === "all" || runSemanticStatus(r.status) === statusFilter) &&
+            (riskFilter === "all" || (r.riskTier ?? w.riskTier) === riskFilter),
+        );
+        if (
+          linked.length
+            ? !matches
+            : statusFilter !== "all" || (riskFilter !== "all" && w.riskTier !== riskFilter)
+        )
+          return false;
+        return [
+          w.title,
+          w.id,
+          w.body,
+          w.repo,
+          w.source.externalId,
+          ...runIds,
+          ...linked.map((r) => r.workflow.name),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(normalized);
+      });
+    }
     return runs.filter((run) => {
       if (statusFilter !== "all" && runSemanticStatus(run.status) !== statusFilter) return false;
       if (riskFilter !== "all" && run.riskTier !== riskFilter) return false;
@@ -135,46 +181,15 @@ export default function RunsScreen() {
         (run.workItem.externalId?.toLowerCase().includes(normalized) ?? false)
       );
     });
-  }, [runs, query, statusFilter, riskFilter]);
+  }, [data, view, query, statusFilter, riskFilter]);
 
   if (!session) return null;
 
-  async function submitNewTask() {
-    if (!workspaceClient || creating) return;
-    const title = taskTitle.trim();
-    if (!title) {
-      setCreateError("Enter a short task title.");
-      return;
-    }
-    setCreating(true);
-    setCreateError(undefined);
-    const result = await workspaceClient.createWorkItem({
-      title,
-      ...(taskBody.trim() ? { body: taskBody.trim() } : {}),
-      ...(taskRepo.trim() ? { repo: taskRepo.trim() } : {}),
-    });
-    setCreating(false);
-    if (!result.ok) {
-      setCreateError(
-        result.error.status === 403
-          ? "Your role or server policy doesn’t allow creating tasks from mobile yet."
-          : result.error.message,
-      );
-      return;
-    }
-    setTaskTitle("");
-    setTaskBody("");
-    setTaskRepo("");
-    setComposerOpen(false);
-    void loadRuns();
-    router.push({ pathname: "/runs/[runId]", params: { runId: result.value.runId } });
-  }
-
   return (
     <SafeAreaView style={baseStyles.screen} edges={["top", "left", "right"]}>
-      <FlatList
-        data={filteredRuns}
-        keyExtractor={(run) => run.id}
+      <FlatList<RunSummary | WorkItemsResponse[number]>
+        data={rows}
+        keyExtractor={(run) => ("runIds" in run ? run.workItem.id : run.id)}
         contentContainerStyle={styles.listContent}
         refreshControl={
           <RefreshControl
@@ -203,14 +218,23 @@ export default function RunsScreen() {
                 variant="primary"
                 disabled={!workspaceClient}
                 onPress={() => {
-                  setCreateError(undefined);
                   setComposerOpen(true);
                 }}
               />
             </View>
 
+            {data?.itemsAvailable && (
+              <SegmentedControl
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: "runs", label: "Runs", count: data.runs.length },
+                  { value: "items", label: "Work Items", count: data.workItems.length },
+                ]}
+              />
+            )}
             <TextInput
-              accessibilityLabel="Search runs"
+              accessibilityLabel={view === "runs" ? "Search runs" : "Search work items"}
               placeholder="Search title, run ID, or workflow…"
               placeholderTextColor={colors.placeholder}
               value={query}
@@ -286,8 +310,10 @@ export default function RunsScreen() {
               icon="runs"
               title={
                 query || statusFilter !== "all" || riskFilter !== "all"
-                  ? "No matching runs"
-                  : "No runs yet"
+                  ? "No matches"
+                  : view === "runs"
+                    ? "No runs yet"
+                    : "No work items yet"
               }
               description={
                 query || statusFilter !== "all" || riskFilter !== "all"
@@ -311,116 +337,102 @@ export default function RunsScreen() {
             />
           ) : undefined
         }
-        renderItem={({ item }) => (
-          <Card
-            onPress={() => router.push({ pathname: "/runs/[runId]", params: { runId: item.id } })}
-            accessibilityHint="Opens run review"
-            style={styles.runCard}
-          >
-            <View style={styles.cardTop}>
-              <View style={styles.badgeRow}>
-                <StatusPill
-                  status={runSemanticStatus(item.status)}
-                  label={item.status.replaceAll("_", " ")}
-                  compact
-                />
-                {item.riskTier ? (
+        renderItem={({ item }) =>
+          "runIds" in item ? (
+            <Card>
+              <Text style={baseStyles.subheading}>{item.workItem.title}</Text>
+              <Text style={baseStyles.muted}>
+                {[
+                  item.workItem.id,
+                  item.workItem.repo,
+                  item.workItem.source.type,
+                  item.workItem.riskTier,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+              {item.workItem.body && (
+                <Text numberOfLines={4} style={baseStyles.callout}>
+                  {item.workItem.body}
+                </Text>
+              )}
+              {item.runIds.map((runId) => {
+                const run = data?.runs.find((r) => r.id === runId);
+                return (
+                  <Button
+                    key={runId}
+                    label={[runId, run?.status.replaceAll("_", " "), run?.riskTier]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    variant="secondary"
+                    onPress={() => router.push({ pathname: "/runs/[runId]", params: { runId } })}
+                  />
+                );
+              })}
+            </Card>
+          ) : (
+            <Card
+              onPress={() => router.push({ pathname: "/runs/[runId]", params: { runId: item.id } })}
+              accessibilityHint="Opens run review"
+              style={styles.runCard}
+            >
+              <View style={styles.cardTop}>
+                <View style={styles.badgeRow}>
                   <StatusPill
-                    status={riskStatusKey(item.riskTier)}
-                    label={`${item.riskTier} risk`}
+                    status={runSemanticStatus(item.status)}
+                    label={item.status.replaceAll("_", " ")}
                     compact
                   />
-                ) : null}
+                  {item.riskTier ? (
+                    <StatusPill
+                      status={riskStatusKey(item.riskTier)}
+                      label={`${item.riskTier} risk`}
+                      compact
+                    />
+                  ) : null}
+                </View>
+                <TabIcon name="chevron" size={16} color={colors.muted} />
               </View>
-              <TabIcon name="chevron" size={16} color={colors.muted} />
-            </View>
-            <Text {...dynamicTypeProps("subheading")} style={baseStyles.subheading}>
-              {item.workItem.title}
-            </Text>
-            {item.detail ? (
-              <Text {...dynamicTypeProps("callout")} numberOfLines={2} style={styles.detail}>
-                {item.detail}
+              <Text {...dynamicTypeProps("subheading")} style={baseStyles.subheading}>
+                {item.workItem.title}
               </Text>
-            ) : null}
-            <View style={styles.metaRow}>
-              <Text {...dynamicTypeProps("monoSmall")} style={[styles.monoMuted, tabularNums]}>
-                {item.id} · {item.workflow.name}
-              </Text>
-              <Text {...dynamicTypeProps("monoSmall")} style={[styles.monoMuted, tabularNums]}>
-                {item.gates.passed}/{item.gates.total} gates · ${item.cost.usd.toFixed(2)}
-              </Text>
-            </View>
-          </Card>
-        )}
+              {item.detail ? (
+                <Text {...dynamicTypeProps("callout")} numberOfLines={2} style={styles.detail}>
+                  {item.detail}
+                </Text>
+              ) : null}
+              <View style={styles.metaRow}>
+                <Text {...dynamicTypeProps("monoSmall")} style={[styles.monoMuted, tabularNums]}>
+                  {item.id} · {item.workflow.name}
+                </Text>
+                <Text {...dynamicTypeProps("monoSmall")} style={[styles.monoMuted, tabularNums]}>
+                  {item.gates.passed}/{item.gates.total} gates · ${item.cost.usd.toFixed(2)}
+                </Text>
+              </View>
+            </Card>
+          )
+        }
       />
 
-      <NativeSheet
-        visible={composerOpen}
-        title="New Task"
-        {...(session.activeWorkspace?.name ? { subtitle: session.activeWorkspace.name } : {})}
-        closeLabel="Cancel"
-        dismissDisabled={creating}
-        onClose={() => setComposerOpen(false)}
-      >
-        <View style={styles.formField}>
-          <Text {...dynamicTypeProps("label")} style={baseStyles.label}>
-            Title
-          </Text>
-          <TextInput
-            accessibilityLabel="Task title"
-            placeholder="Describe what should be built or fixed"
-            placeholderTextColor={colors.placeholder}
-            editable={!creating}
-            value={taskTitle}
-            onChangeText={setTaskTitle}
-            style={baseStyles.input}
-          />
-        </View>
-        <View style={styles.formField}>
-          <Text {...dynamicTypeProps("label")} style={baseStyles.label}>
-            Details (optional)
-          </Text>
-          <TextInput
-            accessibilityLabel="Task details"
-            placeholder="Acceptance criteria, context, or constraints"
-            placeholderTextColor={colors.placeholder}
-            editable={!creating}
-            multiline
-            value={taskBody}
-            onChangeText={setTaskBody}
-            style={[baseStyles.input, styles.multilineInput]}
-          />
-        </View>
-        <View style={styles.formField}>
-          <Text {...dynamicTypeProps("label")} style={baseStyles.label}>
-            Repository (optional)
-          </Text>
-          <TextInput
-            accessibilityLabel="Repository owner slash name"
-            placeholder="owner/repository"
-            placeholderTextColor={colors.placeholder}
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!creating}
-            value={taskRepo}
-            onChangeText={setTaskRepo}
-            style={baseStyles.input}
-          />
-        </View>
-        {createError ? (
-          <Text accessibilityRole="alert" style={baseStyles.error}>
-            {createError}
-          </Text>
-        ) : null}
-        <Button
-          label={creating ? "Starting run…" : "Start Run"}
-          variant="primary"
-          loading={creating}
-          disabled={!taskTitle.trim()}
-          fullWidth
-          onPress={() => void submitNewTask()}
+      {composerOpen && controller && (
+        <TaskSheet
+          controller={controller}
+          workspace={session.activeWorkspace?.name ?? ""}
+          commands={data?.commands ?? []}
+          onClose={() => setComposerOpen(false)}
+          onCreated={(created) => {
+            if (!active.current) return;
+            setComposerOpen(false);
+            void loadRuns();
+            router.push({ pathname: "/runs/[runId]", params: { runId: created.runId } });
+            if (created.duplicate)
+              Alert.alert(
+                "Opened existing run",
+                "An open task already has this title and repository.",
+              );
+          }}
         />
-      </NativeSheet>
+      )}
     </SafeAreaView>
   );
 }
@@ -451,7 +463,7 @@ const runsStyles = createMobileStyles((colors) =>
       paddingVertical: 2,
     },
     chip: {
-      minHeight: Math.max(36, minTouchTarget - 8),
+      minHeight: minTouchTarget,
       justifyContent: "center",
       paddingHorizontal: spacing[12],
       paddingVertical: spacing[6],
@@ -504,14 +516,6 @@ const runsStyles = createMobileStyles((colors) =>
     monoMuted: {
       ...typography.monoSmall,
       color: colors.muted,
-    },
-    formField: {
-      gap: spacing[6],
-    },
-    multilineInput: {
-      minHeight: 112,
-      textAlignVertical: "top",
-      paddingTop: spacing[12],
     },
   }),
 );

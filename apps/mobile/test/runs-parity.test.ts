@@ -197,3 +197,93 @@ describe("mobile review actions", () => {
     ).toEqual([{ label: "Turn 1", start: 2, end: 9 }]);
   });
 });
+
+import { applyQuickCommand, createRunsController } from "../src/runs/controller.ts";
+
+describe("mobile task composer", () => {
+  const command = {
+    id: "cover",
+    label: "Tests",
+    titleTemplate: "Cover ",
+    prompt: "Exercise boundary cases",
+    workflow: "test",
+    labels: ["coverage"],
+  };
+  const draft = applyQuickCommand({ title: "", repo: " org/demo " }, command);
+  const estimate = {
+    usd: { low: 1, expected: 2, high: 3 },
+    minutes: { low: 2, expected: 3, high: 4 },
+    basis: { kind: "history", runs: 5 },
+    byStage: [],
+  };
+  it("loads presets and sends identical normalized estimate and creation inputs", async () => {
+    const sent: unknown[] = [];
+    const client = createClient({
+      bearer: "test-token-runs",
+      fetch: async (url, init) => {
+        if (url.endsWith("/quick-commands")) return Response.json({ commands: [command] });
+        if (!init.body) return Response.json([]);
+        sent.push(JSON.parse(String(init.body)));
+        return Response.json(
+          url.endsWith("/estimate")
+            ? estimate
+            : { ok: true, runId: "r_existing", workItemId: "w_id", duplicate: true },
+        );
+      },
+    });
+    const runs = createRunsController(client, 1);
+    expect((await runs.load()).commands).toEqual([command]);
+    const result = await new Promise((resolve) => {
+      runs.estimate({ title: "obsolete" }, resolve);
+      runs.estimate(draft, resolve);
+    });
+    expect(result).toEqual({ ok: true, value: estimate });
+    expect(await runs.submit(draft)).toMatchObject({
+      ok: true,
+      value: { duplicate: true, runId: "r_existing" },
+    });
+    const expected = {
+      title: "Cover",
+      repo: "org/demo",
+      workflow: "test",
+      body: command.prompt,
+      labels: command.labels,
+    };
+    expect(sent).toEqual([expected, expected]);
+  });
+  it("ignores late estimates, blocks blank titles and reports role refusal", async () => {
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => {
+      start = resolve;
+    });
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const obsolete = vi.fn();
+    const client = createClient({
+      fetch: async (url, init) => {
+        if (url.endsWith("/estimate")) {
+          if (String(init.body).includes("first")) {
+            start();
+            return pending;
+          }
+          return Response.json(estimate);
+        }
+        return Response.json({ error: "Forbidden" }, { status: 403 });
+      },
+    });
+    const runs = createRunsController(client, 1);
+    runs.estimate({ title: "first" }, obsolete);
+    await started;
+    const current = new Promise((resolve) => runs.estimate(draft, resolve));
+    finish(Response.json(estimate));
+    await current;
+    expect(obsolete).not.toHaveBeenCalled();
+    expect((await runs.submit({ title: " " })).ok).toBe(false);
+    expect(await runs.submit(draft)).toMatchObject({
+      ok: false,
+      error: { status: 403, message: expect.stringContaining("role") },
+    });
+  });
+});
