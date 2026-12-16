@@ -33,7 +33,13 @@ export function hostedSinks(options?: HostedPlacement) {
     const key = JSON.stringify([scope.tenantId, scope.teamId]);
     const placement = await checker.resolve(scope);
     if (!placement) throw Error("missing_placement");
-    const generation = generations.get(key) ?? placement.generation;
+    // A tenant's placement moves: the registry only accepts increasing generations, so the
+    // authoritative generation is the one resolved now. Keep the last confirmed one only to
+    // refuse a resolve that is older than it, which is a stale read of the registry.
+    const confirmed = generations.get(key);
+    if (confirmed !== undefined && placement.generation < confirmed)
+      throw Error("stale_generation");
+    const generation = placement.generation;
     const decision = await checker.verify({
       scope,
       sink: target.sink,
@@ -48,7 +54,7 @@ export function hostedSinks(options?: HostedPlacement) {
       scope,
       { ...target, fence } satisfies SinkTarget,
       () => {
-        if ((generations.get(key) ?? generation) !== generation) throw Error("stale_generation");
+        if ((generations.get(key) ?? generation) > generation) throw Error("stale_generation");
         generations.set(key, generation);
         return work();
       },
