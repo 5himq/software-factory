@@ -71,3 +71,15 @@ export function loadFactoryConfig(
   }
   return { ok: true, config };
 }
+
+/** `--isolation local` runs every gate on this machine, so each runner also permits `direct`. */
+export function allowDirect(runners: FactoryConfig["runners"]): FactoryConfig["runners"] {
+  return Object.fromEntries(
+    Object.entries(runners).map(([name, spec]) => [
+      name,
+      spec.isolation?.includes("direct")
+        ? spec
+        : { ...spec, isolation: [...(spec.isolation ?? []), "direct" as const] },
+    ]),
+  );
+}
