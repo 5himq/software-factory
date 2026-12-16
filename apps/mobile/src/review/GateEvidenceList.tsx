@@ -1,7 +1,7 @@
 import type { GateRow } from "@agentrail/contracts";
 import type { SemanticStatusKey } from "@agentrail/design-tokens";
 import type { Result } from "@agentrail/sdk";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { Card, StatusPill } from "../ui/components/index.ts";
 import {
@@ -20,15 +20,22 @@ type LoadLog = (hash: string) => Promise<Result<TextPreview>>;
 export function GateEvidenceList({
   gates,
   loadLog,
+  actions,
 }: {
   gates: readonly GateRow[];
   loadLog: LoadLog;
+  actions?: (gate: GateRow) => ReactNode;
 }) {
   const { styles } = useMobileStyles(reviewStyles);
   return gates.length ? (
     <View style={styles.list}>
       {gates.map((gate) => (
-        <GateCard key={`${gate.name}:${gate.artifactHash}`} gate={gate} loadLog={loadLog} />
+        <GateCard
+          key={`${gate.name}:${gate.artifactHash}`}
+          gate={gate}
+          loadLog={loadLog}
+          actions={actions?.(gate)}
+        />
       ))}
     </View>
   ) : (
@@ -52,7 +59,15 @@ function gateStatus(gate: GateRow): { label: string; status: SemanticStatusKey }
     : { label: "Pending", status: "neutral" };
 }
 
-function GateCard({ gate, loadLog }: { gate: GateRow; loadLog: LoadLog }) {
+function GateCard({
+  gate,
+  loadLog,
+  actions,
+}: {
+  gate: GateRow;
+  loadLog: LoadLog;
+  actions: ReactNode;
+}) {
   const { styles } = useMobileStyles(reviewStyles);
   const [expanded, setExpanded] = useState(false);
   const logs = new Map(
@@ -72,6 +87,7 @@ function GateCard({ gate, loadLog }: { gate: GateRow; loadLog: LoadLog }) {
           {gate.summary}
         </Text>
       )}
+      {actions}
       {logs.size > 0 && (
         <Pressable
           accessibilityRole="button"

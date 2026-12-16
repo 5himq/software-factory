@@ -2,7 +2,15 @@ import type { RiskTier, RunStatus } from "@agentrail/contracts";
 import type { SemanticStatusKey } from "@agentrail/design-tokens";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  AppState,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Card, StatusPill } from "../ui/components/index.ts";
 import {
@@ -16,9 +24,14 @@ import {
 import { ApprovalBar } from "./ApprovalBar.tsx";
 import type { MobileReviewRuntime } from "./context.tsx";
 import { createRunReviewController, type ReviewDecision } from "./controller.ts";
+import { DecisionActions } from "./DecisionActions.tsx";
 import { DiffViewer } from "./DiffViewer.tsx";
+import { authenticateOverride, GateActions } from "./GateActions.tsx";
 import { GateEvidenceList } from "./GateEvidenceList.tsx";
+import { canOperate } from "./model.ts";
+import { RunActivity } from "./RunActivity.tsx";
 
+const tabs = ["Decision", "Diff", "Gates", "Plan", "Activity"] as const;
 function runStatusKey(status: RunStatus): SemanticStatusKey {
   if (status === "running" || status === "verifying" || status === "queued") return "running";
   if (status === "awaiting_approval" || status === "awaiting_input") return "waiting";
@@ -43,21 +56,24 @@ export function RunReviewScreen({
   runtime: MobileReviewRuntime;
 }) {
   const { colors, styles } = useMobileStyles(reviewStyles);
+  const [tab, setTab] = useState<(typeof tabs)[number]>("Decision");
   const [draftState, setDraftState] = useState<{
     key: string;
     values: Partial<Record<ReviewDecision, string>>;
   }>({ key: "", values: {} });
-  const { client, serverOrigin, deviceSessionId, workspaceId, openWebUrl } = runtime;
+  const { role, client, serverOrigin, deviceSessionId, workspaceId, openWebUrl } = runtime;
   const controller = useMemo(
     () =>
       createRunReviewController({
         runId,
         client,
+        role,
+        authenticateOverride,
         serverOrigin,
         deviceSessionId,
         ...(workspaceId ? { workspaceId } : {}),
       }),
-    [runId, client, serverOrigin, deviceSessionId, workspaceId],
+    [runId, role, client, serverOrigin, deviceSessionId, workspaceId],
   );
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const { detail, approval, approvalState } = state;
@@ -81,7 +97,7 @@ export function RunReviewScreen({
               if (!stream.signal.aborted) void controller.watch(stream.signal);
             });
           }
-        } else {
+        } else if (next === "background") {
           wasBackground = true;
           stream.abort();
         }
@@ -100,7 +116,7 @@ export function RunReviewScreen({
   const drafts = draftState.key === draftKey ? draftState.values : {};
   const markViewed = useCallback(
     (hash: string) => {
-      if (approvalId) controller.markDiffViewed(approvalId, hash);
+      controller.markDiffViewed(approvalId ?? "", hash);
     },
     [controller, approvalId],
   );
@@ -110,10 +126,55 @@ export function RunReviewScreen({
   const risk = run?.riskTier;
   const gates = detail?.evidence[0]?.gates ?? [];
   const previewsAvailable = !stale && !state.loading;
+  const operator = canOperate(role);
+  const canDecide =
+    approvalState?.canApprove ||
+    approvalState?.canRequestChanges ||
+    approvalState?.mode === "require_diff";
+  const canGuide = operator && (run?.status === "running" || run?.status === "blocked");
+  const plan = tab === "Plan";
+  const artifacts = state.artifacts.filter((a) => (a.type === "text/spec") === plan);
+  const comments = plan ? state.planComments : state.diffComments;
 
   return (
     <SafeAreaView style={styles.screen} edges={["bottom", "left", "right"]}>
-      <ScrollView contentContainerStyle={styles.content}>
+      <View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ padding: 8, gap: 6 }}
+        >
+          {tabs.map((t) => {
+            const count =
+              t === "Diff"
+                ? state.diffComments.length
+                : t === "Plan"
+                  ? state.planComments.length
+                  : 0;
+            return (
+              <Button
+                key={t}
+                label={t + (count ? ` · ${count}` : "")}
+                variant={tab === t ? "primary" : "ghost"}
+                onPress={() => setTab(t)}
+              />
+            );
+          })}
+        </ScrollView>
+      </View>
+      <ScrollView
+        key={tab}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={state.loading}
+            enabled={!state.submitting}
+            onRefresh={() => {
+              if (!state.submitting) void controller.reload();
+            }}
+          />
+        }
+      >
         {state.loading && (
           <ActivityIndicator color={colors.accent} accessibilityLabel="Loading run review" />
         )}
@@ -152,19 +213,27 @@ export function RunReviewScreen({
               <Text {...dynamicTypeProps("monoSmall")} style={[styles.runId, tabularNums]}>
                 {run.id} · {run.workflow.name}
               </Text>
-              {detail.workItem?.body && (
+              {tab === "Decision" && detail.workItem?.body && (
                 <Text {...dynamicTypeProps("body")} selectable style={styles.body}>
                   {detail.workItem.body}
                 </Text>
               )}
-              {run.detail && (
+              {tab === "Decision" && run.detail && (
                 <Text {...dynamicTypeProps("callout")} style={styles.body}>
                   {run.detail}
                 </Text>
               )}
             </View>
 
-            {(approval || run.approvals) && (
+            {tab === "Decision" && previewsAvailable && (
+              <DecisionActions
+                key={detail.question?.questionId ?? run.status}
+                controller={controller}
+                detail={detail}
+                operator={operator && !state.loadError}
+              />
+            )}
+            {tab === "Decision" && (approval || run.approvals) && (
               <Card>
                 <View style={styles.cardHeader}>
                   <Text
@@ -208,7 +277,7 @@ export function RunReviewScreen({
               </Card>
             )}
 
-            {run.stages.length > 0 && (
+            {tab === "Activity" && run.stages.length > 0 && (
               <View style={styles.section}>
                 <Text
                   {...dynamicTypeProps("heading")}
@@ -252,33 +321,86 @@ export function RunReviewScreen({
 
             {previewsAvailable && (
               <View key={state.revision} style={styles.section}>
-                <Text
-                  {...dynamicTypeProps("heading")}
-                  accessibilityRole="header"
-                  style={styles.sectionHeading}
-                >
-                  Verification gates
-                </Text>
-                <GateEvidenceList gates={gates} loadLog={controller.loadGateLog} />
-                {state.artifacts.length > 0 && (
+                {tab === "Activity" && (
+                  <RunActivity detail={detail} runtime={runtime} controller={controller} />
+                )}
+                {tab === "Gates" && (
+                  <GateEvidenceList
+                    gates={gates}
+                    loadLog={controller.loadGateLog}
+                    actions={(gate) =>
+                      operator &&
+                      !state.loadError && (
+                        <GateActions gate={gate} run={run} controller={controller} />
+                      )
+                    }
+                  />
+                )}
+                {(tab === "Diff" || plan) && (
                   <>
-                    <Text
-                      {...dynamicTypeProps("heading")}
-                      accessibilityRole="header"
-                      style={[styles.sectionHeading, { marginTop: spacing[8] }]}
-                    >
-                      Review artifacts
-                    </Text>
-                    {state.artifacts.map(({ name, hash, type }) => (
-                      <DiffViewer
-                        key={hash}
-                        artifactHash={hash}
-                        artifactName={name}
-                        isDiff={type === "text/diff" || type === "git/change" || name === "change"}
-                        loadDiff={controller.loadDiff}
-                        onDiffViewed={markViewed}
-                      />
+                    {!artifacts.length && (
+                      <Text style={styles.body}>No {plan ? "plan" : "diff"} available.</Text>
+                    )}
+                    {comments.map((c, i) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: Duplicate drafts can be removed independently.
+                      <Card key={i}>
+                        <Text style={styles.body}>
+                          {"path" in c ? c.path : "Plan"} · {"side" in c ? c.side : ""} line{" "}
+                          {c.line}
+                        </Text>
+                        <Text style={styles.stageName}>{"body" in c ? c.body : c.text}</Text>
+                        <Button
+                          label="Remove comment"
+                          disabled={state.submitting}
+                          variant="ghost"
+                          onPress={() => controller.removeComment(plan ? "plan" : "diff", i)}
+                        />
+                      </Card>
                     ))}
+                    {!plan && canGuide && comments.length > 0 && (
+                      <Button
+                        label="Send as guidance"
+                        variant="secondary"
+                        onPress={() => setTab("Decision")}
+                      />
+                    )}
+                    {plan &&
+                      approval?.decisions
+                        .flatMap((d) => d.comments ?? [])
+                        .map((c, i) => (
+                          // biome-ignore lint/suspicious/noArrayIndexKey: Recorded comments may repeat.
+                          <Text key={i} style={styles.body}>
+                            Line {c.line} · {c.text}
+                          </Text>
+                        ))}
+                    {artifacts.map(({ name, hash, type }) => {
+                      const bound = approval?.bindsTo.some((b) => b.hash === hash);
+                      const diff =
+                        type === "text/diff" || type === "git/change" || name === "change";
+                      const editable = (canDecide && bound) || (diff && canGuide);
+                      return (
+                        <DiffViewer
+                          key={hash}
+                          artifactHash={hash}
+                          artifactName={plan ? "Plan" : name}
+                          isDiff={diff}
+                          loadDiff={controller.loadDiff}
+                          onDiffViewed={markViewed}
+                          comment={
+                            editable && (diff || plan)
+                              ? (line, body, anchor) =>
+                                  anchor
+                                    ? controller.addDiffComment({
+                                        ...anchor,
+                                        body,
+                                        artifactHash: hash,
+                                      })
+                                    : plan && controller.addPlanComment(hash, line, body)
+                              : undefined
+                          }
+                        />
+                      );
+                    })}
                   </>
                 )}
               </View>
@@ -287,7 +409,9 @@ export function RunReviewScreen({
         )}
       </ScrollView>
       <ApprovalBar
-        key={runId}
+        key={draftKey}
+        diffCount={state.diffComments.length}
+        planCount={state.planComments.length}
         approvalState={approvalState}
         refusal={state.refusal}
         submitting={state.submitting}

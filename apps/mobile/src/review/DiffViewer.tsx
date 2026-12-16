@@ -1,7 +1,16 @@
+import type { DiffLineComment } from "@agentrail/contracts";
 import type { Result } from "@agentrail/sdk";
 import { type PropsWithChildren, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { StatusPill } from "../ui/components/index.ts";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { Button, NativeSheet, StatusPill } from "../ui/components/index.ts";
 import {
   createMobileStyles,
   dynamicTypeProps,
@@ -13,9 +22,11 @@ import {
   typography,
   useMobileStyles,
 } from "../ui/theme.ts";
-import type { DiffFile, DiffHunk, DiffPreview } from "./diff-parser.ts";
+import { type DiffHunk, type DiffPreview, numberedLines } from "./diff-parser.ts";
 
+type Anchor = Pick<DiffLineComment, "path" | "side" | "line">;
 interface DiffViewerProps {
+  comment?: ((line: number, body: string, anchor?: Anchor) => boolean) | undefined;
   artifactHash: string;
   artifactName: string;
   isDiff: boolean;
@@ -29,6 +40,7 @@ export function DiffViewer({
   isDiff,
   loadDiff,
   onDiffViewed,
+  comment,
 }: DiffViewerProps) {
   const { styles } = useMobileStyles(reviewStyles);
   const [expanded, setExpanded] = useState(false);
@@ -49,7 +61,12 @@ export function DiffViewer({
         </Text>
       </Pressable>
       {expanded && (
-        <Preview artifactHash={artifactHash} loadDiff={loadDiff} onDiffViewed={onDiffViewed} />
+        <Preview
+          artifactHash={artifactHash}
+          loadDiff={loadDiff}
+          onDiffViewed={onDiffViewed}
+          comment={comment}
+        />
       )}
     </View>
   );
@@ -59,12 +76,26 @@ function Preview({
   artifactHash,
   loadDiff,
   onDiffViewed,
+  comment,
 }: Omit<DiffViewerProps, "artifactName" | "isDiff">) {
   const { colors, styles } = useMobileStyles(reviewStyles);
   const [preview, setPreview] = useState<DiffPreview>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [wrap, setWrap] = useState(true);
+  const [selected, setSelected] = useState(0);
+  const [target, setTarget] = useState<{ line: number; anchor?: Anchor }>();
+  const [body, setBody] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const file = preview?.files[selected];
+  const annotate =
+    comment && !preview?.truncated
+      ? (line: number, anchor?: Anchor) => {
+          setBody("");
+          setInvalid(false);
+          setTarget({ line, ...(anchor ? { anchor } : {}) });
+        }
+      : undefined;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry fetches the same hash again.
   useEffect(() => {
@@ -134,88 +165,120 @@ function Preview({
           Wrap lines · {wrap ? "On" : "Off"}
         </Text>
       </Pressable>
-      {preview.files.length ? (
-        preview.files.map((file, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: File entries in an immutable preview may repeat a path.
-          <FileSection key={`${index}-${file.path}`} file={file} wrap={wrap} />
-        ))
-      ) : preview.text ? (
-        <CodeBlock wrap={wrap}>
-          <Text {...dynamicTypeProps("mono")} style={styles.code} selectable>
-            {preview.text}
-          </Text>
-        </CodeBlock>
-      ) : (
-        <Text {...dynamicTypeProps("callout")} style={styles.muted}>
-          This artifact is empty.
-        </Text>
-      )}
-    </View>
-  );
-}
-
-function FileSection({ file, wrap }: { file: DiffFile; wrap: boolean }) {
-  const { styles } = useMobileStyles(reviewStyles);
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <View style={styles.file}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        accessibilityLabel={`${file.path}, ${file.additions} additions, ${file.deletions} deletions`}
-        style={styles.row}
-        onPress={() => setExpanded(!expanded)}
-      >
-        <Text {...dynamicTypeProps("monoSmall")} style={styles.path}>
-          {file.path}
-        </Text>
-        <Text {...dynamicTypeProps("monoSmall")} style={[styles.pill, tabularNums, styles.added]}>
-          +{file.additions}
-        </Text>
-        <Text {...dynamicTypeProps("monoSmall")} style={[styles.pill, tabularNums, styles.removed]}>
-          −{file.deletions}
-        </Text>
-      </Pressable>
-      {expanded && (
-        <View>
-          {file.meta && file.meta.length > 0 && (
-            <View style={styles.hunk}>
-              {file.meta.map((entry, index) => (
-                <Text
-                  // biome-ignore lint/suspicious/noArrayIndexKey: Metadata lines are immutable.
-                  key={`${index}-${entry}`}
-                  {...dynamicTypeProps("caption")}
-                  style={styles.muted}
-                >
-                  {entry}
-                </Text>
-              ))}
-            </View>
-          )}
-          {file.hunks.length ? (
-            file.hunks.map((hunk, index) => (
+      {annotate && <Text style={styles.muted}>Tap a line to add a review comment.</Text>}
+      {file ? (
+        <>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {preview.files.map((item, index) => (
+              <Pressable
+                // biome-ignore lint/suspicious/noArrayIndexKey: Paths may repeat in an immutable artifact.
+                key={index}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: index === selected }}
+                onPress={() => setSelected(index)}
+                style={[styles.row, index === selected && { backgroundColor: colors.selectedBg }]}
+              >
+                <Text style={styles.action}>{item.path}</Text>
+                <Text style={[styles.pill, tabularNums, styles.added]}>+{item.additions}</Text>
+                <Text style={[styles.pill, tabularNums, styles.removed]}>−{item.deletions}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <View style={styles.file}>
+            <Text style={[styles.path, styles.notice]}>{file.path}</Text>
+            {!!file.meta?.length && <Text style={styles.muted}>{file.meta.join("\n")}</Text>}
+            {file.hunks.map((hunk, index) => (
               <HunkSection
-                // biome-ignore lint/suspicious/noArrayIndexKey: Hunks are immutable and headers may repeat.
-                key={`${index}-${hunk.header}`}
+                // biome-ignore lint/suspicious/noArrayIndexKey: Immutable hunks may repeat.
+                key={`${selected}-${index}`}
                 path={file.path}
                 hunk={hunk}
                 wrap={wrap}
+                annotate={annotate}
               />
+            ))}
+            {!file.hunks.length && (
+              <Text style={styles.muted}>No line changes in this preview.</Text>
+            )}
+          </View>
+        </>
+      ) : preview.text ? (
+        <CodeBlock wrap={wrap}>
+          {annotate ? (
+            preview.text.split("\n").map((line, i) => (
+              <Pressable
+                // biome-ignore lint/suspicious/noArrayIndexKey: Line numbers anchor comments on this revision.
+                key={i}
+                accessibilityRole="button"
+                onPress={() => annotate(i + 1)}
+                style={styles.line}
+              >
+                <Text style={styles.code}>
+                  {i + 1} {line}
+                </Text>
+              </Pressable>
             ))
-          ) : !file.meta?.length ? (
-            <Text {...dynamicTypeProps("caption")} style={[styles.muted, styles.notice]}>
-              No line changes in this preview.
+          ) : (
+            <Text style={styles.code} selectable>
+              {preview.text}
             </Text>
-          ) : null}
-        </View>
+          )}
+        </CodeBlock>
+      ) : (
+        <Text style={styles.muted}>This artifact is empty.</Text>
+      )}
+      {target && (
+        <NativeSheet
+          visible
+          title="Add comment"
+          subtitle={
+            target.anchor
+              ? [target.anchor.path, target.anchor.side, target.line].join(" · ")
+              : `Plan line ${target.line}`
+          }
+          onClose={() => setTarget(undefined)}
+        >
+          <TextInput
+            multiline
+            autoFocus
+            maxLength={4000}
+            accessibilityLabel="Line comment"
+            style={[styles.codeBlock, styles.code, { minHeight: 100 }]}
+            value={body}
+            onChangeText={setBody}
+          />
+          {invalid && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              Cannot add this comment. Check the revision and the 100 comment limit.
+            </Text>
+          )}
+          <Button
+            label="Add to review"
+            disabled={!body.trim()}
+            onPress={() => {
+              if (comment?.(target.line, body.trim(), target.anchor)) setTarget(undefined);
+              else setInvalid(true);
+            }}
+          />
+        </NativeSheet>
       )}
     </View>
   );
 }
 
-function HunkSection({ path, hunk, wrap }: { path: string; hunk: DiffHunk; wrap: boolean }) {
+function HunkSection({
+  path,
+  hunk,
+  wrap,
+  annotate,
+}: {
+  path: string;
+  hunk: DiffHunk;
+  wrap: boolean;
+  annotate: ((line: number, anchor: Anchor) => void) | undefined;
+}) {
   const { styles } = useMobileStyles(reviewStyles);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const summary = hunk.header
     .replace(/^@@ -([\d,]+) \+([\d,]+) @@\s*/, "old lines $1, new lines $2. ")
     .trim();
@@ -234,24 +297,42 @@ function HunkSection({ path, hunk, wrap }: { path: string; hunk: DiffHunk; wrap:
       </Pressable>
       {expanded && (
         <CodeBlock wrap={wrap}>
-          <Text {...dynamicTypeProps("mono")} style={styles.code} selectable>
-            {hunk.lines.map((line, index) => (
-              <Text
-                // biome-ignore lint/suspicious/noArrayIndexKey: The immutable hunk can contain identical lines.
+          {numberedLines(hunk).map(({ text, side, line }, index) => {
+            const onPress =
+              annotate && line && side ? () => annotate(line, { path, side, line }) : undefined;
+            return (
+              <Pressable
+                // biome-ignore lint/suspicious/noArrayIndexKey: An immutable hunk can repeat lines.
                 key={index}
-                style={
-                  line.startsWith("+")
+                accessibilityRole={onPress ? "button" : "text"}
+                disabled={!onPress}
+                onPress={onPress}
+                style={[
+                  onPress && styles.line,
+                  text.startsWith("+")
                     ? styles.added
-                    : line.startsWith("-")
+                    : text.startsWith("-")
                       ? styles.removed
-                      : undefined
-                }
+                      : undefined,
+                ]}
               >
-                {line}
-                {index < hunk.lines.length - 1 ? "\n" : ""}
-              </Text>
-            ))}
-          </Text>
+                <Text
+                  {...dynamicTypeProps("mono")}
+                  selectable={!onPress}
+                  style={[
+                    styles.code,
+                    text.startsWith("+")
+                      ? styles.added
+                      : text.startsWith("-")
+                        ? styles.removed
+                        : undefined,
+                  ]}
+                >
+                  {line ?? " "} {text}
+                </Text>
+              </Pressable>
+            );
+          })}
         </CodeBlock>
       )}
     </View>
@@ -263,7 +344,11 @@ function CodeBlock({ wrap, children }: PropsWithChildren<{ wrap: boolean }>) {
   return wrap ? (
     <View style={styles.codeBlock}>{children}</View>
   ) : (
-    <ScrollView horizontal nestedScrollEnabled contentContainerStyle={styles.codeBlock}>
+    <ScrollView
+      horizontal
+      nestedScrollEnabled
+      contentContainerStyle={[styles.codeBlock, { flexDirection: "column" }]}
+    >
       {children}
     </ScrollView>
   );
@@ -329,6 +414,7 @@ const reviewStyles = createMobileStyles((colors) =>
       ...typography.monoSmall,
       color: colors.status.running.fg,
     },
+    line: { minHeight: minTouchTarget, justifyContent: "center" },
     codeBlock: { backgroundColor: colors.sunken, padding: spacing[12] },
     code: {
       ...typography.mono,

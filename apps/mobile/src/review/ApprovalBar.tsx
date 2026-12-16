@@ -14,6 +14,8 @@ import {
 import type { ReviewDecision } from "./controller.ts";
 
 interface ApprovalBarProps {
+  diffCount: number;
+  planCount: number;
   approvalState?: MobileApprovalState | undefined;
   refusal?: ClientError | undefined;
   submitting: boolean;
@@ -49,6 +51,8 @@ function refusalText(refusal: ClientError) {
 
 export function ApprovalBar({
   approvalState,
+  diffCount,
+  planCount,
   refusal,
   submitting,
   requiresApprovalComment,
@@ -140,6 +144,12 @@ export function ApprovalBar({
   const decisionsAllowed =
     approvalState.canApprove || approvalState.canRequestChanges || approvalState.canReject;
   const comment = decision ? (drafts[decision] ?? "") : "";
+  const batch = [
+    diffCount && `${diffCount} diff comments`,
+    planCount && `${planCount} plan comments`,
+  ]
+    .filter(Boolean)
+    .join(" and ");
   const sheetVisible = Boolean(decision && approvalState[decisionFlags[decision]]);
 
   return (
@@ -164,6 +174,9 @@ export function ApprovalBar({
           {refusalText(refusal)}
         </Text>
       )}
+      {!!batch && decisionsAllowed && (
+        <Text style={styles.body}>Approve or request changes to send {batch}.</Text>
+      )}
       {decisionsAllowed && (
         <View style={styles.actions}>
           {(approvalState.canApprove || approvalState.mode === "require_diff") && (
@@ -172,7 +185,7 @@ export function ApprovalBar({
               variant="primary"
               disabled={!approvalState.canApprove || submitting}
               onPress={() => {
-                if (requiresApprovalComment) openComment("approve");
+                if (requiresApprovalComment || batch) openComment("approve");
                 else void submit("approve");
               }}
               style={styles.actionButton}
@@ -205,7 +218,11 @@ export function ApprovalBar({
         <NativeSheet
           visible={sheetVisible}
           title={labels[decision]}
-          subtitle="A written reason is recorded with your decision."
+          subtitle={
+            batch && decision !== "reject"
+              ? `${labels[decision]} and include ${batch}`
+              : "A written reason is recorded with your decision."
+          }
           closeLabel="Cancel"
           dismissDisabled={submitting}
           onClose={closeComment}
@@ -232,10 +249,18 @@ export function ApprovalBar({
             </Text>
           )}
           <Button
-            label={submitting ? "Sending…" : labels[decision]}
+            label={
+              submitting
+                ? "Sending…"
+                : batch && decision !== "reject"
+                  ? `Send ${batch}`
+                  : labels[decision]
+            }
             variant={decision === "reject" ? "destructive" : "primary"}
             loading={submitting}
-            disabled={submitting || !comment.trim()}
+            disabled={
+              submitting || ((decision !== "approve" || requiresApprovalComment) && !comment.trim())
+            }
             fullWidth
             onPress={() => {
               void submit(decision, comment).then((result) => {

@@ -2,7 +2,11 @@ import {
   type ApprovalAsk,
   type ApprovalView,
   buildMobileWebHandoffUrl,
+  type DiffLineComment,
   type EventEnvelope,
+  type MobileWorkspaceSummary,
+  type PlanComment,
+  parseDiffLineComments,
   type RunDetailResponse,
 } from "@agentrail/contracts";
 import {
@@ -23,14 +27,19 @@ import {
   type TextPreview,
 } from "./diff-parser.ts";
 
+import { canOperate, type OperatorAction, permits, previewTarget } from "./model.ts";
+
 export type ReviewClient = Pick<
   FactoryClient,
   "getRun" | "listInbox" | "getBlob" | "actOnRun" | "streamEvents"
->;
+> &
+  Partial<Pick<FactoryClient, "getRunPreviews" | "requestRunPreview" | "stopRunPreview">>;
 export type ReviewDecision = "approve" | "request_changes" | "reject";
 
 export interface ReviewScope {
   client: ReviewClient;
+  role?: MobileWorkspaceSummary["role"] | undefined;
+  authenticateOverride?: () => Promise<boolean>;
   serverOrigin: string;
   deviceSessionId: string;
   workspaceId?: string;
@@ -47,6 +56,9 @@ export interface ReviewSnapshot {
   approval?: ApprovalView | undefined;
   approvalState?: MobileApprovalState | undefined;
   artifacts: ReviewArtifact[];
+  diffComments: DiffLineComment[];
+  planComments: PlanComment[];
+  viewed: string[];
   revision: number;
   loading: boolean;
   submitting: boolean;
@@ -107,7 +119,10 @@ function bindingKey(approval: ApprovalView | undefined) {
 
 function reviewArtifacts(detail: RunDetailResponse, approval?: ApprovalView, ask?: ApprovalAsk) {
   const change = detail.artifacts?.findLast(
-    (artifact) => !artifact.supersededBy && ["text/diff", "git/change"].includes(artifact.type),
+    (artifact) =>
+      !artifact.supersededBy &&
+      !artifact.stage.branch &&
+      ["text/diff", "git/change"].includes(artifact.type),
   );
   const candidates = approval?.bindsTo.length
     ? approval.bindsTo
@@ -121,8 +136,19 @@ function reviewArtifacts(detail: RunDetailResponse, approval?: ApprovalView, ask
     const described =
       ask?.approving.find((artifact) => artifact.hash === hash) ??
       detail.artifacts?.find((artifact) => artifact.hash === hash) ??
-      detail.evidence[0]?.approving.find((artifact) => artifact.hash === hash);
+      detail.evidence[0]?.approving.find((artifact) => artifact.hash === hash) ??
+      (detail.run.artifact?.hash === hash ? detail.run.artifact : undefined);
     artifacts.set(hash, { name, hash, ...(described ? { type: described.type } : {}) });
+  }
+  for (const artifact of detail.artifacts ?? []) {
+    if (
+      !artifact.supersededBy &&
+      !artifact.stage.branch &&
+      ["text/spec", "text/diff", "git/change"].includes(artifact.type) &&
+      !artifacts.has(artifact.hash)
+    ) {
+      artifacts.set(artifact.hash, artifact);
+    }
   }
   return [...artifacts.values()];
 }
@@ -142,6 +168,9 @@ export function createRunReviewController(
   let reviewAfterUpdate = false;
   let snapshot: ReviewSnapshot = {
     artifacts: [],
+    diffComments: [],
+    planComments: [],
+    viewed: [],
     revision: 0,
     loading: false,
     submitting: false,
@@ -183,7 +212,7 @@ export function createRunReviewController(
               ? channels.filter((channel) => channel !== "mobile_push")
               : channels,
           // A stale review must inspect its replacement even on a one-tap policy.
-          viewArtifact: viewArtifact || reviewAfterUpdate,
+          viewArtifact: viewArtifact || detail.run.riskTier === "medium" || reviewAfterUpdate,
         },
       },
       diffViews,
@@ -221,6 +250,9 @@ export function createRunReviewController(
       approvalState:
         detail && approval && ask ? evaluate(detail, approval, ask, staleError) : staleState,
       revision: snapshot.revision + 1,
+      viewed: [],
+      diffComments: [],
+      planComments: [],
       loading: false,
       refusal: error,
     });
@@ -241,6 +273,7 @@ export function createRunReviewController(
     ask = undefined;
     update({
       revision,
+      viewed: [],
       loading: true,
       loadError: undefined,
       refusal: undefined,
@@ -304,11 +337,17 @@ export function createRunReviewController(
       attempt = undefined;
       reviewAfterUpdate = true;
     }
+    const artifacts = reviewArtifacts(detail, open, ask);
+    const keepDrafts = previousBinding === bindingKey(approval) && approvalState?.mode !== "stale";
     update({
       detail,
       approval,
       approvalState,
-      artifacts: reviewArtifacts(detail, open, ask),
+      artifacts,
+      diffComments: keepDrafts
+        ? snapshot.diffComments.filter((c) => artifacts.some((a) => a.hash === c.artifactHash))
+        : [],
+      planComments: keepDrafts && open ? snapshot.planComments : [],
       requiresApprovalComment: ask?.friction.reason === true,
       loading: false,
       loadError: inbox.ok ? undefined : inbox.error,
@@ -328,6 +367,7 @@ export function createRunReviewController(
     if (preview.truncated) {
       truncatedHashes.add(hash);
       loaded.delete(hash);
+      update({ viewed: snapshot.viewed.filter((item) => item !== hash) });
       const { detail, approval, refusal } = snapshot;
       if (detail && approval && ask) {
         update({ approvalState: evaluate(detail, approval, ask, refusal) });
@@ -341,6 +381,17 @@ export function createRunReviewController(
 
   function markDiffViewed(approvalId: string, hash: string) {
     const { detail, approval, approvalState, refusal } = snapshot;
+    if (
+      loaded.has(hash) &&
+      snapshot.artifacts.some(
+        (a) =>
+          a.hash === hash &&
+          (a.name === "change" || a.type === "text/diff" || a.type === "git/change"),
+      ) &&
+      !snapshot.viewed.includes(hash) &&
+      approvalId === (approval?.approvalId ?? "")
+    )
+      update({ viewed: [...snapshot.viewed, hash] });
     if (
       !detail ||
       !ask ||
@@ -381,6 +432,7 @@ export function createRunReviewController(
       !ask ||
       snapshot.loading ||
       snapshot.submitting ||
+      approvalState?.mode === "web_only" ||
       !approvalState?.[decisionFlags[decision]]
     )
       return refuse({ message: "This decision is unavailable. Review the current approval." });
@@ -390,7 +442,19 @@ export function createRunReviewController(
       update({ refusal: error });
       return refuse(error);
     }
-    const signature = JSON.stringify([bindingKey(approval), decision, reason]);
+    const { diffComments, planComments } = snapshot;
+    if (
+      decision !== "reject" &&
+      diffComments.some((c) => !approval.bindsTo.some((b) => b.hash === c.artifactHash))
+    )
+      return refuse({ message: "This diff is outside the approval." });
+    const signature = JSON.stringify([
+      bindingKey(approval),
+      decision,
+      reason,
+      diffComments,
+      planComments,
+    ]);
     if (attempt?.signature !== signature) attempt = { signature, key: newIdempotencyKey() };
     const idempotencyKey = attempt.key;
     bufferedEvents.length = 0;
@@ -404,6 +468,8 @@ export function createRunReviewController(
           approvalId: approval.approvalId,
           bindsTo: approval.bindsTo,
           decision,
+          ...(decision !== "reject" && diffComments.length ? { diffComments } : {}),
+          ...(decision !== "reject" && planComments.length ? { comments: planComments } : {}),
           ...(reason ? { comment: reason } : {}),
         },
         { idempotencyKey },
@@ -412,6 +478,7 @@ export function createRunReviewController(
       if (revision !== snapshot.revision) return result;
       if (result.ok) {
         attempt = undefined;
+        update({ diffComments: [], planComments: [] });
         bufferedEvents.length = 0;
         await reload();
       } else if (result.error.code === "stale_binding") {
@@ -433,6 +500,114 @@ export function createRunReviewController(
       update({ submitting: false });
       for (const pending of replayEvents) handleEvent(pending);
     }
+  }
+
+  function ready() {
+    return (
+      !snapshot.loading &&
+      !snapshot.submitting &&
+      snapshot.approvalState?.mode !== "stale" &&
+      !snapshot.loadError
+    );
+  }
+
+  function addDiffComment(comment: DiffLineComment) {
+    const diffComments = parseDiffLineComments([...snapshot.diffComments, comment]);
+    if (
+      !ready() ||
+      !diffComments ||
+      !comment.artifactHash ||
+      !loaded.has(comment.artifactHash) ||
+      !snapshot.artifacts.some(
+        (a) =>
+          a.hash === comment.artifactHash &&
+          (a.type === "git/change" || a.type === "text/diff" || a.name === "change"),
+      )
+    )
+      return false;
+    update({ diffComments });
+    return true;
+  }
+
+  function addPlanComment(hash: string, line: number, text: string) {
+    if (
+      !ready() ||
+      !loaded.has(hash) ||
+      !Number.isSafeInteger(line) ||
+      line < 1 ||
+      !text.trim() ||
+      text.length > 4000 ||
+      snapshot.planComments.length >= 100 ||
+      !snapshot.artifacts.some((a) => a.hash === hash && a.type === "text/spec") ||
+      snapshot.approval?.status !== "open" ||
+      !snapshot.approval.bindsTo.some((b) => b.hash === hash)
+    )
+      return false;
+    update({ planComments: [...snapshot.planComments, { line, text: text.trim() }] });
+    return true;
+  }
+
+  function removeComment(kind: "diff" | "plan", index: number) {
+    if (!ready()) return;
+    if (kind === "diff")
+      update({ diffComments: snapshot.diffComments.filter((_, i) => i !== index) });
+    else update({ planComments: snapshot.planComments.filter((_, i) => i !== index) });
+  }
+
+  async function act(input: OperatorAction): Promise<Result<{ ok: true }>> {
+    const { detail, revision, diffComments } = snapshot;
+    if (
+      !ready() ||
+      !canOperate(options.role) ||
+      !detail ||
+      !permits(detail, input, snapshot.viewed)
+    )
+      return refuse({ message: "This action is unavailable for the current role or revision." });
+    const action =
+      input.kind === "guide"
+        ? {
+            kind: input.kind,
+            message: input.message.trim(),
+            ...(input.live ? { live: input.live } : {}),
+            ...(diffComments.length ? { diffComments } : {}),
+          }
+        : input;
+    update({ submitting: true });
+    try {
+      if (action.kind === "resolve_gate" || action.kind === "waive_gate") {
+        if (!(await options.authenticateOverride?.()))
+          return refuse({
+            message: "Device authentication required. Try again or use the web app.",
+          });
+        if (snapshot.revision !== revision || bufferedEvents.length) return refuse(staleError);
+      }
+      const signature = JSON.stringify([revision, action]);
+      if (attempt?.signature !== signature) attempt = { signature, key: newIdempotencyKey() };
+      const result = await client.actOnRun(runId, action, { idempotencyKey: attempt.key });
+      if (revision !== snapshot.revision) return result;
+      if (result.ok) {
+        attempt = undefined;
+        if (action.kind === "guide") update({ diffComments: [] });
+        await reload();
+      } else if (result.error.code === "stale_binding") stale(result.error, true);
+      return result;
+    } finally {
+      update({ submitting: false });
+      for (const event of bufferedEvents.splice(0)) handleEvent(event);
+    }
+  }
+
+  async function requestPreview() {
+    const target = snapshot.detail && previewTarget(snapshot.detail);
+    if (!ready() || !target || !canOperate(options.role) || !client.requestRunPreview)
+      return refuse({ message: "No current change available for preview." });
+    return client.requestRunPreview(runId, { ...target, key: newIdempotencyKey() });
+  }
+
+  async function stopPreview(reviewId: string) {
+    if (!ready() || !canOperate(options.role) || !client.stopRunPreview)
+      return refuse({ message: "Cannot stop this review preview." });
+    return client.stopRunPreview(runId, reviewId);
   }
 
   function handleEvent(event: EventEnvelope) {
@@ -505,7 +680,15 @@ export function createRunReviewController(
     markDiffViewed,
     loadGateLog,
     submit,
+    act,
+    addDiffComment,
+    addPlanComment,
+    removeComment,
+    requestPreview,
+    stopPreview,
     handleEvent,
     watch,
   };
 }
+
+export type ReviewController = ReturnType<typeof createRunReviewController>;

@@ -215,3 +215,16 @@ export function parseArtifactBlob(bytes: Uint8Array, artifactType?: string): Dif
   }
   return parsePreview(preview);
 }
+
+/** Unified hunk counters advance independently. A context line is anchored on the new side. */
+export function numberedLines(hunk: DiffHunk) {
+  const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.header);
+  let oldLine = Number(header?.[1]);
+  let newLine = Number(header?.[2]);
+  return hunk.lines.map((text) => {
+    if (text.startsWith("-")) return { text, side: "old" as const, line: oldLine++ };
+    if (text.startsWith(" ")) oldLine++;
+    if (/^[+ ]/.test(text)) return { text, side: "new" as const, line: newLine++ };
+    return { text };
+  });
+}
