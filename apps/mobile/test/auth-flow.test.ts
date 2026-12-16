@@ -39,6 +39,7 @@ function setup(ssoStartStatus = 200) {
   const revoked = new Set<string>();
   let logoutFails = false;
   let expired = false;
+  let deleteAccountStatus = 204;
   let nextId = 0;
   let signedOut = 0;
   const options: Parameters<typeof createMobileAuthController>[0] = {
@@ -95,6 +96,19 @@ function setup(ssoStartStatus = 200) {
             })),
         });
       }
+      if (path === routes.accountDelete && init.method === "DELETE") {
+        if (deleteAccountStatus === 204) return new Response(null, { status: 204 });
+        if (deleteAccountStatus === 409) {
+          return Response.json(
+            {
+              error: "Transfer or delete sole-owned workspaces first.",
+              code: "sole_owner",
+            },
+            { status: 409 },
+          );
+        }
+        return new Response(null, { status: deleteAccountStatus });
+      }
       if (init.method === "DELETE") {
         revoked.add(path.slice(path.lastIndexOf("/") + 1));
         return Response.json({ ok: true });
@@ -112,6 +126,9 @@ function setup(ssoStartStatus = 200) {
     },
     expire: () => {
       expired = true;
+    },
+    setDeleteAccountStatus: (status: number) => {
+      deleteAccountStatus = status;
     },
     signOutCount: () => signedOut,
   };
@@ -326,5 +343,47 @@ describe("mobile auth", () => {
       status: "signed_out",
       message: "Session expired — please sign in again",
     });
+  });
+
+  it("permanently deletes an account on 204 and clears local credentials", async () => {
+    const { controller, storage, requests, signOutCount } = setup();
+    await controller.hydrate();
+    await controller.signIn(login);
+    const result = await controller.deleteAccount({
+      confirmEmail: user.email,
+      password: login.password,
+    });
+    expect(result).toEqual({ ok: true, value: { ok: true } });
+    expect(await storage.load()).toBeNull();
+    expect(signOutCount()).toBe(1);
+    expect(controller.getSnapshot()).toEqual({
+      status: "signed_out",
+      message: "Your account has been permanently deleted.",
+    });
+    const del = requests.find(({ path }) => path === routes.accountDelete);
+    expect(del?.init.method).toBe("DELETE");
+    expect(new Headers(del?.init.headers).get("authorization")).toBe(
+      `Bearer ${tokens.accessToken}`,
+    );
+  });
+
+  it("keeps the session signed in and surfaces sole-owner 409 or unavailable 404 on account deletion", async () => {
+    const { controller, storage, setDeleteAccountStatus } = setup();
+    await controller.hydrate();
+    await controller.signIn(login);
+
+    setDeleteAccountStatus(409);
+    const conflict = await controller.deleteAccount({ confirmEmail: user.email });
+    expect(conflict).toMatchObject({ ok: false, error: { status: 409, code: "sole_owner" } });
+    expect(controller.getSnapshot().status).toBe("signed_in");
+    expect(await storage.load()).not.toBeNull();
+
+    setDeleteAccountStatus(404);
+    const missing = await controller.deleteAccount({ confirmEmail: user.email });
+    expect(missing).toMatchObject({
+      ok: false,
+      error: { status: 404, code: "account_deletion_unavailable" },
+    });
+    expect(controller.getSnapshot().status).toBe("signed_in");
   });
 });

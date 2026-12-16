@@ -20,6 +20,11 @@ if (apnsEnvironment !== "development" && apnsEnvironment !== "production") {
 const applicationId =
   appEnvironment === "production" ? MOBILE_URL_SCHEME : `${MOBILE_URL_SCHEME}.${appEnvironment}`;
 
+const appGroupIdentifier =
+  appEnvironment === "production"
+    ? `group.${MOBILE_URL_SCHEME}`
+    : `group.${MOBILE_URL_SCHEME}.${appEnvironment}`;
+
 // The owner supplies a verified HTTPS origin for each deployed environment.
 const configuredOrigin = process.env.APP_SERVER_ORIGIN?.trim();
 if (
@@ -54,11 +59,29 @@ const config: ExpoConfig = {
   icon: "./assets/icon.png",
   ios: {
     bundleIdentifier: applicationId,
+    supportsTablet: true,
     // Only HTTPS and the system Keychain, so no export compliance question on each upload.
     config: { usesNonExemptEncryption: false },
     associatedDomains: [`applinks:${serverOrigin.hostname}`],
-    entitlements: { "aps-environment": apnsEnvironment },
+    entitlements: {
+      "aps-environment": apnsEnvironment,
+      "com.apple.security.application-groups": [appGroupIdentifier],
+    },
+    infoPlist: {
+      NSCameraUsageDescription:
+        "AgentRail uses the camera to scan one-time QR pairing codes from your local desktop.",
+      NSMicrophoneUsageDescription:
+        "AgentRail uses the microphone when you choose to dictate task descriptions or review comments.",
+      NSSpeechRecognitionUsageDescription:
+        "AgentRail uses on-device speech recognition when you dictate task descriptions or review comments.",
+      NSFaceIDUsageDescription:
+        "AgentRail uses Face ID to unlock the app and confirm protected actions.",
+      NSLocalNetworkUsageDescription:
+        "AgentRail connects over your local network to pair with your AgentRail desktop daemon.",
+      NSBonjourServices: ["_agentrail._tcp"],
+    },
     privacyManifests: {
+      NSPrivacyTracking: false,
       NSPrivacyAccessedAPITypes: [
         {
           NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryFileTimestamp",
@@ -66,7 +89,7 @@ const config: ExpoConfig = {
         },
         {
           NSPrivacyAccessedAPIType: "NSPrivacyAccessedAPICategoryUserDefaults",
-          NSPrivacyAccessedAPITypeReasons: ["CA92.1"],
+          NSPrivacyAccessedAPITypeReasons: ["CA92.1", "1C8F.1"],
         },
       ],
     },
@@ -104,6 +127,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     appEnvironment,
+    appGroupIdentifier,
     serverOrigin: serverOrigin.origin,
     eas: { projectId: "68900550-5f37-4509-850a-94411a527534" },
   },
