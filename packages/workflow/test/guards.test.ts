@@ -7,12 +7,19 @@ import {
   type AgentStageOutcome,
   type ApprovalPolicies,
   createScheduler,
+  decideRun,
   type FactoryDocument,
+  foldRun,
+  type GatePassRunner,
+  gitChangeOf,
+  type RunView,
+  runStream,
   SYSTEM,
   scriptedExecutor,
   simpleApprovalPolicies,
 } from "../src/index.ts";
 import {
+  autoAuthoritySnapshot,
   autoSetupOptions,
   compileWith,
   owner,
@@ -1094,5 +1101,180 @@ describe("compiled workflows in a run", () => {
     await again.drain();
     expect((await again.view(runId)).status).toBe("succeeded");
     expect(REPO).toBe("acme/app");
+  });
+});
+
+describe("gate pass settlement re-derives clearance (#114)", () => {
+  const mismatchRunner = (
+    tRef: { t?: Awaited<ReturnType<typeof setup>> },
+    mode: "failed_mandatory" | "missing_mandatory",
+  ): GatePassRunner => ({
+    async run(req) {
+      const t = tRef.t;
+      if (!t) throw new Error("missing harness");
+      const artifact = req.change ?? req.artifact;
+      const base = { runId: req.runId, stage: req.stage, passId: req.passId };
+      const facts: { key: string; type: string; payload: unknown }[] = [
+        {
+          key: `${req.passId}:1`,
+          type: "gate.pass_started",
+          payload: {
+            ...base,
+            trigger: "submit",
+            artifactHash: artifact.hash,
+            ...(req.change && { baseSha: req.change.git.baseSha }),
+            gates: req.gates,
+          },
+        },
+      ];
+      const targetGate = req.gates.includes("tests") ? "tests" : req.gates[0];
+      for (const gate of req.gates) {
+        if (mode === "missing_mandatory" && gate === targetGate) continue;
+        facts.push({
+          key: `${req.passId}:${facts.length + 1}`,
+          type: "gate.result_recorded",
+          payload: {
+            ...base,
+            gate,
+            kind: "command",
+            enforcement: "hard_mandatory",
+            result: mode === "failed_mandatory" && gate === targetGate ? "fail" : "pass",
+            artifactHash: artifact.hash,
+            ...(req.change && { baseSha: req.change.git.baseSha }),
+            definitionDigest: `sha256:${"0".repeat(64)}`,
+            cached: false,
+            execution: 1,
+            evidence: [],
+          },
+        });
+      }
+      facts.push({
+        key: `${req.passId}:${facts.length + 1}`,
+        type: "gate.pass_completed",
+        payload: { ...base, artifactHash: artifact.hash, outcome: "satisfied" },
+      });
+      await t.engine.recordGateEvents(req.runId, facts);
+      return { ok: true, value: { outcome: "satisfied" } };
+    },
+  });
+
+  it("refuses a satisfied outcome in onPassFinished when a mandatory gate failed", async () => {
+    const tRef: { t?: Awaited<ReturnType<typeof setup>> } = {};
+    const t = await setup({ scheduler: { gates: mismatchRunner(tRef, "failed_mandatory") } });
+    tRef.t = t;
+    const runId = await t.submit();
+    await t.drain();
+    const v = await t.view(runId);
+    expect(v.status).toBe("blocked");
+    expect(v.current).toMatchObject({ kind: "blocked", reason: "gate_error" });
+  });
+
+  it("refuses a satisfied outcome in onPassFinished when a mandatory gate result is missing", async () => {
+    const tRef: { t?: Awaited<ReturnType<typeof setup>> } = {};
+    const t = await setup({ scheduler: { gates: mismatchRunner(tRef, "missing_mandatory") } });
+    tRef.t = t;
+    const runId = await t.submit();
+    await t.drain();
+    const v = await t.view(runId);
+    expect(v.status).toBe("blocked");
+    expect(v.current).toMatchObject({ kind: "blocked", reason: "gate_error" });
+  });
+
+  it("refuses a satisfied outcome in settlePass across a restart when a mandatory gate failed or is missing", async () => {
+    for (const mode of ["failed_mandatory", "missing_mandatory"] as const) {
+      const t = await setup();
+      const runId = await t.submit();
+      for (let i = 0; i < 20 && (await t.view(runId)).current.kind !== "gates"; i++) {
+        await t.scheduler.tick();
+        while (t.scheduler.inFlight()) await new Promise((r) => setTimeout(r, 1));
+      }
+      const v = await t.view(runId);
+      const cur = v.current;
+      const change = gitChangeOf(v);
+      if (cur.kind !== "gates" || !change) throw new Error("fixture did not reach gates");
+      const stageDef = t.factory
+        .get("dev.issue-to-pr")
+        ?.definition.spec.stages.find((s) => s.id === cur.stage.id);
+      if (stageDef?.kind !== "agent") throw new Error("expected agent stage");
+      await mismatchRunner({ t }, mode).run(
+        {
+          runId,
+          stage: cur.stage,
+          passId: cur.passId,
+          change,
+          gates: stageDef.gates ?? [],
+          workItem: v.workItem,
+        },
+        new AbortController().signal,
+      );
+      const restarted = await setup({ store: t.store, blobs: t.blobs, gates: ["broken"] });
+      await restarted.drain();
+      const after = await restarted.view(runId);
+      expect(after.status).toBe("blocked");
+      expect(after.current).toMatchObject({ kind: "blocked", reason: "gate_error" });
+    }
+  });
+
+  it("refuses auto-approval when a satisfied pass on the change has a failed or missing mandatory gate", async () => {
+    const autoDoc: FactoryDocument = {
+      file: ".factory/workflows/web.yaml",
+      data: {
+        apiVersion: "factory/v1beta1",
+        kind: "WorkflowTemplate",
+        metadata: { name: "web.issue-to-pr", version: 1 },
+        extends: "dev.issue-to-pr@1",
+        spec: { autonomy: { mode: "auto", scope: { tiers: ["low"] } } },
+      },
+    };
+    const auto = simpleApprovalPolicies({ approvers: [reviewer], autoApprove: true });
+    const t = await setup({ docs: [autoDoc], approvals: auto, ...autoSetupOptions() });
+    const runId = await t.submit({ workflow: "web.issue-to-pr" });
+    await t.drain();
+    const log = await t.events(runId);
+    const n = log.findIndex((e) => e.type === "approval.requested");
+    if (n < 0) throw new Error("expected approval.requested in baseline run");
+    const baseView = log.slice(0, n).reduce<RunView | null>(foldRun, null);
+    if (baseView?.current.kind !== "approval") throw new Error("expected open approval");
+    const stage = baseView.current.stage;
+
+    for (const mutate of [
+      (pass: NonNullable<RunView["passes"][string]>) => {
+        const firstGate = Object.keys(pass.results)[0];
+        if (!firstGate || !pass.results[firstGate]) throw new Error("expected gate result");
+        pass.results[firstGate] = {
+          ...pass.results[firstGate],
+          enforcement: "hard_mandatory",
+          result: "fail",
+        };
+      },
+      (pass: NonNullable<RunView["passes"][string]>) => {
+        const firstGate = Object.keys(pass.results)[0];
+        if (!firstGate) throw new Error("expected gate result");
+        delete pass.results[firstGate];
+      },
+    ]) {
+      const view = structuredClone(baseView);
+      const pass = Object.values(view.passes).at(-1);
+      if (!pass) throw new Error("expected gate pass");
+      expect(pass.outcome).toBe("satisfied");
+      mutate(pass);
+      const decision = decideRun(
+        {
+          type: "open_approval",
+          stage,
+          resolver: {},
+          authority: autoAuthoritySnapshot,
+          autoDispatchAvailable: true,
+        },
+        view,
+        runStream(runId),
+        SYSTEM.coordinator,
+        t.clock.now,
+        t.engine.deps,
+      );
+      if (!("facts" in decision)) throw new Error("unexpected refusal");
+      expect(decision.facts.some((f) => f.type === "approval.auto_approved")).toBe(false);
+      expect(decision.facts.some((f) => f.type === "approval.requested")).toBe(true);
+    }
   });
 });

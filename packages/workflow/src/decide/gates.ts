@@ -9,19 +9,32 @@ import { type DecisionContext, refuse, stageDef, stages } from "./context.ts";
 import { block, status, wait } from "./status.ts";
 
 /**
- * Whether a gate pass cleared, as the decider moves on from one: its outcome was `satisfied`, or a
- * person's waiver or resolution left every mandatory gate passed or waived (`reconsider`).
+ * Whether every mandatory gate of `pass` has a recorded pass or valid waiver on its artifact.
  */
-function passCleared(m: DecisionContext, pass: PassRecord): boolean {
-  if (pass.outcome === "satisfied") return true;
-  if (pass.outcome === undefined) return false;
-  const blocking = (pass.gates ?? gatesOf(m, pass.stage)).filter((g) =>
-    mandatory(enforcementOf(m, pass, g)),
-  );
-  return blocking.every((g) => {
-    const r = pass.results[g]?.result;
-    return r === "pass" || r === "waived";
-  });
+export function mandatoryResultsCleared(m: DecisionContext, pass: PassRecord): boolean {
+  const waived = waivedGates(m, pass.artifactHash);
+  const order = [...new Set([...(pass.gates ?? []), ...gatesOf(m, pass.stage)])];
+  const cleared = (gate: string, r: GateRecord | undefined, enforcement: string) => {
+    if (!mandatory(enforcement)) return true;
+    if (r === undefined) return false;
+    if (r.result === "pass" || r.result === "waived") return true;
+    return enforcement === "soft_mandatory" && waived.has(gate);
+  };
+  for (const g of order) {
+    if (!cleared(g, pass.results[g], enforcementOf(m, pass, g))) return false;
+  }
+  for (const [g, r] of Object.entries(pass.results)) {
+    if (!cleared(g, r, r.enforcement)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether a gate pass cleared, as the decider moves on from one: it completed and every
+ * mandatory gate passed or was waived on its artifact.
+ */
+export function passCleared(m: DecisionContext, pass: PassRecord): boolean {
+  return pass.outcome !== undefined && mandatoryResultsCleared(m, pass);
 }
 
 /** The gate kinds the pinned team policy requires on every applied change. */
@@ -232,8 +245,20 @@ export function onPassFinished(
   const pass = m.s.passes[cmd.passId] as PassRecord;
   const order = pass.gates ?? gatesOf(m, pass.stage);
   switch (cmd.outcome) {
-    case "satisfied":
-      return passSatisfied(m, pass);
+    case "satisfied": {
+      if (mandatoryResultsCleared(m, pass)) return passSatisfied(m, pass);
+      const gate =
+        firstGate(m, pass, ["fail", "error", "inconclusive"]) ??
+        order.find((g) => mandatory(enforcementOf(m, pass, g)) && pass.results[g] === undefined) ??
+        order[0] ??
+        "gates";
+      return block(
+        m,
+        "gate_error",
+        `${gate} did not clear: the pass outcome did not match the recorded gate results.`,
+        { stage: pass.stage, blocked: { gate } },
+      );
+    }
     case "failed": {
       const gate =
         firstGate(m, pass, ["fail"]) ?? firstGate(m, pass, ["error"]) ?? order[0] ?? "gates";

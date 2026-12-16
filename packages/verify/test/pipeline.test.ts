@@ -849,3 +849,86 @@ it("replays the saved launch when the gate times out writing evidence of a lost 
     await gh.close();
   }
 });
+
+describe("verify settlement re-derives clearance (#114)", () => {
+  async function unsettledSatisfiedRun(mode: "failed_mandatory" | "missing_mandatory") {
+    const head = await repo.commit({ "src/app.txt": "two\n" });
+    const seed = await setup([{ number: 7, base, head, labels: LABEL }]);
+    verified(await seed.verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() }));
+    const completedIdx = seed.log.events.findIndex((e) => e.type === "gate.pass_completed");
+    if (completedIdx < 0) throw new Error("expected gate.pass_completed");
+    const prefix: FactoryEvent[] = [];
+    for (const ev of seed.log.events.slice(0, completedIdx + 1)) {
+      if (ev.type === "gate.result_recorded" && ev.payload.gate === "tests") {
+        if (mode === "missing_mandatory") continue;
+        prefix.push({
+          ...ev,
+          payload: { ...ev.payload, result: "fail", summary: "tests failed" },
+        });
+      } else {
+        prefix.push(ev);
+      }
+    }
+    const log = memoryVerifyLog("test");
+    await log.append(
+      prefix.map((e, i) => ({
+        key: `seed:${i}`,
+        type: e.type,
+        typeVersion: 1 as const,
+        stream: e.stream,
+        actor: e.actor,
+        payload: e.payload,
+        at: Date.parse(e.occurredAt),
+      })),
+    );
+    seed.gh.seed.checks = [];
+    const verify = createPullRequestVerifier({ ...seed.settings, log });
+    return { gh: seed.gh, log, verify, head };
+  }
+
+  it("refuses a satisfied pass outcome when a recorded mandatory gate failed", async () => {
+    const { gh, log, verify, head } = await unsettledSatisfiedRun("failed_mandatory");
+    try {
+      const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(result).toMatchObject({
+        ok: true,
+        value: { status: "skipped", reason: "already_verified" },
+      });
+      expect(log.events.find((e) => e.type === "stage.completed")?.payload).toMatchObject({
+        outcome: "failed",
+      });
+      expect(
+        log.events.filter((e) => e.type === "run.status_changed").at(-1)?.payload,
+      ).toMatchObject({
+        to: "blocked",
+        reason: "gate_error",
+      });
+      expect(gh.seed.checks?.at(-1)?.conclusion).toBe("failure");
+    } finally {
+      await gh.close();
+    }
+  });
+
+  it("refuses a satisfied pass outcome when a mandatory gate result is missing", async () => {
+    const { gh, log, verify, head } = await unsettledSatisfiedRun("missing_mandatory");
+    try {
+      const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(result).toMatchObject({
+        ok: true,
+        value: { status: "skipped", reason: "already_verified" },
+      });
+      expect(log.events.find((e) => e.type === "stage.completed")?.payload).toMatchObject({
+        outcome: "failed",
+      });
+      expect(
+        log.events.filter((e) => e.type === "run.status_changed").at(-1)?.payload,
+      ).toMatchObject({
+        to: "blocked",
+        reason: "gate_error",
+      });
+      expect(gh.seed.checks?.at(-1)?.conclusion).toBe("failure");
+    } finally {
+      await gh.close();
+    }
+  });
+});

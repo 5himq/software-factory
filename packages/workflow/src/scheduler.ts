@@ -762,7 +762,41 @@ export function createScheduler(options: SchedulerOptions) {
    * worker, so the agent is told which gates failed.
    */
   function settlePass(v: RunView, pass: PassRecord) {
-    const outcome = pass.outcome as NonNullable<PassRecord["outcome"]>;
+    const recorded = pass.outcome as NonNullable<PassRecord["outcome"]>;
+    const config = engine.config(v.configDigest);
+    const gates = [
+      ...new Set([
+        ...(pass.gates ?? []),
+        ...(config ? passGatesOf(config.definition.spec.stages, pass.stage) : []),
+      ]),
+    ];
+    const waived = new Set<string>();
+    for (const p of Object.values(v.passes)) {
+      if (p.artifactHash !== pass.artifactHash) continue;
+      for (const [g, r] of Object.entries(p.results)) if (r.result === "waived") waived.add(g);
+    }
+    const cleared = (
+      gate: string,
+      r: PassRecord["results"][string] | undefined,
+      enforcement: string,
+    ) => {
+      if (enforcement !== "soft_mandatory" && enforcement !== "hard_mandatory") return true;
+      if (r === undefined) return false;
+      if (r.result === "pass" || r.result === "waived") return true;
+      return enforcement === "soft_mandatory" && waived.has(gate);
+    };
+    const mismatch =
+      recorded === "satisfied" &&
+      (gates.some(
+        (g) =>
+          !cleared(
+            g,
+            pass.results[g],
+            pass.results[g]?.enforcement ?? config?.gates[g]?.enforcement ?? "hard_mandatory",
+          ),
+      ) ||
+        Object.entries(pass.results).some(([g, r]) => !cleared(g, r, r.enforcement)));
+    const outcome = mismatch ? "error" : recorded;
     const done = (async () => {
       let feedback: string | undefined;
       if (outcome === "failed") {
