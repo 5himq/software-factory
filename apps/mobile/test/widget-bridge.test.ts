@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import {
   type InboxItem,
   type InboxItemKind,
@@ -8,6 +9,7 @@ import {
   WIDGET_SNAPSHOT_MAX_BYTES,
   type WidgetSnapshotV1,
 } from "@agentrail/contracts";
+import { generateSwiftTokens } from "@agentrail/design-tokens";
 import { describe, expect, it } from "vitest";
 import type { AgentRailWidgetBridgeNativeModule } from "../modules/widget-bridge/src/index.ts";
 import {
@@ -502,5 +504,61 @@ describe("createWidgetInboxFeed", () => {
       async *streamEvents() {},
     });
     expect(seen).toEqual([]);
+  });
+});
+
+const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+describe("the Swift sources", () => {
+  const models = source("targets/widget/_shared/WidgetModels.swift");
+  const storage = source("modules/widget-bridge/ios/WidgetSharedStorage.swift");
+
+  it("has design tokens generated from the design-token package", () => {
+    expect(source("targets/widget/AgentRailTokens.swift")).toBe(generateSwiftTokens());
+  });
+
+  it("declares the same activity attributes in the app and the extension", () => {
+    expect(source("targets/widget/FactoryRunActivityAttributes.swift")).toBe(
+      source("modules/widget-bridge/ios/FactoryRunActivityAttributes.swift"),
+    );
+  });
+
+  it("uses the same storage names on both sides", () => {
+    for (const name of [
+      "agentrail_widget_snapshot_v1",
+      "agentrail_widget_redacted_v1",
+      "agentrail_widget_filter_v1",
+      "dev.agentrail.factory.widget",
+      "widget-token",
+      "FactoryPulseWidget",
+    ]) {
+      expect(models).toContain(`"${name}"`);
+      expect(storage).toContain(`"${name}"`);
+    }
+  });
+
+  it("decodes every field the builder writes", () => {
+    const snapshot = build({
+      privacyMode: "standard",
+      inbox: [item("a", "approval")],
+      runs: [{ ...run("s", "running"), branch: "main" }],
+      todaySpendUsd: 1,
+    });
+    for (const record of [snapshot, snapshot.counts, snapshot.approvals[0], snapshot.sessions[0]]) {
+      for (const key of Object.keys(record ?? {})) {
+        expect(models).toMatch(new RegExp(`var ${key}:`));
+      }
+    }
+  });
+
+  it("keeps the session token out of the extension and offers no approve action", () => {
+    const files = readdirSync(new URL("../targets/widget/", import.meta.url), { recursive: true })
+      .map(String)
+      .filter((file) => file.endsWith(".swift"));
+    const swift = files.map((file) => source(`targets/widget/${file}`)).join("\n");
+    expect(swift).not.toContain("agentrail.mobile.session");
+    expect(swift).not.toMatch(/struct\s+\w*(Approve|Decide)\w*Intent/);
+    expect(swift).not.toContain('"POST"');
+    expect(storage).toContain("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly");
   });
 });

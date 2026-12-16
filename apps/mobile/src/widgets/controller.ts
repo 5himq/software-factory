@@ -212,18 +212,15 @@ export function createWidgetSyncController({
       });
     },
 
-    /** Starts an activity for one run. Only call this when the user asked to follow it. */
+    /**
+     * Starts an activity for one run. Only call this when the user asked to follow it. Asking
+     * again replaces the activity, which brings back one the user swiped away.
+     */
     followRun(run: LiveActivityRun): Promise<WidgetResult<LiveActivityHandle>> {
       const generation = activityGeneration;
       return enqueue<LiveActivityHandle>(async () => {
         if (generation !== activityGeneration) return superseded;
         if (isTerminalRunStatus(run.status)) return { ok: false, error: "run_finished" };
-        const current = followed.get(run.runId);
-        if (current) {
-          await bridge.updateLiveActivity(current.activityId, run);
-          current.content = stateContent(run);
-          return { ok: true, value: { activityId: current.activityId } };
-        }
         const handle = await bridge.startLiveActivity(run);
         if (!handle) return { ok: false, error: "live_activities_unavailable" };
         // A wipe queued behind this call ends the new activity; don't remember it.

@@ -84,7 +84,13 @@ const config: ExpoConfig = {
       NSLocalNetworkUsageDescription:
         "AgentRail connects over your local network to pair with your AgentRail desktop daemon.",
       NSBonjourServices: ["_agentrail._tcp"],
-      ...(iosWidgets ? { NSSupportsLiveActivities: true } : {}),
+      ...(iosWidgets
+        ? {
+            NSSupportsLiveActivities: true,
+            // Lets Siri take "Check Factory approvals" for the shortcut phrases.
+            INAlternativeAppNames: [{ INAlternativeAppName: "Factory" }],
+          }
+        : {}),
     },
     privacyManifests: {
       NSPrivacyTracking: false,
