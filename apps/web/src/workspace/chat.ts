@@ -23,8 +23,12 @@ export function chatTrail(size = { cols: 120, rows: 40 }) {
     /** The program's output so far, or more of it. */
     write: (data: string) => screen.write(data),
     /** The stream started over: the same output comes again, the prompts stay. */
-    reset() {
+    replay(data: string, size: { cols: number; rows: number }) {
+      const now = screen.size;
       screen.reset();
+      screen.resize(size);
+      screen.write(data);
+      screen.resize(now);
       // Their places in the new text are unknown, so they go to its end.
       prompts = prompts.map((p) => ({ ...p, line: Number.MAX_SAFE_INTEGER }));
     },

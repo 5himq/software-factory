@@ -92,10 +92,17 @@ export function createScreen(
     else if (row < rows - 1) row++;
   }
 
-  function erase(at: number, from: number, to: number) {
+  /** The line, to be changed: text past the edge is from before the pane narrowed, so it goes. */
+  function edit(at = row) {
     const target = line(at);
-    for (let c = from; c < to; c++) target.cells[c] = { ch: " ", style: eraseStyle() };
+    if (target.cells.length > cols) target.cells.length = cols;
     target.version++;
+    return target;
+  }
+
+  function erase(at: number, from: number, to: number) {
+    const target = edit(at);
+    for (let c = from; c < to; c++) target.cells[c] = { ch: " ", style: eraseStyle() };
   }
   const eraseStyle = (): Style => (style.bg === undefined ? PLAIN : { bg: style.bg });
 
@@ -115,10 +122,9 @@ export function createScreen(
         lineFeed();
       } else col = cols - width;
     }
-    const target = line();
+    const target = edit();
     target.cells[col] = { ch, style };
     if (width === 2) target.cells[col + 1] = { ch: "", style };
-    target.version++;
     col += width;
   }
 
@@ -261,7 +267,7 @@ export function createScreen(
         break;
       case "@":
       case "P": {
-        const { cells } = line();
+        const { cells } = edit();
         const count = Math.min(n, cols - at);
         const spaces = Array.from({ length: count }, () => ({ ch: " ", style: eraseStyle() }));
         if (final === "@") {
@@ -271,7 +277,6 @@ export function createScreen(
           cells.splice(at, count);
           cells.push(...spaces);
         }
-        line().version++;
         break;
       }
       case "L":
@@ -361,13 +366,17 @@ export function createScreen(
     grid = blanks();
   }
 
-  /** Makes the rows of the current grid fit the size. Long lines are cut, not wrapped again. */
+  /**
+   * Makes the rows of the current grid fit the size. Long lines are not wrapped again: they run past
+   * the edge, and are whole again when the pane widens. A full-screen program draws its own anew.
+   */
   function fit() {
     const size = (r: Row) => {
-      if (r.cells.length === cols) return;
       while (r.cells.length < cols) r.cells.push({ ch: " ", style: PLAIN });
-      r.cells.length = cols;
-      r.version++;
+      if (main && r.cells.length > cols) {
+        r.cells.length = cols;
+        r.version++;
+      }
     };
     grid.forEach(size);
     while (grid.length > rows) {
@@ -455,6 +464,9 @@ export function createScreen(
       fit();
       top = 0;
       bottom = rows - 1;
+    },
+    get size() {
+      return { cols, rows };
     },
     /** Every line, oldest first: the scrollback, then the screen. */
     rows: (): readonly Row[] => (main ? grid : [...history, ...grid]),

@@ -64,6 +64,9 @@ export type DesktopState = {
   appVersion: string;
   platform: string;
   windowId: string;
+  /** The window's tabs as it last reported them, to open them again after a restart. */
+  tabs: WindowTab[];
+  activeTabId?: string;
   mode: Mode;
   daemon: Omit<DaemonStatus, "url" | "pid">;
   hosted: { signedIn: boolean; email?: string; workspaceId?: string };

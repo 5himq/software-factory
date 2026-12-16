@@ -64,8 +64,9 @@ export function TerminalPane({
   const trail = useMemo(() => chatTrail(), [id]);
   const ended = session.status === "exited";
 
-  const latest = useRef({ title, onChanged });
-  latest.current = { title, onChanged };
+  const printedAt = { cols: session.cols, rows: session.rows };
+  const latest = useRef({ title, onChanged, printedAt });
+  latest.current = { title, onChanged, printedAt };
 
   // One stream for both views. It starts again with the pane, and the daemon sends a snapshot.
   useEffect(() => {
@@ -78,6 +79,7 @@ export function TerminalPane({
       setFullScreen(trail.fullScreen);
     };
     let size = "";
+    let first: typeof printedAt | undefined = latest.current.printedAt;
     const view = createRenderer(
       element,
       {
@@ -96,10 +98,11 @@ export function TerminalPane({
       onState: setStream,
       onFrame(frame) {
         if (frame.kind === "snapshot") {
-          view.reset();
-          trail.reset();
-          view.write(frame.data, { replay: true });
-          trail.write(frame.data);
+          // This pane may already have changed the size the text was printed for
+          const printed = first ?? { cols: frame.session.cols, rows: frame.session.rows };
+          first = undefined;
+          view.replay(frame.data, printed);
+          trail.replay(frame.data, printed);
         } else if (frame.kind === "output") {
           view.write(frame.data);
           trail.write(frame.data);

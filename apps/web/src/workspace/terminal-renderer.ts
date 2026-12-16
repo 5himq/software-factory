@@ -14,10 +14,12 @@ import {
 } from "./terminal-screen.ts";
 
 export interface TerminalRenderer {
-  /** Output. `replay` is for old output: questions in it were answered when it was new. */
-  write(data: string, options?: { replay?: boolean }): void;
-  /** Forgets everything, before a snapshot is written. */
-  reset(): void;
+  write(data: string): void;
+  /**
+   * Starts over with old output, drawn at the size it was printed for and then fitted. Questions
+   * in it were answered when it was new.
+   */
+  replay(data: string, size: { cols: number; rows: number }): void;
   focus(): void;
   /** Marks `query` and goes to the next or previous place; an empty query removes the marks. */
   search(query: string, step?: 1 | -1): { index: number; total: number };
@@ -73,6 +75,8 @@ export const domRenderer: CreateTerminalRenderer = (element, events, label) => {
   let found: ReturnType<typeof findInRows> = [];
   let current = 0;
   let follow = true;
+  /** The size of the pane, once it has been on show. */
+  let shown: { cols: number; rows: number } | undefined;
   let frame = 0;
 
   function fill(
@@ -169,6 +173,7 @@ export const domRenderer: CreateTerminalRenderer = (element, events, label) => {
       cols: Math.min(1000, Math.floor(width / cell.width)),
       rows: Math.min(1000, Math.floor(height / cell.height)),
     };
+    shown = size;
     screen.resize(size);
     events.onResize(size);
     schedule();
@@ -244,15 +249,18 @@ export const domRenderer: CreateTerminalRenderer = (element, events, label) => {
   measure();
 
   return {
-    write(data, options) {
-      replaying = options?.replay === true;
+    write(data) {
       screen.write(data);
-      replaying = false;
       schedule();
     },
-    reset() {
+    replay(data, size) {
       screen.reset();
+      screen.resize(size);
+      replaying = true;
+      screen.write(data);
+      replaying = false;
       follow = true;
+      if (shown) screen.resize(shown);
       schedule();
     },
     focus: () => field.focus({ preventScroll: true }),

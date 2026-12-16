@@ -574,11 +574,20 @@ const pageDaemon = (): DesktopState["daemon"] => {
   return rest;
 };
 
+const windowTabs = (windowId: string): Pick<DesktopState, "tabs" | "activeTabId"> => {
+  const window = manager.get(windowId);
+  return {
+    tabs: window?.tabs ?? [],
+    ...(window?.activeTabId ? { activeTabId: window.activeTabId } : {}),
+  };
+};
+
 const desktopState = (windowId: string): DesktopState => ({
   apiVersion: DESKTOP_API_VERSION,
   appVersion: app.getVersion(),
   platform: process.platform,
   windowId,
+  ...windowTabs(windowId),
   mode: config.mode,
   daemon: pageDaemon(),
   hosted: {

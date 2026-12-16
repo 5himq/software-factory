@@ -18,7 +18,7 @@ import {
 } from "./model.ts";
 
 type Outcome = { ok: true } | { ok: false; error: string };
-export const PROFILES: { id: LaunchProfile; label: string }[] = [
+const PROFILES: { id: LaunchProfile; label: string }[] = [
   { id: "shell", label: "Shell" },
   { id: "claude-code", label: "Claude Code" },
   { id: "codex", label: "Codex" },
@@ -42,6 +42,7 @@ export type SidebarProps = {
       repoRoot: string;
       worktreePath: string;
       profile: LaunchProfile;
+      title: string;
     }) => Promise<Outcome>;
     onOpenSession: (session: DaemonPtySessionView) => void;
   };
@@ -233,6 +234,7 @@ function WorktreeItem({
                       repoRoot: group.root as string,
                       worktreePath: worktree.path,
                       profile,
+                      title: PROFILES.find((p) => p.id === profile)?.label ?? profile,
                     }),
                   )
                 }

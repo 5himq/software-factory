@@ -1,11 +1,43 @@
-import type { DaemonPtySessionView, PtyServerFrame } from "@agentrail/contracts";
+import {
+  type DaemonPtySessionView,
+  type PtyServerFrame,
+  parseDiffLineComments,
+} from "@agentrail/contracts";
 import fc from "fast-check";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { RunSummary } from "../src/model/types.ts";
+import type { DecideInput, RunAction } from "../src/data/client.ts";
+import { FactoryProvider } from "../src/data/react.tsx";
+import { soloViewer } from "../src/model/access.ts";
+import type { FileChange, RunDetail, RunSummary } from "../src/model/types.ts";
+import { navItems } from "../src/shell/nav.ts";
+import {
+  CodeDiffPane,
+  Comparison,
+  destinationFor,
+  sendAnnotations,
+} from "../src/workspace/CodeDiffPane.tsx";
 import { chatTrail } from "../src/workspace/chat.ts";
 import type { DaemonCall } from "../src/workspace/desktop.ts";
+import {
+  anchorOf,
+  compareAttempts,
+  type DiffAnnotationDraft,
+  diffLinesOf,
+  draftsAt,
+  fileTree,
+  highlight,
+  interdiffStat,
+  MAX_ANNOTATIONS,
+  MAX_BODY,
+  newSide,
+  putDraft,
+  sideBySide,
+  toDiffLineComments,
+  toGuidance,
+  toPlanComments,
+} from "../src/workspace/diff-model.ts";
 import {
   createSession,
   demoHost,
@@ -58,6 +90,7 @@ import {
   rowText,
   runs,
 } from "../src/workspace/terminal-screen.ts";
+import { PaneTree, quickOpenGroups } from "../src/workspace/WorkspaceScreen.tsx";
 import { WorktreeSidebar } from "../src/workspace/WorktreeSidebar.tsx";
 
 const session = (over: Partial<DaemonPtySessionView> = {}): DaemonPtySessionView => ({
@@ -475,6 +508,9 @@ describe("terminal screen", () => {
         expect(text(parts)).toEqual(text(whole));
         parts.resize({ cols: 3, rows: 2 });
         parts.write(all);
+        for (const row of parts.rows().slice(-2))
+          expect(row.cells.length).toBeGreaterThanOrEqual(3);
+        parts.write("\u001b[2J");
         for (const row of parts.rows().slice(-2)) expect(row.cells.length).toBe(3);
       }),
       { numRuns: 200 },
@@ -527,6 +563,23 @@ describe("a session as a conversation", () => {
       ["program", "Done."],
       ["you", "Run it"],
     ]);
+  });
+
+  it("draws old output at the size it was printed for", () => {
+    const trail = chatTrail({ cols: 10, rows: 5 });
+    // A shell fills the line to find out where it ends, then takes the marker back.
+    trail.replay(`%${" ".repeat(19)}\r \r$ ls`, { cols: 20, rows: 5 });
+    expect(trail.entries().map((e) => e.text)).toEqual(["$ ls"]);
+  });
+
+  it("keeps the ends of long lines when the pane narrows, until the program rewrites them", () => {
+    const screen = createScreen({ cols: 12, rows: 4 });
+    screen.write("a long line\r\n$ sleep 30");
+    screen.resize({ cols: 6, rows: 4 });
+    expect(screen.rows().slice(0, 2).map(rowText)).toEqual(["a long line", "$ sleep 30"]);
+    screen.write("\r\u001b[K$ ls");
+    screen.resize({ cols: 12, rows: 4 });
+    expect(screen.rows().slice(0, 2).map(rowText)).toEqual(["a long line", "$ ls"]);
   });
 
   it("says so when a program has the whole screen", () => {
@@ -585,5 +638,379 @@ describe("the workspace host", () => {
     expect(output).toContain("The demo runs no commands.");
     const listed = await listSessions(host);
     expect(listed.ok && listed.value.length).toBe(3);
+  });
+});
+
+const DIFF = [
+  "diff --git a/src/export.ts b/src/export.ts",
+  "--- a/src/export.ts",
+  "+++ b/src/export.ts",
+  "@@ -10,4 +10,5 @@ export function rows() {",
+  " const all = load();",
+  "-return all.map(toRow);",
+  "+const known = all.filter(Boolean);",
+  "+return known.map(toRow);",
+  "--- not a header, a removed line",
+  " }",
+  "\\ No newline at end of file",
+  "",
+].join("\n");
+const HASH = `sha256:${"a".repeat(64)}`;
+const draft = (over: Partial<DiffAnnotationDraft> = {}): DiffAnnotationDraft => ({
+  id: "d1",
+  path: "src/export.ts",
+  side: "new",
+  line: 11,
+  body: "Say why a row can be missing.",
+  snippet: "const known = all.filter(Boolean);",
+  artifactHash: HASH,
+  ...over,
+});
+
+describe("diff lines", () => {
+  it("numbers both sides and leaves headers and notes out", () => {
+    const lines = diffLinesOf(DIFF);
+    expect(lines.map((l) => [l.kind, l.old, l.new])).toEqual([
+      ["hunk", undefined, undefined],
+      ["ctx", 10, 10],
+      ["del", 11, undefined],
+      ["add", undefined, 11],
+      ["add", undefined, 12],
+      ["del", 12, undefined],
+      ["ctx", 13, 13],
+    ]);
+    expect(lines[5]?.text).toBe("-- not a header, a removed line");
+    expect(lines.map(anchorOf)[2]).toEqual({ side: "old", line: 11 });
+    expect(newSide(lines).map((l) => l.kind)).not.toContain("del");
+  });
+
+  it("puts a removed line beside what replaced it", () => {
+    const rows = sideBySide(diffLinesOf(DIFF));
+    expect(rows.map((r) => [r.hunk ? "@" : (r.left?.old ?? "-"), r.right?.new ?? "-"])).toEqual([
+      ["@", "-"],
+      [10, 10],
+      [11, 11],
+      ["-", 12],
+      [12, "-"],
+      [13, 13],
+    ]);
+  });
+
+  it("colors code without changing it", () => {
+    fc.assert(
+      fc.property(fc.string(), (line) => {
+        expect(
+          highlight(line)
+            .map((t) => t.text)
+            .join(""),
+        ).toBe(line);
+      }),
+    );
+    expect(highlight('const x = "a"; // b').filter((t) => t.kind !== "text")).toEqual([
+      { kind: "keyword", text: "const" },
+      { kind: "string", text: '"a"' },
+      { kind: "comment", text: "// b" },
+    ]);
+  });
+
+  it("shows files as a tree with lone folders joined", () => {
+    const file = (path: string) => ({ path, added: 1, removed: 0 }) as FileChange;
+    const tree = fileTree(["src/data/a.ts", "src/data/sub/b.ts", "README.md"].map(file));
+    expect(tree.map((n) => n.label)).toEqual(["src/data", "README.md"]);
+    expect(tree[0]?.children?.map((n) => n.id)).toEqual(["src/data/sub/", "src/data/a.ts"]);
+  });
+});
+
+describe("annotations on a diff", () => {
+  it("adds, edits and removes drafts, and finds them by line", () => {
+    let drafts = putDraft([], draft());
+    drafts = putDraft(drafts, draft({ id: "d2", side: "old", body: " Why remove this? " }));
+    drafts = putDraft(drafts, draft({ body: "Edited" }));
+    expect(drafts.map((d) => d.body)).toEqual(["Edited", "Why remove this?"]);
+    expect(draftsAt(drafts, "src/export.ts", { side: "old", line: 11 })).toHaveLength(1);
+    expect(putDraft(drafts, draft({ body: "  " })).map((d) => d.id)).toEqual(["d2"]);
+    const range = [draft({ endLine: 14 })];
+    expect(draftsAt(range, "src/export.ts", { side: "new", line: 14 })).toHaveLength(1);
+  });
+
+  it("serializes a batch the contract's parser accepts", () => {
+    const result = toDiffLineComments([
+      draft(),
+      draft({ id: "d2", side: "old", line: 12, endLine: 13 }),
+      draft({ id: "d3", body: "  " }),
+      draft({ id: "d4", artifactHash: "demo-version" }),
+    ]);
+    if (!result.ok) throw new Error(result.error);
+    expect(parseDiffLineComments(JSON.parse(JSON.stringify(result.comments)))).toEqual([
+      {
+        path: "src/export.ts",
+        side: "new",
+        line: 11,
+        body: "Say why a row can be missing.",
+        artifactHash: HASH,
+      },
+      {
+        path: "src/export.ts",
+        side: "old",
+        line: 12,
+        endLine: 13,
+        body: "Say why a row can be missing.",
+        artifactHash: HASH,
+      },
+      { path: "src/export.ts", side: "new", line: 11, body: "Say why a row can be missing." },
+    ]);
+  });
+
+  it("never gives a batch the parser refuses, for any drafts", () => {
+    const any = fc.record({
+      id: fc.uuid(),
+      path: fc.oneof(fc.string(), fc.constantFrom("a.ts", "../x", "/etc/passwd", "a\\b")),
+      side: fc.constantFrom("old" as const, "new" as const),
+      line: fc.integer({ min: -2, max: 50 }),
+      endLine: fc.option(fc.integer({ min: -2, max: 60 }), { nil: undefined }),
+      body: fc.string(),
+    });
+    fc.assert(
+      fc.property(fc.array(any, { maxLength: 6 }), (drafts) => {
+        const result = toDiffLineComments(drafts);
+        if (result.ok) expect(parseDiffLineComments(result.comments)).toBeDefined();
+        else expect(result.error).not.toBe("");
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it("says which comment is wrong, and how many are too many", () => {
+    expect(toDiffLineComments([draft({ body: "x".repeat(MAX_BODY + 1) })])).toMatchObject({
+      error: expect.stringContaining("src/export.ts:11 is longer"),
+    });
+    const many = Array.from({ length: MAX_ANNOTATIONS + 1 }, (_, i) => draft({ id: `d${i}` }));
+    expect(toDiffLineComments(many).ok).toBe(false);
+  });
+
+  it("keeps the side and the range in the forms that carry only text", () => {
+    const drafts = [draft(), draft({ id: "d2", side: "old", line: 12, endLine: 13, body: "a\nb" })];
+    const result = toDiffLineComments(drafts);
+    if (!result.ok) throw new Error(result.error);
+    expect(toPlanComments(result.comments)).toEqual([
+      { path: "src/export.ts", line: 11, text: "Say why a row can be missing." },
+      { path: "src/export.ts", line: 12, text: "src/export.ts:12-13 (removed): a\nb" },
+    ]);
+    const text = toGuidance(result.comments, drafts);
+    expect(text).toContain("src/export.ts:11 `const known = all.filter(Boolean);`");
+    expect(text).toContain("src/export.ts:12-13 (removed)");
+  });
+});
+
+const detail = (over: Partial<RunDetail> = {}) =>
+  ({
+    ...run(),
+    requesterId: "u_req",
+    files: [{ path: "src/export.ts", added: 2, removed: 2, diff: DIFF }],
+    artifact: { type: "git/change", hash: HASH, version: 1 },
+    costUsd: 1.5,
+    ...over,
+  }) as RunDetail;
+
+describe("where annotations go", () => {
+  const actions = (...kinds: string[]) => new Set(kinds) as never;
+  const open = {
+    approvalId: "ap1",
+    status: "open",
+    bindsTo: [{ name: "change", hash: HASH }],
+    viewer: { canDecide: true },
+  };
+  const approvalViews = [open] as unknown as RunDetail["approvalViews"];
+
+  it("asks for changes while an approval is open, else tells the session or the run", () => {
+    const caps = { decide: true, actions: actions("guide") };
+    const s = session({ runId: "r_1" });
+    expect(destinationFor(detail({ approvalViews }), caps, s).kind).toBe("request_changes");
+    expect(destinationFor(detail(), caps, s).kind).toBe("session");
+    expect(destinationFor(detail(), caps, session({ status: "exited" })).kind).toBe("guide");
+    expect(destinationFor(detail(), { decide: false, actions: actions() }).kind).toBe("none");
+  });
+
+  it("sends the batch bound to the version that was read", async () => {
+    const decided: DecideInput[] = [];
+    const acted: RunAction[] = [];
+    const client = {
+      decide: async (input: DecideInput) => {
+        decided.push(input);
+        return { ok: true as const, value: undefined };
+      },
+      act: async (_run: string, action: RunAction) => {
+        acted.push(action);
+        return { ok: true as const, value: undefined };
+      },
+    };
+    const target = detail({ approvalViews });
+    const base = { client, run: target, drafts: [draft()] };
+    await sendAnnotations({ ...base, to: { kind: "request_changes", hint: "" } });
+    expect(decided).toEqual([
+      {
+        runId: "r_1",
+        decision: "request_changes",
+        artifactHash: HASH,
+        reason: "Changes requested in a comment on the diff.",
+        comments: [{ path: "src/export.ts", line: 11, text: "Say why a row can be missing." }],
+        approvalId: "ap1",
+        bindsTo: [{ name: "change", hash: HASH }],
+      },
+    ]);
+    await sendAnnotations({ ...base, to: { kind: "guide", hint: "" } });
+    expect(acted[0]).toMatchObject({ kind: "guide", text: expect.stringContaining(":11") });
+    expect(
+      (await sendAnnotations({ ...base, drafts: [], to: { kind: "guide", hint: "" } })).ok,
+    ).toBe(false);
+  });
+
+  it("queues the batch for the agent in a session", async () => {
+    const calls: DaemonCall[] = [];
+    const host = {
+      kind: "desktop",
+      daemon: {
+        call: async (call: DaemonCall) => {
+          calls.push(call);
+          return { ok: true, value: {} };
+        },
+      },
+    } as unknown as WorkspaceHost;
+    const result = await sendAnnotations({
+      client: {} as never,
+      host,
+      run: detail(),
+      drafts: [draft()],
+      to: { kind: "session", session: session(), hint: "" },
+    });
+    expect(result.ok).toBe(true);
+    expect(calls[0]).toMatchObject({
+      op: "sessions.frame",
+      frame: { kind: "queue_prompt", sessionId: "s1" },
+    });
+  });
+});
+
+describe("the code and diff pane", () => {
+  const render = (over: Partial<Parameters<typeof CodeDiffPane>[0]> = {}) => {
+    const client = {
+      source: "fixtures",
+      capabilities: { decide: true, actions: new Set(["guide"]) },
+      viewer: () => soloViewer("u_req"),
+      me: () => ({ id: "u_req" }),
+    };
+    return renderToStaticMarkup(
+      createElement(
+        FactoryProvider,
+        { client } as unknown as Parameters<typeof FactoryProvider>[0],
+        createElement(CodeDiffPane, { run: detail(), drafts: [], onDrafts() {}, ...over }),
+      ),
+    );
+  };
+
+  it("offers a comment on every line and counts what waits", () => {
+    const html = render();
+    expect(html).toContain('aria-label="Comment on removed line 11"');
+    expect(html).toContain('aria-label="Comment on line 12"');
+    expect(html).not.toContain("to Agent");
+    const two = render({ drafts: [draft(), draft({ id: "d2", line: 12 })] });
+    expect(two).toContain("Send 2 annotations to Agent");
+    expect(two).toContain("Say why a row can be missing.");
+    expect(render({ drafts: [draft()] })).toContain("Send 1 annotation to Agent");
+  });
+
+  it("warns when a comment was written on an earlier version", () => {
+    const html = render({ drafts: [draft({ artifactHash: `sha256:${"b".repeat(64)}` })] });
+    expect(html).toContain("earlier version");
+  });
+
+  it("shows the other views, and says when the server sent no lines", () => {
+    expect(render({ initialView: "side" })).toContain('data-view="side"');
+    expect(render({ initialView: "code" })).toContain("Read-only");
+    expect(render({ initialView: "interdiff" })).toContain("Nothing to compare with");
+    const run = detail({ files: [{ path: "a.ts", added: 3, removed: 1 } as FileChange] });
+    expect(render({ run })).toContain("without their lines");
+  });
+});
+
+describe("two attempts side by side", () => {
+  const file = (path: string, diff?: string, added = 1) =>
+    ({ path, added, removed: 0, ...(diff === undefined ? {} : { diff }) }) as FileChange;
+
+  it("tells same, different and one-sided files apart", () => {
+    const { files, counts } = compareAttempts(
+      [
+        file("same.ts", "@@ -1,1 +1,2 @@\n a\n+b"),
+        file("x.ts", "@@ -1 +1 @@\n+one"),
+        file("l.ts", ""),
+      ],
+      [
+        // The same edit further down
+        file("same.ts", "@@ -9,1 +9,2 @@\n z\n+b"),
+        file("x.ts", "@@ -1 +1 @@\n+one\n+two"),
+        file("r.ts", ""),
+      ],
+    );
+    expect(files.map((f) => [f.path, f.verdict])).toEqual([
+      ["l.ts", "left-only"],
+      ["r.ts", "right-only"],
+      ["same.ts", "same"],
+      ["x.ts", "different"],
+    ]);
+    expect(counts).toEqual({ same: 1, different: 1, "left-only": 1, "right-only": 1, unknown: 0 });
+    expect(interdiffStat(files[3]?.interdiff ?? [])).toEqual({ added: 1, removed: 0 });
+  });
+
+  it("claims nothing about lines the server did not send", () => {
+    const verdict = (a: number, b: number) =>
+      compareAttempts([file("a", undefined, a)], [file("a", undefined, b)]).files[0]?.verdict;
+    expect(verdict(3, 3)).toBe("unknown");
+    expect(verdict(3, 4)).toBe("different");
+  });
+
+  it("renders both attempts with their numbers", () => {
+    const html = renderToStaticMarkup(
+      createElement(Comparison, {
+        left: detail({ title: "First try" }),
+        right: detail({ id: "r_2", title: "Second try", files: [file("b.ts", "@@ -1 +1 @@\n+b")] }),
+      }),
+    );
+    for (const text of ["First try", "Second try", "Only in A", "Only in B", "$1.50"])
+      expect(html).toContain(text);
+  });
+});
+
+describe("the workspace in the app", () => {
+  it("has a nav entry where agents run, and always in the desktop app", () => {
+    const paths = (agents: boolean, desktop: boolean) =>
+      navItems({ agents } as never, soloViewer("u_req"), false, desktop).map((n) => n.to);
+    expect(paths(true, false)).toContain("/workspace");
+    expect(paths(false, false)).not.toContain("/workspace");
+    expect(paths(false, true)).toContain("/workspace");
+  });
+
+  it("offers files, sessions and runs to open, and only groups that have some", () => {
+    const groups = quickOpenGroups({ sessions: [session()], runs: [run()], run: detail() });
+    expect(groups.map((g) => g.id)).toEqual(["files", "sessions", "runs"]);
+    expect(groups[0]?.commands[0]?.id).toBe("file|r_1|src/export.ts");
+    expect(quickOpenGroups({ sessions: [], runs: [] })).toEqual([]);
+  });
+
+  it("draws the tree of panes with their tabs", () => {
+    let layout = openTab(emptyLayout(), tab("a"));
+    layout = splitPane(layout, "p1", "horizontal", diffTab(run()));
+    const html = renderToStaticMarkup(
+      createElement(PaneTree, {
+        node: layout.root,
+        layout,
+        titleOf: (t: PaneTab) => t.title,
+        unreadOf: () => 2,
+        renderTab: (_pane: unknown, t: PaneTab) => `body of ${t.id}`,
+        onLayout() {},
+      }),
+    );
+    expect(html).toContain("body of session-a");
+    expect(html).toContain("body of diff-r_1");
+    expect(html).toContain('aria-label="Resize the panes"');
   });
 });

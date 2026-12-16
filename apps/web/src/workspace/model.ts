@@ -553,3 +553,5 @@ export const syncText = (status: WorktreeGitStatusView | undefined): string =>
   ]
     .filter(Boolean)
     .join(" ");
+
+export * from "./diff-model.ts";
