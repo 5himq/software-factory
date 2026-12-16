@@ -1,14 +1,17 @@
 import { Stack } from "expo-router";
 import { useMemo, useState } from "react";
+import { StatusBar } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { MobileSessionProvider, useMobileSession } from "../src/auth/context.tsx";
 import { MobileNotificationsProvider } from "../src/notifications/context.tsx";
 import { createNotificationsController } from "../src/notifications/controller.ts";
 import { nativePush, serverOrigin } from "../src/notifications/native.ts";
 import { MobileReviewRuntimeProvider } from "../src/review/context.tsx";
+import { MobileThemeProvider, useMobileTheme } from "../src/ui/theme.ts";
 
 function AppStack() {
   const { state } = useMobileSession();
+  const { colors, isDark } = useMobileTheme();
   const session = state.status === "signed_in" ? state : null;
   const client = session?.workspaceClient;
   const workspaceId = session?.activeWorkspace?.id;
@@ -22,18 +25,30 @@ function AppStack() {
     [client, workspaceId, origin, deviceSessionId],
   );
   const stack = (
-    <Stack screenOptions={{ title: "AgentRail Factory" }}>
-      <Stack.Protected guard={state.status === "hydrating"}>
-        <Stack.Screen name="index" options={{ headerShown: false }} />
-      </Stack.Protected>
-      <Stack.Protected guard={!session && state.status !== "hydrating"}>
-        <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
-      </Stack.Protected>
-      <Stack.Protected guard={!!session}>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="runs/[runId]" />
-      </Stack.Protected>
-    </Stack>
+    <>
+      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+      <Stack
+        screenOptions={{
+          title: "AgentRail Factory",
+          headerStyle: { backgroundColor: colors.surface },
+          headerTintColor: colors.ink,
+          headerTitleStyle: { color: colors.ink, fontWeight: "700" },
+          headerShadowVisible: false,
+          contentStyle: { backgroundColor: colors.canvas },
+        }}
+      >
+        <Stack.Protected guard={state.status === "hydrating"}>
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+        </Stack.Protected>
+        <Stack.Protected guard={!session && state.status !== "hydrating"}>
+          <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
+        </Stack.Protected>
+        <Stack.Protected guard={!!session}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="runs/[runId]" />
+        </Stack.Protected>
+      </Stack>
+    </>
   );
   return review ? (
     <MobileReviewRuntimeProvider value={review}>{stack}</MobileReviewRuntimeProvider>
@@ -46,17 +61,19 @@ export default function RootLayout() {
   const [notifications] = useState(() => createNotificationsController(nativePush, serverOrigin));
   return (
     <SafeAreaProvider>
-      <MobileSessionProvider
-        onSignedOut={({ client, deviceId, activeWorkspace }) =>
-          notifications.unregisterOnSignOut(
-            activeWorkspace ? { client, deviceId, workspaceId: activeWorkspace.id } : null,
-          )
-        }
-      >
-        <MobileNotificationsProvider controller={notifications}>
-          <AppStack />
-        </MobileNotificationsProvider>
-      </MobileSessionProvider>
+      <MobileThemeProvider>
+        <MobileSessionProvider
+          onSignedOut={({ client, deviceId, activeWorkspace }) =>
+            notifications.unregisterOnSignOut(
+              activeWorkspace ? { client, deviceId, workspaceId: activeWorkspace.id } : null,
+            )
+          }
+        >
+          <MobileNotificationsProvider controller={notifications}>
+            <AppStack />
+          </MobileNotificationsProvider>
+        </MobileSessionProvider>
+      </MobileThemeProvider>
     </SafeAreaProvider>
   );
 }

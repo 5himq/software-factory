@@ -1,18 +1,16 @@
 import type { ClientError, Result } from "@agentrail/sdk";
 import { useState } from "react";
-import {
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { ActivityIndicator, StyleSheet, Text, TextInput, View } from "react-native";
 import type { MobileApprovalState } from "../model/approval.ts";
-import { createMobileStyles, useMobileStyles } from "../ui/theme.ts";
+import { Button, NativeSheet, StatusPill } from "../ui/components/index.ts";
+import {
+  createMobileStyles,
+  dynamicTypeProps,
+  radii,
+  spacing,
+  typography,
+  useMobileStyles,
+} from "../ui/theme.ts";
 import type { ReviewDecision } from "./controller.ts";
 
 interface ApprovalBarProps {
@@ -68,18 +66,27 @@ export function ApprovalBar({
   if (approvalState.mode === "stale")
     return (
       <View style={[styles.bar, styles.stale]}>
-        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.warning}>
+        <StatusPill status="stale" label="Stale revision" compact />
+        <Text
+          {...dynamicTypeProps("callout")}
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={styles.warning}
+        >
           {refusal?.code === "event_stream_unavailable"
             ? "Live updates stopped. Reload the review."
             : "Artifact updated — reload diff"}
         </Text>
-        <DecisionButton
+        <Button
           label="Reload review"
+          icon="refresh"
+          variant="primary"
+          disabled={submitting}
+          fullWidth
           onPress={() => {
             setDecision(undefined);
             void reload();
           }}
-          disabled={submitting}
         />
       </View>
     );
@@ -87,14 +94,19 @@ export function ApprovalBar({
   if (approvalState.mode === "web_only")
     return (
       <View style={styles.bar}>
-        <Text accessibilityLiveRegion="polite" style={refusal ? styles.error : styles.body}>
+        <Text
+          {...dynamicTypeProps("callout")}
+          accessibilityLiveRegion="polite"
+          style={refusal ? styles.error : styles.body}
+        >
           {refusal ? refusalText(refusal) : approvalState.reason}
         </Text>
         {approvalState.webHandoffUrl && (
-          <DecisionButton
+          <Button
             label="Review & Approve in Web App"
-            primary
+            variant="primary"
             disabled={submitting}
+            fullWidth
             onPress={() => {
               const url = approvalState.webHandoffUrl;
               if (!url) return;
@@ -104,7 +116,12 @@ export function ApprovalBar({
           />
         )}
         {browserError && (
-          <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+          <Text
+            {...dynamicTypeProps("callout")}
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={styles.error}
+          >
             Could not open the web app. Try again.
           </Text>
         )}
@@ -123,46 +140,60 @@ export function ApprovalBar({
   const decisionsAllowed =
     approvalState.canApprove || approvalState.canRequestChanges || approvalState.canReject;
   const comment = decision ? (drafts[decision] ?? "") : "";
+  const sheetVisible = Boolean(decision && approvalState[decisionFlags[decision]]);
+
   return (
     <View style={styles.bar}>
       {approvalState.mode === "require_diff" && (
-        <Text style={styles.body}>Open diff to unlock Approve. Review each bound artifact.</Text>
+        <Text {...dynamicTypeProps("callout")} style={styles.body}>
+          Open diff to unlock Approve. Review each bound artifact.
+        </Text>
       )}
       {approvalState.mode === "not_eligible" && !refusal && (
-        <Text accessibilityLiveRegion="polite" style={styles.body}>
+        <Text {...dynamicTypeProps("callout")} accessibilityLiveRegion="polite" style={styles.body}>
           {approvalState.reason}
         </Text>
       )}
       {refusal && (
-        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+        <Text
+          {...dynamicTypeProps("callout")}
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={styles.error}
+        >
           {refusalText(refusal)}
         </Text>
       )}
       {decisionsAllowed && (
         <View style={styles.actions}>
           {(approvalState.canApprove || approvalState.mode === "require_diff") && (
-            <DecisionButton
+            <Button
               label="Approve"
-              primary
+              variant="primary"
               disabled={!approvalState.canApprove || submitting}
               onPress={() => {
                 if (requiresApprovalComment) openComment("approve");
                 else void submit("approve");
               }}
+              style={styles.actionButton}
             />
           )}
           {approvalState.canRequestChanges && (
-            <DecisionButton
+            <Button
               label="Request changes"
+              variant="secondary"
               disabled={submitting}
               onPress={() => openComment("request_changes")}
+              style={styles.actionButton}
             />
           )}
           {approvalState.canReject && (
-            <DecisionButton
+            <Button
               label="Reject"
+              variant="destructive"
               disabled={submitting}
               onPress={() => openComment("reject")}
+              style={styles.actionButton}
             />
           )}
         </View>
@@ -170,91 +201,51 @@ export function ApprovalBar({
       {submitting && (
         <ActivityIndicator color={colors.accent} accessibilityLabel="Submitting decision" />
       )}
-      {decision && approvalState[decisionFlags[decision]] && (
-        <Modal
-          animationType="fade"
-          transparent
-          onRequestClose={() => {
-            if (!submitting) closeComment();
-          }}
+      {decision ? (
+        <NativeSheet
+          visible={sheetVisible}
+          title={labels[decision]}
+          subtitle="A written reason is recorded with your decision."
+          closeLabel="Cancel"
+          dismissDisabled={submitting}
+          onClose={closeComment}
         >
-          <KeyboardAvoidingView
-            style={styles.overlay}
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-          >
-            <View accessibilityViewIsModal style={styles.modal}>
-              <Text accessibilityRole="header" style={styles.heading}>
-                {labels[decision]}
-              </Text>
-              <Text style={styles.body}>Comment required</Text>
-              <TextInput
-                accessibilityLabel="Decision comment"
-                placeholder="Explain your decision"
-                placeholderTextColor={colors.muted}
-                multiline
-                autoFocus
-                editable={!submitting}
-                value={comment}
-                onChangeText={(value) => setDraft(decision, value)}
-                style={styles.input}
-              />
-              {refusal && (
-                <Text
-                  accessibilityRole="alert"
-                  accessibilityLiveRegion="polite"
-                  style={styles.error}
-                >
-                  {refusalText(refusal)}
-                </Text>
-              )}
-              <View style={styles.actions}>
-                <DecisionButton label="Cancel" disabled={submitting} onPress={closeComment} />
-                <DecisionButton
-                  label={submitting ? "Sending…" : labels[decision]}
-                  primary
-                  disabled={submitting || !comment.trim()}
-                  onPress={() => {
-                    void submit(decision, comment).then((result) => {
-                      if (result.ok) closeComment();
-                    });
-                  }}
-                />
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        </Modal>
-      )}
+          <TextInput
+            accessibilityLabel="Decision comment"
+            placeholder="Explain your decision"
+            placeholderTextColor={colors.placeholder}
+            multiline
+            autoFocus
+            editable={!submitting}
+            value={comment}
+            onChangeText={(value) => setDraft(decision, value)}
+            style={styles.input}
+          />
+          {refusal && (
+            <Text
+              {...dynamicTypeProps("callout")}
+              accessibilityRole="alert"
+              accessibilityLiveRegion="polite"
+              style={styles.error}
+            >
+              {refusalText(refusal)}
+            </Text>
+          )}
+          <Button
+            label={submitting ? "Sending…" : labels[decision]}
+            variant={decision === "reject" ? "destructive" : "primary"}
+            loading={submitting}
+            disabled={submitting || !comment.trim()}
+            fullWidth
+            onPress={() => {
+              void submit(decision, comment).then((result) => {
+                if (result.ok) closeComment();
+              });
+            }}
+          />
+        </NativeSheet>
+      ) : null}
     </View>
-  );
-}
-
-function DecisionButton({
-  label,
-  onPress,
-  disabled = false,
-  primary = false,
-}: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  primary?: boolean;
-}) {
-  const { styles } = useMobileStyles(reviewStyles);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.button,
-        primary && styles.primary,
-        disabled && styles.disabled,
-        pressed && styles.pressed,
-      ]}
-    >
-      <Text style={primary ? styles.primaryText : styles.buttonText}>{label}</Text>
-    </Pressable>
   );
 }
 
@@ -264,53 +255,27 @@ const reviewStyles = createMobileStyles((colors) =>
       backgroundColor: colors.surface,
       borderTopWidth: 1,
       borderColor: colors.border,
-      padding: 12,
-      gap: 8,
+      padding: spacing[12],
+      gap: spacing[8],
     },
-    stale: { backgroundColor: colors.warningSurface, borderColor: colors.warning },
-    body: { color: colors.muted, fontSize: 14, lineHeight: 19 },
-    warning: { color: colors.warning, fontWeight: "700", fontSize: 15 },
-    error: { color: colors.danger, fontSize: 14, lineHeight: 19 },
-    actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-    button: {
-      minHeight: 44,
-      justifyContent: "center",
-      alignItems: "center",
-      borderRadius: 8,
-      backgroundColor: colors.accentSurface,
-      paddingHorizontal: 14,
-      paddingVertical: 10,
+    stale: {
+      backgroundColor: colors.status.stale.bg,
+      borderColor: colors.status.stale.fg,
     },
-    primary: { backgroundColor: colors.accent },
-    primaryText: { color: colors.onAccent, fontWeight: "700", textAlign: "center" },
-    buttonText: { color: colors.accent, fontWeight: "700", textAlign: "center" },
-    disabled: { opacity: 0.62 },
-    pressed: { opacity: 0.78 },
-    overlay: {
-      flex: 1,
-      alignItems: "center",
-      justifyContent: "center",
-      padding: 20,
-      backgroundColor: colors.scrim,
-    },
-    modal: {
-      width: "100%",
-      maxWidth: 480,
-      gap: 12,
-      padding: 18,
-      borderRadius: 14,
-      backgroundColor: colors.surface,
-    },
-    heading: { color: colors.text, fontSize: 20, fontWeight: "700" },
+    body: { ...typography.callout, color: colors.muted },
+    warning: { ...typography.subheading, color: colors.status.stale.fg },
+    error: { ...typography.callout, color: colors.status.fail.fg },
+    actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing[8] },
+    actionButton: { flexGrow: 1 },
     input: {
-      minHeight: 110,
-      color: colors.text,
-      backgroundColor: colors.background,
+      ...typography.body,
+      minHeight: 120,
+      color: colors.ink,
+      backgroundColor: colors.sunken,
       borderColor: colors.border,
       borderWidth: 1,
-      borderRadius: 8,
-      padding: 12,
-      fontSize: 16,
+      borderRadius: radii.mobile.lg,
+      padding: spacing[12],
       textAlignVertical: "top",
     },
   }),

@@ -1,21 +1,39 @@
+import type { RiskTier, RunStatus } from "@agentrail/contracts";
+import type { SemanticStatusKey } from "@agentrail/design-tokens";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import {
-  ActivityIndicator,
-  AppState,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, AppState, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { createMobileStyles, useMobileStyles } from "../ui/theme.ts";
+import { Button, Card, StatusPill } from "../ui/components/index.ts";
+import {
+  createMobileStyles,
+  dynamicTypeProps,
+  spacing,
+  tabularNums,
+  typography,
+  useMobileStyles,
+} from "../ui/theme.ts";
 import { ApprovalBar } from "./ApprovalBar.tsx";
 import type { MobileReviewRuntime } from "./context.tsx";
 import { createRunReviewController, type ReviewDecision } from "./controller.ts";
 import { DiffViewer } from "./DiffViewer.tsx";
 import { GateEvidenceList } from "./GateEvidenceList.tsx";
+
+function runStatusKey(status: RunStatus): SemanticStatusKey {
+  if (status === "running" || status === "verifying" || status === "queued") return "running";
+  if (status === "awaiting_approval" || status === "awaiting_input") return "waiting";
+  if (status === "blocked") return "blocked";
+  if (status === "succeeded") return "pass";
+  if (status === "failed" || status === "rejected" || status === "rolled_back") return "fail";
+  return "neutral";
+}
+
+function riskStatusKey(risk?: RiskTier): SemanticStatusKey {
+  if (risk === "low") return "pass";
+  if (risk === "medium") return "waiting";
+  if (risk === "high") return "fail";
+  return "blocked";
+}
 
 export function RunReviewScreen({
   runId,
@@ -100,104 +118,155 @@ export function RunReviewScreen({
           <ActivityIndicator color={colors.accent} accessibilityLabel="Loading run review" />
         )}
         {state.loadError && (
-          <View style={styles.statusCard}>
+          <Card>
             <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
               {state.loadError.message}
             </Text>
-            <Pressable
-              accessibilityRole="button"
-              style={styles.retry}
+            <Button
+              label="Retry review"
+              icon="refresh"
+              variant="secondary"
               disabled={state.submitting}
               onPress={() => {
                 void controller.reload();
               }}
-            >
-              <Text style={styles.link}>Retry review</Text>
-            </Pressable>
-          </View>
+            />
+          </Card>
         )}
         {run && (
           <>
             <View style={styles.section}>
               <View style={styles.badges}>
-                <Text style={styles.statusBadge}>{run.status.replaceAll("_", " ")}</Text>
-                <Text
-                  style={[
-                    styles.riskBadge,
-                    risk === "low" ? styles.low : risk === "medium" ? styles.medium : styles.high,
-                  ]}
-                >
-                  {risk ? `${risk} risk` : "Unclassified risk"}
-                </Text>
+                <StatusPill
+                  status={runStatusKey(run.status)}
+                  label={run.status.replaceAll("_", " ")}
+                />
+                <StatusPill
+                  status={riskStatusKey(risk)}
+                  label={risk ? `${risk} risk` : "Unclassified risk"}
+                />
               </View>
-              <Text accessibilityRole="header" style={styles.title}>
+              <Text {...dynamicTypeProps("title")} accessibilityRole="header" style={styles.title}>
                 {run.workItem.title}
               </Text>
+              <Text {...dynamicTypeProps("monoSmall")} style={[styles.runId, tabularNums]}>
+                {run.id} · {run.workflow.name}
+              </Text>
               {detail.workItem?.body && (
-                <Text selectable style={styles.body}>
+                <Text {...dynamicTypeProps("body")} selectable style={styles.body}>
                   {detail.workItem.body}
                 </Text>
               )}
-              {run.detail && <Text style={styles.body}>{run.detail}</Text>}
+              {run.detail && (
+                <Text {...dynamicTypeProps("callout")} style={styles.body}>
+                  {run.detail}
+                </Text>
+              )}
             </View>
 
             {(approval || run.approvals) && (
-              <View style={styles.statusCard}>
-                <Text accessibilityRole="header" style={styles.sectionHeading}>
-                  Approval
-                </Text>
-                {approval && (
-                  <Text style={styles.body}>{approval.status.replaceAll("_", " ")}</Text>
-                )}
+              <Card>
+                <View style={styles.cardHeader}>
+                  <Text
+                    {...dynamicTypeProps("heading")}
+                    accessibilityRole="header"
+                    style={styles.sectionHeading}
+                  >
+                    Approval
+                  </Text>
+                  {approval && (
+                    <StatusPill
+                      status={
+                        approval.status === "satisfied"
+                          ? "pass"
+                          : approval.status === "open"
+                            ? "waiting"
+                            : approval.status === "invalidated"
+                              ? "stale"
+                              : "fail"
+                      }
+                      label={approval.status.replaceAll("_", " ")}
+                      compact
+                    />
+                  )}
+                </View>
                 {approval?.quorum.length
                   ? approval.quorum.map((group) => (
-                      <Text key={group.group} style={styles.body}>
+                      <Text
+                        key={group.group}
+                        {...dynamicTypeProps("callout")}
+                        style={[styles.body, tabularNums]}
+                      >
                         {group.group} · {group.approvals}/{group.required} approvals
                       </Text>
                     ))
                   : run.approvals && (
-                      <Text style={styles.body}>
+                      <Text {...dynamicTypeProps("callout")} style={[styles.body, tabularNums]}>
                         {run.approvals.received}/{run.approvals.required} approvals
                       </Text>
                     )}
-              </View>
+              </Card>
             )}
 
             {run.stages.length > 0 && (
               <View style={styles.section}>
-                <Text accessibilityRole="header" style={styles.sectionHeading}>
+                <Text
+                  {...dynamicTypeProps("heading")}
+                  accessibilityRole="header"
+                  style={styles.sectionHeading}
+                >
                   Stage timeline
                 </Text>
-                <View style={styles.timeline}>
-                  {run.stages.map((stage) => (
-                    <View key={stage.id} style={styles.stage}>
-                      <View
-                        style={[
-                          styles.dot,
-                          stage.state === "failed" && styles.failedDot,
-                          stage.state === "done" && styles.doneDot,
-                        ]}
-                      />
-                      <View style={styles.stageInfo}>
-                        <Text style={styles.stageName}>{stage.id}</Text>
-                        {stage.note && <Text style={styles.body}>{stage.note}</Text>}
+                <Card>
+                  <View style={styles.timeline}>
+                    {run.stages.map((stage) => (
+                      <View key={stage.id} style={styles.stage}>
+                        <View
+                          style={[
+                            styles.dot,
+                            stage.state === "failed" && styles.failedDot,
+                            stage.state === "done" && styles.doneDot,
+                            stage.state === "running" && styles.runningDot,
+                            stage.state === "waiting" && styles.waitingDot,
+                          ]}
+                        />
+                        <View style={styles.stageInfo}>
+                          <Text {...dynamicTypeProps("subheading")} style={styles.stageName}>
+                            {stage.id}
+                          </Text>
+                          {stage.note && (
+                            <Text {...dynamicTypeProps("caption")} style={styles.body}>
+                              {stage.note}
+                            </Text>
+                          )}
+                        </View>
+                        <Text {...dynamicTypeProps("caption")} style={styles.stageState}>
+                          {stage.state}
+                        </Text>
                       </View>
-                      <Text style={styles.stageState}>{stage.state}</Text>
-                    </View>
-                  ))}
-                </View>
+                    ))}
+                  </View>
+                </Card>
               </View>
             )}
 
             {previewsAvailable && (
               <View key={state.revision} style={styles.section}>
-                <Text accessibilityRole="header" style={styles.sectionHeading}>
+                <Text
+                  {...dynamicTypeProps("heading")}
+                  accessibilityRole="header"
+                  style={styles.sectionHeading}
+                >
                   Verification gates
                 </Text>
                 <GateEvidenceList gates={gates} loadLog={controller.loadGateLog} />
                 {state.artifacts.length > 0 && (
                   <>
-                    <Text accessibilityRole="header" style={styles.sectionHeading}>
+                    <Text
+                      {...dynamicTypeProps("heading")}
+                      accessibilityRole="header"
+                      style={[styles.sectionHeading, { marginTop: spacing[8] }]}
+                    >
                       Review artifacts
                     </Text>
                     {state.artifacts.map(({ name, hash, type }) => (
@@ -240,65 +309,49 @@ export function RunReviewScreen({
 
 const reviewStyles = createMobileStyles((colors) =>
   StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
-    content: { padding: 16, gap: 20 },
-    section: { gap: 10 },
-    statusCard: {
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      borderColor: colors.border,
-      borderWidth: 1,
-      padding: 12,
-      gap: 6,
+    screen: { flex: 1, backgroundColor: colors.canvas },
+    content: {
+      padding: spacing[16],
+      gap: spacing[20],
+      width: "100%",
+      maxWidth: 720,
+      alignSelf: "center",
     },
-    title: { color: colors.text, fontSize: 24, fontWeight: "700" },
-    sectionHeading: { color: colors.text, fontSize: 18, fontWeight: "700" },
-    body: { color: colors.muted, fontSize: 15, lineHeight: 22 },
-    badges: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-    statusBadge: {
-      color: colors.text,
-      backgroundColor: colors.accentSurface,
-      borderRadius: 6,
-      overflow: "hidden",
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      textTransform: "capitalize",
-      fontWeight: "700",
+    section: { gap: spacing[12] },
+    cardHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: spacing[8],
     },
-    riskBadge: {
-      borderRadius: 6,
-      overflow: "hidden",
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      textTransform: "capitalize",
-      fontWeight: "700",
-    },
-    low: { color: colors.success, backgroundColor: colors.successSurface },
-    medium: { color: colors.warning, backgroundColor: colors.warningSurface },
-    high: { color: colors.danger, backgroundColor: colors.dangerSurface },
+    title: { ...typography.title, color: colors.ink },
+    runId: { ...typography.monoSmall, color: colors.muted },
+    sectionHeading: { ...typography.heading, color: colors.ink },
+    body: { ...typography.callout, color: colors.muted },
+    badges: { flexDirection: "row", flexWrap: "wrap", gap: spacing[8] },
     timeline: {
       borderLeftColor: colors.border,
       borderLeftWidth: 2,
       marginLeft: 5,
       paddingLeft: 14,
-      gap: 12,
+      gap: spacing[12],
     },
-    stage: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+    stage: { flexDirection: "row", alignItems: "flex-start", gap: spacing[8] },
     dot: {
       width: 8,
       height: 8,
       borderRadius: 4,
-      backgroundColor: colors.muted,
+      backgroundColor: colors.status.neutral.fill,
       marginTop: 6,
       marginLeft: -19,
     },
-    doneDot: { backgroundColor: colors.success },
-    failedDot: { backgroundColor: colors.danger },
-    stageInfo: { flex: 1 },
-    stageName: { fontWeight: "600", color: colors.text, fontSize: 15 },
-    stageState: { color: colors.muted, textTransform: "capitalize" },
-    retry: { minHeight: 44, alignSelf: "flex-start", justifyContent: "center" },
-    error: { color: colors.danger, fontSize: 15 },
-    link: { color: colors.accent, fontWeight: "700" },
+    doneDot: { backgroundColor: colors.status.pass.fill },
+    failedDot: { backgroundColor: colors.status.fail.fill },
+    runningDot: { backgroundColor: colors.status.running.fill },
+    waitingDot: { backgroundColor: colors.status.waiting.fill },
+    stageInfo: { flex: 1, gap: 2 },
+    stageName: { ...typography.subheading, color: colors.ink },
+    stageState: { ...typography.caption, color: colors.muted, textTransform: "capitalize" },
+    error: { ...typography.callout, color: colors.status.fail.fg },
   }),
 );
