@@ -226,6 +226,60 @@ async function triageHarness(turns?: FakeTurn[]) {
 }
 
 describe("triage", () => {
+  for (const harness of ["opencode", "pi"] as const) {
+    for (const [vendor, id, route] of [
+      ["openai", "qwen2.5-coder:7b", "openai/v1"],
+      ["anthropic", "claude-sonnet-5-5", "anthropic"],
+    ] as const) {
+      test(`routes ${harness} through the selected ${vendor} proxy`, async () => {
+        const model = `${vendor}/${id}`;
+        const triage = await hostFile("triage.json", JSON.stringify(TRIAGE));
+        const fake = await fakeHarness({
+          dir,
+          harness,
+          sessionId:
+            harness === "pi"
+              ? "019a8f12-3b4c-7d5e-8f90-1a2b3c4d5e6f"
+              : "ses_494719016ffe85dkDMj0FPRbHK",
+          recordEnv: [
+            "OPENAI_BASE_URL",
+            "ANTHROPIC_BASE_URL",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "OPENCODE_CONFIG_CONTENT",
+          ],
+          turns: [
+            {
+              prompt: HEADINGS.workItem,
+              stdout: `${harness}/simple.jsonl`,
+              run: writeOutput(triage, "triage.json"),
+            },
+          ],
+        });
+        const executor = createAgentStageExecutor(
+          deps(fake.factory, { harnesses: { [harness]: fake.factory } }),
+        );
+        kind(await executor.run(triageRequest({ harness, model }), hooks()), "submitted");
+        const [turn] = await fake.recorded();
+        if (!turn) throw new Error("no turn recorded");
+        const url = `${MODEL_PROXY}/${route}`;
+        expect(turn.env[`${vendor.toUpperCase()}_BASE_URL`]).toBe(url);
+        expect(turn.env[`${vendor.toUpperCase()}_API_KEY`]).toBe(MODEL_PROXY_PLACEHOLDER_KEY);
+        expect(
+          turn.env[vendor === "openai" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"],
+        ).toBeUndefined();
+        expect(turn.args[turn.args.indexOf("--model") + 1]).toBe(harness === "pi" ? id : model);
+        if (harness === "pi") {
+          expect(turn.args[turn.args.indexOf("--provider") + 1]).toBe(vendor);
+        } else {
+          expect(JSON.parse(turn.env.OPENCODE_CONFIG_CONTENT ?? "{}").provider).toEqual({
+            [vendor]: { options: { baseURL: url } },
+          });
+        }
+      });
+    }
+  }
+
   test("returns valid triage JSON, stores it and the transcript, and leaves nothing behind", async () => {
     const fake = await triageHarness();
     const h = hooks();

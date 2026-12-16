@@ -9,6 +9,8 @@ import {
   claudeCodeProtocol,
   codexProtocol,
   createExecDriver,
+  opencodeProtocol,
+  piProtocol,
   sandboxProcessRunner,
 } from "@agentrail/harness";
 import { FAKE_HARNESS_PATH, FIXTURES_DIR } from "@agentrail/harness/testkit/support";
@@ -182,15 +184,22 @@ export type FakeTurn = {
   run?: string;
 };
 
+const protocols = {
+  "claude-code": claudeCodeProtocol,
+  codex: codexProtocol,
+  opencode: opencodeProtocol,
+  pi: piProtocol,
+};
+
 /**
  * The fake harness (packages/harness testkit) as the attempt's harness: it
- * replays recorded Claude Code or Codex stdout, picking turns by prompt marker,
+ * replays fixture stdout, picking turns by prompt marker,
  * and runs each turn's script as the agent's side effects. It records the
  * argv, prompt and chosen env of every turn to `record`.
  */
 export async function fakeHarness(options: {
   dir: string;
-  harness?: "claude-code" | "codex";
+  harness?: keyof typeof protocols;
   sessionId: string;
   turns: FakeTurn[];
   knobs?: Record<string, string>;
@@ -216,7 +225,7 @@ export async function fakeHarness(options: {
   const factory: HarnessFactory = async ({ sandbox, root }) => ({
     ok: true,
     value: createExecDriver({
-      protocol: harness === "claude-code" ? claudeCodeProtocol() : codexProtocol(),
+      protocol: protocols[harness](),
       runner: sandboxProcessRunner(sandbox, { root }),
       command: { path: process.execPath, prefixArgs: [FAKE_HARNESS_PATH] },
       extraEnv: {

@@ -69,6 +69,43 @@ const ask = (proxy: ModelProxy, token: string, model: string) =>
     body: JSON.stringify({ model: model.split("/")[1], max_tokens: 10, messages: [] }),
   });
 
+describe("model grants follow the harness's provider route", () => {
+  for (const harness of ["opencode", "pi"]) {
+    it(`grants ${harness} the selected model even when the pinned default uses another provider`, async () => {
+      const workflow = await workflowOf({});
+      const stage = workflow.definition.spec.stages[0];
+      if (stage?.kind !== "agent") throw new Error("expected an agent stage");
+      stage.harness = harness;
+      expect(workflowModels(workflow)).toEqual(["anthropic/claude-sonnet-5-5"]);
+      const openai = "openai/qwen2.5-coder:7b";
+      const pinned = { ...workflow, harnessModels: { [harness]: PINNED } };
+      for (const model of [openai, "anthropic/claude-sonnet-5-5", "openai/*"]) {
+        stage.model = model;
+        expect(workflowModels(pinned)).toEqual([model]);
+      }
+      stage.model = openai;
+      const denied = workflowModelGrant({
+        ...pinned,
+        policy: { allow: { providers: ["anthropic"] } },
+      });
+      expect(denied.models).toEqual([]);
+      expect(denied.refused[0]).toContain(openai);
+    });
+  }
+
+  it("does not grant a fixed-provider harness a model on the other route", async () => {
+    const workflow = await workflowOf({});
+    const stage = workflow.definition.spec.stages[0];
+    if (stage?.kind !== "agent") throw new Error("expected an agent stage");
+    stage.harness = "claude-code";
+    stage.model = "openai/qwen2.5-coder:7b";
+    expect(workflowModels(workflow)).toEqual([]);
+    stage.harness = "codex";
+    stage.model = "anthropic/claude-sonnet-5-5";
+    expect(workflowModels(workflow)).toEqual([]);
+  });
+});
+
 describe("a lease's model token under a pinned model policy", () => {
   it("is scoped to the model its request carries when the pin differs from the installed default", async () => {
     expect(PINNED).not.toBe(INSTALLED);

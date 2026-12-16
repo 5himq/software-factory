@@ -32,7 +32,7 @@ import { minDefined } from "./executor-harness.ts";
 import { leasedExecutor, requestProgress } from "./executor-lease.ts";
 import type { AgentStageDeps } from "./executor-types.ts";
 import { checkout, type Git, gitIn, REPO_DIR, SIGN_OFF_HOOK } from "./git.ts";
-import { defaultHarnessModel } from "./harnesses.ts";
+import { defaultHarnessModel, harnessModelProvider } from "./harnesses.ts";
 import { permissionPolicy } from "./permissions.ts";
 import type { SandboxEntry } from "./sandbox-spec.ts";
 import { redactDeep } from "./secrets.ts";
@@ -52,9 +52,11 @@ export function harnessModel(selector: string | undefined): string | undefined {
 }
 
 /** Where a harness's model API lives on the model proxy (packages/model-proxy routes). */
-export function modelBaseUrl(harness: HarnessKind, proxyUrl: string): string {
+export function modelBaseUrl(harness: HarnessKind, proxyUrl: string, selector?: string): string {
   const base = proxyUrl.replace(/(^|[^/])\/+$/, "$1");
-  return harness === "codex" ? `${base}/openai/v1` : `${base}/anthropic`;
+  return harnessModelProvider(harness, selector) === "openai"
+    ? `${base}/openai/v1`
+    : `${base}/anthropic`;
 }
 
 export function createAgentStageExecutor(deps: AgentStageDeps): AgentStageExecutor {
@@ -231,7 +233,8 @@ class ExecutorAttempt extends Attempt {
       );
     }
     const maxTurns = minDefined(request.limits.maxTurns, request.agent.meta.max_turns);
-    const model = harnessModel(request.model ?? defaultHarnessModel(request.harness));
+    const selector = request.model ?? defaultHarnessModel(request.harness);
+    const model = harnessModel(selector);
     const limits: NonNullable<SessionSpec["limits"]> = {
       ...(maxTurns !== undefined ? { maxTurns } : {}),
       ...(request.limits.maxCostUsd !== undefined
@@ -245,7 +248,7 @@ class ExecutorAttempt extends Attempt {
       cwd: `${this.root}/${REPO_DIR}`,
       env,
       ...(model ? { model } : {}),
-      modelProxy: { baseUrl: modelBaseUrl(kind, modelProxyUrl) },
+      modelProxy: { baseUrl: modelBaseUrl(kind, modelProxyUrl, selector) },
       permissions: permissionPolicy(request.agent.meta, request.permissions),
       isolation: layout.isolation,
       limits,

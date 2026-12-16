@@ -159,6 +159,19 @@ describe("OpenCode invocation", () => {
 });
 
 describe("Pi invocation", () => {
+  it("takes the provider from the route even when the proxy host is named openai", () => {
+    const inv = piProtocol().invocation({
+      spec: {
+        ...base,
+        model: "claude-sonnet-5-5",
+        modelProxy: { baseUrl: "http://openai/anthropic" },
+      },
+      prompt: "p",
+    });
+    expect(inv.args[inv.args.indexOf("--provider") + 1]).toBe("anthropic");
+    expect(inv.env.ANTHROPIC_BASE_URL).toBe("http://openai/anthropic");
+  });
+
   it("limits the shipped triage policy to unrestricted read tools", async () => {
     const triage = await loadAgent(defaultAgentsFactoryDir(), "triage");
     if (!triage.ok) throw Error(triage.error.message);
@@ -202,6 +215,8 @@ describe("Pi invocation", () => {
       "-p",
       "--no-extensions",
       "--no-skills",
+      "--provider",
+      "anthropic",
       "--model",
       "claude-sonnet-5-5",
       "--thinking",

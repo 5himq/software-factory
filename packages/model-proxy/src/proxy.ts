@@ -6,7 +6,7 @@ import { extractUsage, SseUsageTracker, totalTokens, ZERO_USAGE } from "./usage.
 type WebBody = NonNullable<ConstructorParameters<typeof Response>[0]>;
 
 export interface Upstream {
-  /** For example `https://api.anthropic.com`. No trailing path. */
+  /** For example `https://api.anthropic.com` or `http://127.0.0.1:11434/v1`. */
   baseUrl: string;
   /** The real key. It lives only in the proxy's memory. */
   apiKey: string;
@@ -405,9 +405,14 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
       record({ ...base, model, status, outcome, streamed, ...charge });
     };
 
-    const target = `${upstream.baseUrl.replace(/(^|[^/])\/+$/, "$1")}${subPath}${url.search}`;
     let res: Response;
     try {
+      const target = new URL(upstream.baseUrl);
+      // Keep a gateway prefix, but let the allowed request path supply the API version.
+      let prefix = target.pathname.replace(/(^|[^/])\/+$/, "$1");
+      if (subPath.startsWith("/v1/")) prefix = prefix.replace(/\/v1$/, "");
+      target.pathname = prefix + subPath;
+      target.search = url.search;
       // Never follow redirects: a redirect would carry the real key to whatever host it names.
       const init: RequestInit = {
         method: req.method,
@@ -416,7 +421,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
         redirect: "manual",
       };
       if (bodyBytes) init.body = bodyBytes as unknown as WebBody;
-      res = await doFetch(target, init);
+      res = await doFetch(target.href, init);
     } catch {
       finish(502, "upstream_error", false, undefined, false);
       return jsonError(502, "api_error", "upstream unreachable");

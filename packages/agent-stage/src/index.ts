@@ -29,6 +29,7 @@ export {
   defaultHarnessModel,
   execHarness,
   gatewayMcpServers,
+  harnessModelProvider,
 } from "./harnesses.ts";
 export { gitChangeHash, questionIdFor } from "./hash.ts";
 export {

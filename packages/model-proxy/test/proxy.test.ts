@@ -6,6 +6,7 @@ import {
   RunRegistry,
   serveProxy,
   type UsageRecord,
+  upstreamsFromEnv,
 } from "../src/index.ts";
 import { type FakeUpstream, sse, startFakeUpstream } from "./fake-upstream.ts";
 
@@ -64,6 +65,33 @@ function messages(
     body: JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 100, messages: [], ...body }),
   });
 }
+
+describe("OpenAI upstream URLs", () => {
+  for (const suffix of ["", "/v1", "/v1/", "/gateway/v1/"]) {
+    it(`forwards chat completions with one version segment for a base ending in '${suffix}'`, async () => {
+      const token = await registry.issue(grant({ models: ["openai/qwen2.5-coder:7b"] }));
+      const handle = createModelProxy({
+        registry,
+        upstreams: upstreamsFromEnv({
+          OPENAI_API_KEY: REAL_OPENAI_KEY,
+          OPENAI_UPSTREAM_URL: upstream.url + suffix,
+        }),
+      });
+      const path = "/v1/chat/completions?trace=1";
+      const response = await handle(
+        new Request(`${proxy.url}/openai${path}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+          body: JSON.stringify({ model: "qwen2.5-coder:7b", max_tokens: 10, messages: [] }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(upstream.requests[0]?.url).toBe(
+        suffix.startsWith("/gateway") ? `/gateway${path}` : path,
+      );
+    });
+  }
+});
 
 describe("credential swap", () => {
   it("sends the real Anthropic key upstream and never the run token", async () => {

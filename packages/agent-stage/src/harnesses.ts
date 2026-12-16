@@ -61,11 +61,21 @@ export function resumableHarness(factory: HarnessFactory): HarnessFactory {
 
 /** Factory defaults used both for the harness command and the run's model grant. */
 export function defaultHarnessModel(harness: string): string | undefined {
-  if (harness === "claude-code") return "anthropic/claude-sonnet-5-5";
+  if (harness === "claude-code" || harness === "opencode" || harness === "pi")
+    return "anthropic/claude-sonnet-5-5";
   if (harness === "codex") return "openai/gpt-6.2";
-  if (harness === "opencode") return "anthropic/claude-sonnet-5-5";
-  if (harness === "pi") return "anthropic/claude-sonnet-5-5";
   return undefined;
+}
+
+/** OpenCode and Pi choose a provider per selector. Claude Code and Codex have fixed routes. */
+export function harnessModelProvider(
+  harness: string,
+  selector?: string,
+): "anthropic" | "openai" | undefined {
+  const selectable = harness === "opencode" || harness === "pi";
+  const model = selectable && selector?.includes("/") ? selector : defaultHarnessModel(harness);
+  const vendor = model?.split("/")[0];
+  return vendor === "anthropic" || vendor === "openai" ? vendor : undefined;
 }
 
 /** agentgateway multiplexes all granted targets through one streamable HTTP endpoint. */
