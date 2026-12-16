@@ -170,12 +170,19 @@ export function mergeReviewCheck(
         ? [{ id: review.id, actor: mapped.decision.actor }]
         : [];
     });
+    // As in the poller, an older vote without a review ID cannot be distinguished from
+    // a dismissal on this head. Let the bridge record any replacement in a fresh round.
+    const dismissedOnHead = reviews.value.some(
+      (r) =>
+        r.state.toUpperCase() === "DISMISSED" &&
+        r.commit_id?.toLowerCase() === change.git.headSha.toLowerCase(),
+    );
     const decisions = approval.decisions.filter(
       (vote) =>
         vote.channel !== "github_review" ||
         live.some(
           ({ id, actor }) =>
-            (vote.githubReviewId === undefined || vote.githubReviewId === id) &&
+            (vote.githubReviewId === undefined ? !dismissedOnHead : vote.githubReviewId === id) &&
             samePrincipal(actor, vote.actor),
         ),
     );

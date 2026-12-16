@@ -334,3 +334,37 @@ it("refuses to enqueue and retries when the last review page is unavailable", as
   });
   expect(writes).toEqual([]);
 });
+
+it("cannot substitute an unrecorded reapproval for a dismissed legacy vote", async () => {
+  const { submit, approval, first, reviews, writes } = await satisfiedMerge();
+  const vote = approval.decisions.find((d) => d.githubReviewId === first.id);
+  if (!vote) throw Error("missing vote");
+  delete vote.githubReviewId;
+  reviews.push({ ...first, id: 3 });
+  first.state = "DISMISSED";
+  expect(await submit()).toMatchObject({ ok: false, error: { code: "review_quorum_lost" } });
+  expect(writes).toEqual([]);
+});
+
+for (const state of ["CHANGES_REQUESTED", "COMMENTED"]) {
+  it(`follows the normal stage order after ${state} sends a reopened review back to the agent`, async () => {
+    const { t, id, first, reviews, bridge } = await waitingForQuorum();
+    const merge = t.effectors.find((e) => e.name === "github.merge_pull_request");
+    if (!merge) throw Error("missing merge");
+    merge.apply = async () => ({
+      ok: false,
+      retryable: false,
+      error: { code: "review_quorum_lost", message: "The approval was dismissed." },
+    });
+    expect((await t.decide(id, "approve", second)).ok).toBe(true);
+    await t.drain();
+    expect((await t.view(id)).approvalRecheck?.effectStage).toBe("merge");
+    first.state = "DISMISSED";
+    reviews.push({ ...first, id: 3, state, body: "Please handle empty input." });
+    expect(await bridge.poll()).toBe(1);
+    const view = await t.view(id);
+    expect(view.current.kind).toBe("agent");
+    expect(view.approvalRecheck).toBeUndefined();
+    expect((await t.checkLog()).matches).toBe(true);
+  });
+}

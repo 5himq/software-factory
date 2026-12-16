@@ -1069,6 +1069,9 @@ export function reduceRun(
         (p.cause === "changes_requested" || p.cause === "guidance") &&
         s.current.kind === "approval"
       ) {
+        // Resuming the refused effect directly is only valid for an unchanged reapproval.
+        // A new implementation must run every intervening stage again.
+        if (s.approvalRecheck?.approvalStage === s.current.stage.id) delete s.approvalRecheck;
         const approval = s.approvals[s.current.approvalId ?? ""];
         if (approval?.bindsTo.some((b) => s.artifacts[b.name]?.type === "git/change")) {
           const remarks = [
