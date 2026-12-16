@@ -55,8 +55,11 @@ by the `vendor/` prefix.
 ## Environment variables and the model proxy
 
 Real provider keys live only in the **model proxy** process that `factory up --agents`
-starts on the coordinator. Agent sandboxes never see them; each run gets a scoped
-proxy token instead. The proxy reads exactly four variables
+starts on the coordinator. Agent sandboxes never see them — nor the run's scoped
+`sfrun_` proxy token: the harness inside the sandbox only ever sends the placeholder
+key `factory-proxy-placeholder` (`MODEL_PROXY_PLACEHOLDER_KEY`), and the egress lane
+swaps it for the run's `sfrun_` token outside the box, on the sandbox's behalf. The
+proxy reads exactly four variables
 ([`packages/model-proxy/src/env.ts`](../packages/model-proxy/src/env.ts)):
 
 | Variable | Required | Default | Meaning |
@@ -68,8 +71,10 @@ proxy token instead. The proxy reads exactly four variables
 
 A provider route exists only when its key is set: with no `OPENAI_API_KEY`, OpenAI
 routes are not offered, and vice versa. Inside the sandbox, the harness is pointed at
-the proxy (`ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` plus the run token as its API
-key) — you do not set those yourself.
+the proxy with the placeholder key as its API key — via `ANTHROPIC_BASE_URL` /
+`OPENAI_BASE_URL` for most harnesses, while Codex receives the proxy URL as a config
+override (`-c model_providers.factory.base_url=...`) rather than `OPENAI_BASE_URL`.
+You do not set any of those yourself.
 
 ## Local and hosted OpenAI-compatible servers
 
@@ -105,9 +110,10 @@ credential.
 
 Two independent caps bound a run:
 
-- **Token cap** — always on. Every run keeps a token cap (default 50,000,000
-  tokens), priced model or not. There is no workflow field for it; it is the
-  proxy's per-run grant.
+- **Token cap** — always on. Every run keeps a token cap, priced model or not.
+  Set it with `max_tokens` in workflow/factory `limits` (the `Limits` definition in
+  `schemas/v1beta1/common.schema.json`); when unset, the proxy applies its default
+  per-run grant of 50,000,000 tokens (`DEFAULT_RUN_MAX_TOKENS`).
 - **Dollar cap** — `max_cost_usd` in workflow/factory `limits`. The proxy can
   enforce it only for models it has a price for. Supply prices with
   `factory up --agents --prices <file>`, a JSON table mapping model ids (or
