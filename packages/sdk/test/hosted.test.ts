@@ -263,3 +263,86 @@ it("exchanges an SSO code without cookies and persists both tokens together", as
     expect.objectContaining({ accessToken: auth.accessToken, refreshToken: auth.refreshToken }),
   );
 });
+
+it("never falls back to app credentials when a widget token is supplied", async () => {
+  const getTokens = vi.fn(() => auth);
+  const calls: string[] = [];
+  const client = new HostedMobileClient({
+    baseUrl,
+    getTokens,
+    fetch: async (url, init) => {
+      calls.push(url);
+      expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-token-widget");
+      expect(new Headers(init.headers).get(MOBILE_WORKSPACE_HEADER)).toBe("ws");
+      return new Response(null, { status: 401 });
+    },
+  });
+  expect(
+    await client.getWidgetSnapshot("ws", { widgetToken: "test-token-widget", redacted: true }),
+  ).toMatchObject({ ok: false, error: { status: 401 } });
+  expect(calls).toEqual([baseUrl + routes.widgetSnapshot + "?redacted=1"]);
+  expect(getTokens).toHaveBeenCalledTimes(0);
+});
+
+it("uses the scoped mobile endpoints, validates snapshots and clears tokens only on deletion", async () => {
+  const calls: unknown[] = [];
+  const snapshot = {
+    v: 1,
+    workspaceId: "ws",
+    sourceLabel: "Test",
+    updatedAt: "2026-01-01T00:00:00Z",
+    privacyRedacted: false,
+    counts: { needsApproval: 0, runningSessions: 0, blocked: 0 },
+    approvals: [],
+    sessions: [],
+  };
+  let wrong = true;
+  const { client, clearTokens } = fixture(async (url, init) => {
+    const path = url.slice(baseUrl.length);
+    const headers = new Headers(init.headers);
+    expect(init.credentials).toBe("omit");
+    expect(headers.get("authorization")).toBe("Bearer " + auth.accessToken);
+    calls.push([
+      path,
+      init.method,
+      headers.get(MOBILE_WORKSPACE_HEADER),
+      init.body ? JSON.parse(String(init.body)) : null,
+    ]);
+    if (path === routes.widgetToken)
+      return Response.json({ token: "test-token-widget", expiresAt: auth.expiresAt });
+    if (path.startsWith(routes.widgetSnapshot)) return Response.json(snapshot);
+    if (path === routes.liveActivities) return Response.json({ activityId: "a" });
+    if (path === routes.accountDelete && wrong) return new Response(null, { status: 401 });
+    return new Response(null, { status: 204 });
+  }, auth);
+  const activity = {
+    activityId: "a",
+    workspaceId: "ws",
+    runId: "r_demo",
+    pushToken: "test-token-activity",
+    environment: "sandbox" as const,
+  };
+  expect(await client.requestWidgetToken("ws")).toMatchObject({
+    ok: true,
+    value: { token: "test-token-widget" },
+  });
+  expect(await client.getWidgetSnapshot("ws")).toEqual({ ok: true, value: snapshot });
+  expect((await client.getWidgetSnapshot("ws", { redacted: true })).ok).toBe(false);
+  expect((await client.registerLiveActivity(activity)).ok).toBe(true);
+  expect((await client.unregisterLiveActivity("a")).ok).toBe(true);
+  const input = { confirmEmail: auth.user.email, password: "test-password" };
+  expect((await client.deleteAccount(input)).ok).toBe(false);
+  expect(clearTokens).toHaveBeenCalledTimes(0);
+  wrong = false;
+  expect((await client.deleteAccount(input)).ok).toBe(true);
+  expect(clearTokens).toHaveBeenCalledTimes(1);
+  expect(calls).toEqual([
+    [routes.widgetToken, "POST", "ws", null],
+    [routes.widgetSnapshot, "GET", "ws", null],
+    [routes.widgetSnapshot + "?redacted=1", "GET", "ws", null],
+    [routes.liveActivities, "POST", "ws", activity],
+    [routes.liveActivities + "/a", "DELETE", null, null],
+    [routes.accountDelete, "DELETE", null, input],
+    [routes.accountDelete, "DELETE", null, input],
+  ]);
+});

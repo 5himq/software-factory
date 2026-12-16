@@ -201,3 +201,56 @@ it("finds reports that cite a given run and creates a context record", async () 
     }),
   ).toMatchObject({ ok: true, value: { recordId: "ctx_a" } });
 });
+
+it("maps factory mobile reads and writes and keeps the preview key across retries", async () => {
+  const calls: unknown[] = [];
+  const client = createClient({
+    bearer: "test-token-sdk",
+    workspaceId: "ws",
+    onUnauthorized: async () => true,
+    fetch: async (url, init) => {
+      const headers = new Headers(init.headers);
+      calls.push([new URL(url).pathname, init.method ?? "GET", headers.get("idempotency-key")]);
+      if (init.method === "DELETE") return new Response(null, { status: 204 });
+      if (calls.length === 1) return new Response(null, { status: 401 });
+      return Response.json({});
+    },
+  });
+  const target = {
+    key: "test-key",
+    artifactHash: "sha256:" + "a".repeat(64),
+    headSha: "b".repeat(40),
+  };
+  expect((await client.requestRunPreview("r_demo", target)).ok).toBe(true);
+  expect((await client.stopRunPreview("r_demo", "rv_one")).ok).toBe(true);
+  await client.listResources();
+  await client.listQuickCommands();
+  await client.getBudgets();
+  await client.listFindingsReports();
+  await client.listBenchmarks();
+  await client.getBenchmarkSuite("a/b");
+  await client.pruneResources();
+  await client.createWorkItem({ title: "Test" });
+  await client.estimateWorkItem({ title: "Test" });
+  await client.actOnRun("r_demo", { kind: "cancel" });
+  const preview = routes.runPreviews.replace(":id", "r_demo");
+  expect(calls).toEqual([
+    [preview, "POST", target.key],
+    [preview, "POST", target.key],
+    [preview + "/rv_one", "DELETE", null],
+    ...[
+      routes.resources,
+      routes.quickCommands,
+      routes.budgets,
+      routes.findingsReports,
+      routes.benchmarks,
+      routes.benchmarks + "/a%2Fb",
+    ].map((path) => [path, "GET", null]),
+    ...[
+      routes.resourcesPrune,
+      routes.workItems,
+      routes.estimate,
+      routes.runActions.replace(":id", "r_demo"),
+    ].map((path) => [path, "POST", expect.any(String)]),
+  ]);
+});
