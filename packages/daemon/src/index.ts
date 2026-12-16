@@ -20,6 +20,12 @@ export {
   type RingBuffer,
 } from "./ring-buffer.ts";
 export {
+  createDaemonServer,
+  type DaemonServer,
+  type DaemonServerOptions,
+  type RepoGrant,
+} from "./server.ts";
+export {
   createSessionVault,
   type SessionVault,
   type SessionVaultOptions,
