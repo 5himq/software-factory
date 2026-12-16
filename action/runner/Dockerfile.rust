@@ -1,0 +1,33 @@
+# Starter verifier (gates-only) runner image for Rust repositories.
+# Includes Rust 1.100.1 (cargo, clippy, rustfmt), a C linker, Python 3.13 (required by the verifier
+# process wrapper), and git.
+# Note: this image is for offline verification gates (`factory baseline`, `factory gate run`),
+# not live agent runs (which also need the agent CLI; see `action/runner/Dockerfile.agent`).
+# If your repository has a `rust-toolchain.toml`, use the same version in the FROM line below:
+# rustup can't download another toolchain in the offline sandbox. Crates that link to system
+# libraries (such as OpenSSL) also need their -dev packages added to the apt-get line.
+#
+# Build from your repository root using the image tag written into `.factory/runners/default.yaml`
+# (typically `<repo>-factory-runner:latest`). Add a `.dockerignore` excluding `.git` and `target`:
+#   docker build -f action/runner/Dockerfile.rust -t <repo>-factory-runner:latest .
+FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS rust
+RUN rustup component add clippy rustfmt
+
+FROM python:3.13-slim@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo/bin /usr/local/cargo/bin
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git ca-certificates gcc libc6-dev && \
+    rm -rf /var/lib/apt/lists/* && \
+    mkdir -p /opt/cargo
+ENV PATH="/usr/local/cargo/bin:${PATH}" \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/opt/cargo
+# Pre-fetch crates outside the offline sandbox (uncomment for your repo; needs a committed
+# Cargo.lock). The bind mount gives cargo every workspace manifest without copying your source
+# into the image, and running there picks up a `.cargo/config.toml`:
+# RUN --mount=type=bind,source=.,target=/src \
+#     cd /src && cargo fetch --locked && chmod -R a+rX /opt/cargo
+ENV HOME=/tmp \
+    CARGO_TARGET_DIR=/tmp/cargo-target \
+    CARGO_NET_OFFLINE=true

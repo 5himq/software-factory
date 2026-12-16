@@ -123,6 +123,7 @@ Execution gates (`command`, `fail_to_pass`) run inside your runner image, which 
 - Node/TypeScript: [`action/runner/Dockerfile.node`](../action/runner/Dockerfile.node)
 - Python: [`action/runner/Dockerfile.python`](../action/runner/Dockerfile.python)
 - Go: [`action/runner/Dockerfile.go`](../action/runner/Dockerfile.go)
+- Rust: [`action/runner/Dockerfile.rust`](../action/runner/Dockerfile.rust)
 - This repository's own CI image (Bun 1.4.5 and Node 24): [`action/runner/Dockerfile`](../action/runner/Dockerfile)
 
 ## In the web app
