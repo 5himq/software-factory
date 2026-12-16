@@ -8,6 +8,7 @@ import { DiffView, Hash, Section } from "../../components/bits.tsx";
 import { toast } from "../../components/ui/toaster.tsx";
 import { plural } from "../../lib/format.ts";
 import { short } from "../../model/events.ts";
+import { safeHref } from "../../model/links.ts";
 import {
   type FileDelta,
   type Recheck,
@@ -128,6 +129,7 @@ export function SinceApprovalPanel({
   const shown = since.files?.filter((f) => f.change !== "same" && f.change !== "same_counts") ?? [];
   const sameCounts = since.files?.filter((f) => f.change === "same_counts").length ?? 0;
   const same = since.files?.filter((f) => f.change === "same").length ?? 0;
+  const compareHref = safeHref(since.compareUrl);
   return (
     <Section title={since.mine ? "Changed since you approved" : "Changed since an approval"}>
       <div className="sf-interdiff sf-since" data-change={since.change}>
@@ -210,11 +212,11 @@ export function SinceApprovalPanel({
 
         {since.diff && <DiffView diff={since.diff} />}
 
-        {(since.compareUrl || since.command) && (
+        {(compareHref || since.command) && (
           <div className="sf-since__compare">
-            {since.compareUrl && (
+            {compareHref && (
               <p>
-                <a href={since.compareUrl} target="_blank" rel="noreferrer">
+                <a href={compareHref} target="_blank" rel="noreferrer">
                   Compare the two heads on GitHub
                 </a>
                 {since.compareIncludesBase && (

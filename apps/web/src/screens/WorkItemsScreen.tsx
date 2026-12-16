@@ -12,6 +12,7 @@ import { useNode, useNow, useRuns, useViewer, useWorkItems } from "../data/react
 import { relative } from "../lib/format.ts";
 import { mayCreateWork } from "../model/access.ts";
 import { isAttentionRun } from "../model/failure.ts";
+import { safeHref } from "../model/links.ts";
 import { isFinal } from "../model/states.ts";
 import type { RunSummary } from "../model/types.ts";
 
@@ -158,8 +159,8 @@ export function WorkItemsList({
               <div className="sf-witem__main">
                 <h2>{w.title}</h2>
                 <p className="sf-muted">
-                  {w.source.url ? (
-                    <a href={w.source.url} target="_blank" rel="noreferrer">
+                  {safeHref(w.source.url) ? (
+                    <a href={safeHref(w.source.url)} target="_blank" rel="noreferrer">
                       {w.source.externalId ?? w.source.type}
                     </a>
                   ) : (

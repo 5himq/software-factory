@@ -4,6 +4,7 @@
  * actions the backend actually allows (respecting engine rules like no retry on gate failures).
  */
 import { currentEvidence } from "./approval.ts";
+import { safeHref } from "./links.ts";
 import { blockedActions, noRetryReason, phaseOf, waivableGates } from "./phase.ts";
 import { BLOCKED, semanticOfGate } from "./states.ts";
 import type { GateEvidence, RunDetail, RunSummary, SemanticState } from "./types.ts";
@@ -311,12 +312,13 @@ export function diagnoseRun(
     const phase = phaseOf(run);
     const checks = sortChecks(gates.length > 0 ? buildGateChecks(gates) : buildStageChecks(run));
     const actions: FailureAction[] = [];
-    if (run.revert?.url) {
+    const revertHref = safeHref(run.revert?.url);
+    if (revertHref) {
       actions.push({
         id: "revert_pr",
         label: "Review revert PR",
         hint: "Open the revert pull request on the forge to review and merge it.",
-        href: run.revert.url,
+        href: revertHref,
       });
     }
     if (gates.length > 0) {

@@ -51,6 +51,7 @@ import {
   openApprovalOf,
 } from "@/model/decisions";
 import { diagnoseRun } from "@/model/failure";
+import { safeHref } from "@/model/links";
 import {
   blockedActions,
   connectionHelp,
@@ -206,8 +207,8 @@ export function AgentDecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: Ru
                     <>
                       <dt>PR</dt>
                       <dd>
-                        {artifact.pr.url ? (
-                          <a href={artifact.pr.url} target="_blank" rel="noreferrer">
+                        {safeHref(artifact.pr.url) ? (
+                          <a href={safeHref(artifact.pr.url)} target="_blank" rel="noreferrer">
                             #{artifact.pr.number}
                           </a>
                         ) : (
@@ -356,9 +357,13 @@ export function AgentDecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: Ru
                     {run.revert.url && (
                       <>
                         :{" "}
-                        <a href={run.revert.url} target="_blank" rel="noreferrer">
-                          {run.revert.url.replace(/^https?:\/\//, "")}
-                        </a>
+                        {safeHref(run.revert.url) ? (
+                          <a href={safeHref(run.revert.url)} target="_blank" rel="noreferrer">
+                            {run.revert.url.replace(/^https?:\/\//, "")}
+                          </a>
+                        ) : (
+                          run.revert.url
+                        )}
                       </>
                     )}
                   </>
@@ -430,8 +435,8 @@ export function AgentDecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: Ru
             </p>
             {run.request.body && <p className="sf-request__body">{run.request.body}</p>}
             <p className="sf-muted">
-              {run.request.source.url ? (
-                <a href={run.request.source.url} target="_blank" rel="noreferrer">
+              {safeHref(run.request.source.url) ? (
+                <a href={safeHref(run.request.source.url)} target="_blank" rel="noreferrer">
                   {run.request.source.externalId ?? run.request.source.type}
                 </a>
               ) : (
@@ -460,11 +465,14 @@ export function AgentDecisionTab({ run, onTab }: { run: RunDetail; onTab: (t: Ru
                       Read the plan
                     </Link>
                   )}
-                  {a.pullRequest && (
-                    <a href={a.pullRequest.url} target="_blank" rel="noreferrer">
-                      PR #{a.pullRequest.number}
-                    </a>
-                  )}
+                  {a.pullRequest &&
+                    (safeHref(a.pullRequest.url) ? (
+                      <a href={safeHref(a.pullRequest.url)} target="_blank" rel="noreferrer">
+                        PR #{a.pullRequest.number}
+                      </a>
+                    ) : (
+                      `PR #${a.pullRequest.number}`
+                    ))}
                   {a.type === "factory/triage" && <TriageSummary hash={a.hash} />}
                 </li>
               ))}

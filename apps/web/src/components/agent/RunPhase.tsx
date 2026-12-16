@@ -5,6 +5,7 @@
  * and in the Inbox.
  */
 import { relative } from "../../lib/format.ts";
+import { safeHref } from "../../model/links.ts";
 import type { RunPhase } from "../../model/phase.ts";
 
 export function RunPhaseNote({
@@ -41,11 +42,14 @@ export function RunPhaseNote({
       )}
       {(phase.link || phase.until !== undefined) && (
         <p className="sf-muted">
-          {phase.link && (
-            <a href={phase.link.url} target="_blank" rel="noreferrer">
-              {phase.link.label}
-            </a>
-          )}
+          {phase.link &&
+            (safeHref(phase.link.url) ? (
+              <a href={safeHref(phase.link.url)} target="_blank" rel="noreferrer">
+                {phase.link.label}
+              </a>
+            ) : (
+              phase.link.label
+            ))}
           {phase.link && phase.until !== undefined && " · "}
           {phase.until !== undefined && (
             <>

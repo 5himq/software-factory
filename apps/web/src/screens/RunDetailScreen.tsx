@@ -36,6 +36,7 @@ import { mayConnect, neededScope } from "@/model/connections";
 import { approvalAvailability, openApprovalOf, quorumOf } from "@/model/decisions";
 import { diagnoseRun, type FailureAction } from "@/model/failure";
 import { limitsLine } from "@/model/limits";
+import { safeHref } from "@/model/links";
 import { effectKeyOf, phaseOf, retryActionOf } from "@/model/phase";
 import type { RunDetail } from "@/model/types";
 import { AgentDecisionTab } from "./run/AgentDecisionTab.tsx";
@@ -463,8 +464,8 @@ export function ForgeStatus({ run, now = Date.now() }: { run: RunDetail; now?: n
   const pr = run.artifact?.pr;
   const prText = pr ? `PR #${pr.number}` : (run.artifact?.label ?? "the pull request");
   const prLink = (url: string | undefined) =>
-    url ? (
-      <a href={url} target="_blank" rel="noreferrer">
+    safeHref(url) ? (
+      <a href={safeHref(url)} target="_blank" rel="noreferrer">
         {prText}
       </a>
     ) : (

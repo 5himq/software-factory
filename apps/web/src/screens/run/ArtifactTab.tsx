@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { DiffTimeline } from "@/components/ui/diff-timeline";
 import { useFactory } from "@/data/react";
 import { plural } from "@/lib/format";
+import { safeHref } from "@/model/links";
 import type { RunDetail } from "@/model/types";
 
 export function ArtifactTab({ run }: { run: RunDetail }) {
@@ -169,12 +170,13 @@ function PullRequest({ run }: { run: RunDetail }) {
         }
       : undefined);
   const title = a.pr ? `Pull request #${a.pr.number}` : (a.label ?? "Pull request");
+  const href = safeHref(a.pr?.url) ?? safeHref(a.url);
   return (
     <Section
       title={title}
       aside={
-        a.pr?.url || a.url ? (
-          <a href={a.pr?.url ?? a.url} target="_blank" rel="noreferrer">
+        href ? (
+          <a href={href} target="_blank" rel="noreferrer">
             Open on GitHub
           </a>
         ) : undefined

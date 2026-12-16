@@ -20,6 +20,7 @@ import { plural } from "../../lib/format.ts";
 import { currentEvidence } from "../../model/approval.ts";
 import { reasonCheck } from "../../model/decisions.ts";
 import { short } from "../../model/events.ts";
+import { safeHref } from "../../model/links.ts";
 import { semanticOfGate } from "../../model/states.ts";
 import type { EvidenceLink, GateEvidence, GateFinding, RunDetail } from "../../model/types.ts";
 
@@ -126,8 +127,8 @@ export function EvidenceLinks({ links, label }: { links: EvidenceLink[]; label: 
       {links.map((l) => (
         <li key={l.hash}>
           <span className="sf-muted">{l.kind.replace(/_/g, " ")}</span>{" "}
-          {l.url ? (
-            <a href={l.url} target="_blank" rel="noreferrer">
+          {safeHref(l.url) ? (
+            <a href={safeHref(l.url)} target="_blank" rel="noreferrer">
               {l.label ?? short(l.hash)}
             </a>
           ) : (

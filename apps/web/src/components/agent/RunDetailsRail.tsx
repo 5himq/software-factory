@@ -5,6 +5,7 @@
 import { minutes, money, relative } from "../../lib/format.ts";
 import { short } from "../../model/events.ts";
 import { limitsLine } from "../../model/limits.ts";
+import { safeHref } from "../../model/links.ts";
 import type { Principal, RunDetail } from "../../model/types.ts";
 
 export function RunDetailsRail({
@@ -50,8 +51,8 @@ export function RunDetailsRail({
           <div className="sf-railcard__row">
             <dt>Repository</dt>
             <dd>
-              {run.artifact?.pr?.url ? (
-                <a href={run.artifact.pr.url} target="_blank" rel="noreferrer">
+              {safeHref(run.artifact?.pr?.url) ? (
+                <a href={safeHref(run.artifact?.pr?.url)} target="_blank" rel="noreferrer">
                   {repo}
                 </a>
               ) : (

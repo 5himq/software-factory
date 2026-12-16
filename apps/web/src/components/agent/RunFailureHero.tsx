@@ -4,6 +4,7 @@
  * primary recovery action the factory accepts.
  */
 import type { FailureAction, FailureActionId, RunFailureDiagnosis } from "../../model/failure.ts";
+import { safeHref } from "../../model/links.ts";
 import { Button } from "../ui/button.tsx";
 
 export function RunFailureHero({
@@ -17,10 +18,13 @@ export function RunFailureHero({
 }) {
   const renderAction = (action: FailureAction, isPrimary: boolean) => {
     if (action.href) {
+      // Defense in depth: diagnoseRun only builds http(s) links, but never render anything else.
+      const href = safeHref(action.href);
+      if (!href) return null;
       return (
         <a
           key={action.id}
-          href={action.href}
+          href={href}
           target="_blank"
           rel="noreferrer"
           className={isPrimary ? "sf-linkbutton" : "sf-failhero__link"}
