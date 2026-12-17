@@ -238,10 +238,22 @@ Use the port range for your task from `docs/phase-0/plan.md`. Never put a real p
 
 - Actions are pinned by commit SHA, with the tag in a trailing comment. Current pins: `actions/checkout` v7.0.1, `actions/setup-node` v7.1.0, `actions/setup-go` v7.1.0, `actions/cache` v6.1.0, `oven-sh/setup-bun` v2.2.0. They were resolved from the tags on 2026-11-24.
 - Bun is pinned to 1.4.5, the same as `packageManager` in `package.json`. Node comes from `.nvmrc`.
-- gitleaks 8.30.1 and actionlint 1.7.12, each checked against a SHA-256 in its install script.
+- gitleaks 8.30.1, actionlint 1.7.12 and OSV-Scanner 2.7.1, each checked against a SHA-256 in its install script. govulncheck v1.11.0 is pinned in `scripts/ci/vuln-scan.sh` and verified through the Go checksum database.
 - The Postgres service is `postgres:17-alpine`, pinned by digest.
 
-To bump an action, resolve the new tag to its commit, update the SHA and the comment, and run `bun run workflows:lint`. To bump gitleaks or actionlint, update the version and both checksums in the install script (take them from the release's checksums file).
+To bump an action, resolve the new tag to its commit, update the SHA and the comment, and run `bun run workflows:lint`. To bump gitleaks, actionlint or OSV-Scanner, update the version and both checksums in the install script (take them from the release's checksums file).
+
+## Dependency updates and vulnerability scan
+
+[Dependabot](../.github/dependabot.yml) opens one grouped PR a week per ecosystem: GitHub Actions (workflows, the composite setup action and `action/`), Docker base images in every directory with a Dockerfile, the Go modules in `go/factory-net` and `go/cel-wasm`, and `bun.lock`. Updates keep the SHA and digest pins.
+
+The [vulnerability scan](../.github/workflows/vuln-scan.yml) runs every Monday and on demand. It runs govulncheck over both Go modules, each with the Go its CI job uses, and OSV-Scanner over `bun.lock` and the Go modules. Findings open an issue labeled `security`, or add a comment to the one already open. To run it locally (needs Go and `osv-scanner` on PATH):
+
+```sh
+bash scripts/ci/vuln-scan.sh go go/factory-net linux amd64
+bash scripts/ci/vuln-scan.sh go go/cel-wasm js wasm
+bash scripts/ci/vuln-scan.sh osv     # findings are written to ./vuln-report.md
+```
 
 ## Licenses
 

@@ -1,0 +1,98 @@
+# Weekly scan for known vulnerabilities: govulncheck over the Go modules and OSV-Scanner over
+# bun.lock and the Go modules. Findings open an issue, or comment on the open one.
+# Dependabot (.github/dependabot.yml) proposes the version bumps.
+name: Vulnerability scan
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vuln-scan
+  cancel-in-progress: false
+
+env:
+  CI: "true"
+
+jobs:
+  scan:
+    name: Scan dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Each module is scanned with the Go its CI job builds it with, since govulncheck reports
+      # the standard library of the toolchain that runs it.
+      - name: Set up Go (factory-net)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/factory-net/go.mod
+          cache-dependency-path: go/factory-net/go.sum
+
+      # govulncheck needs Go 1.26 or newer to build, so it is built once with this Go.
+      - name: Install pinned govulncheck
+        shell: bash
+        run: |
+          bash scripts/ci/vuln-scan.sh install-govulncheck "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: govulncheck (factory-net)
+        shell: bash
+        run: bash scripts/ci/vuln-scan.sh go go/factory-net linux amd64
+
+      - name: Set up Go (cel-wasm)
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/cel-wasm/go.mod
+          cache-dependency-path: go/cel-wasm/go.sum
+
+      - name: govulncheck (cel-wasm)
+        shell: bash
+        run: bash scripts/ci/vuln-scan.sh go go/cel-wasm js wasm
+
+      - name: Install pinned OSV-Scanner
+        shell: bash
+        env:
+          OSV_SCANNER_INSTALL_DIR: ${{ runner.temp }}/bin
+        run: bash scripts/ci/install-osv-scanner.sh
+
+      - name: OSV-Scanner (bun.lock and Go modules)
+        shell: bash
+        run: bash scripts/ci/vuln-scan.sh osv
+
+      - name: Open or update the findings issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          report="$RUNNER_TEMP/vuln-report.md"
+          if [ ! -s "$report.found" ]; then
+            echo "vuln-scan: no known vulnerabilities"
+            exit 0
+          fi
+          title="Scheduled vulnerability scan found known vulnerabilities"
+          body="$RUNNER_TEMP/issue-body.md"
+          {
+            echo "The [weekly scan]($RUN_URL) found known vulnerabilities."
+            echo
+            head -c 60000 "$report"
+          } > "$body"
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label security --body-file "$body"
+          fi
