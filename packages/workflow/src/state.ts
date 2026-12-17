@@ -1446,6 +1446,10 @@ export function reduceRun(
           fx.calendar = e.payload.calendar;
           fx.calendarStartId = e.id;
         }
+        // An effect that already succeeded is done: a start delivered late (a commit replayed into
+        // another node, an event merged back) must not put it back in flight, and must not count
+        // another attempt. A retry re-requests the effect first, which resets the record itself.
+        if (fx.status === "succeeded") break;
         fx.status = "started";
         fx.starts = (fx.starts ?? 0) + 1;
       }
