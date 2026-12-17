@@ -10,9 +10,10 @@
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const SPIKE = new URL("../", import.meta.url).pathname;
-const REPO = new URL("../../../", import.meta.url).pathname;
+const SPIKE = fileURLToPath(new URL("../", import.meta.url));
+const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 
 interface Edit {
   /** Path from the repo root. */
