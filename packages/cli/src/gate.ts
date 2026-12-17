@@ -109,7 +109,8 @@ async function gitOutput(cwd: string, args: string[]): Promise<string | undefine
     const { stdout } = await exec("git", ["-C", cwd, ...args], {
       env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" },
     });
-    return stdout.trim();
+    // Only the line ending: a repository folder name can end with a space.
+    return stdout.replace(/\r?\n$/, "");
   } catch {
     return undefined;
   }

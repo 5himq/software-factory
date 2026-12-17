@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,7 +156,7 @@ describe("factory gate run", () => {
     }
   }, 30_000);
 
-  it("runs gates in a remote-less repo whose folder name has a space", async () => {
+  it("runs gates in a remote-less repo whose folder name has spaces, and explains one it can't fetch", async () => {
     const local = tempRepo(
       { "package.json": '{"name":"demo","scripts":{"test":"exit 0"}}' },
       "my repo ",
@@ -165,11 +165,26 @@ describe("factory gate run", () => {
       local.init();
       expect(run(["init", "--verify-only", "--no-editor"], { cwd: local.dir }).code).toBe(0);
       const base = local.commit();
-      const io = runtime("", { cwd: local.dir, env: {} });
-      const parsed = parseGateArgs(["run", "--base", base, "--isolation", "local", "--json"]);
-      if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
-      await gateRun(parsed.args, io.rt);
-      expect(JSON.parse(io.text()).repo).toMatch(/^local\/my-repo-\w+$/);
+      // Run from the folder renamed with `suffix`, then put it back for dispose().
+      const gate = async (suffix: string) => {
+        const dir = local.dir + suffix;
+        renameSync(local.dir, dir);
+        try {
+          const io = runtime("", { cwd: dir, env: {} });
+          const parsed = parseGateArgs(["run", "--base", base, "--isolation", "local", "--json"]);
+          if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
+          await gateRun(parsed.args, io.rt);
+          return io;
+        } finally {
+          renameSync(dir, local.dir);
+        }
+      };
+      expect(JSON.parse((await gate("")).text()).repo).toMatch(/^local\/my-repo-\w+$/);
+      expect(JSON.parse((await gate(" ")).text()).repo).toMatch(/^local\/my-repo-\w+-$/);
+      // `::` reads as a Git remote helper, so the fetch is refused: with its reason, not [object Object].
+      expect((await gate("::x")).errors()).toContain(
+        "only local paths and HTTPS clone URLs are fetched",
+      );
     } finally {
       local.dispose();
     }
