@@ -67,11 +67,11 @@ $env:FACTORY_ENROLL_TOKEN = (Get-Content enroll.token -Raw).Trim()
 try {
   & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -InstallService
 } finally {
-  Remove-Item Env:\FACTORY_ENROLL_TOKEN -ErrorAction SilentlyContinue
+  Remove-Item Env:\FACTORY_ENROLL_URL, Env:\FACTORY_ENROLL_TOKEN -ErrorAction SilentlyContinue
 }
 ```
 
-The `finally` clears the token from the session even if the download or install fails before enrollment, so a later process started from the same session can't inherit a still-usable token. (The POSIX example above already scopes the token to the installer process, so it never enters the calling shell.)
+The `finally` clears both variables from the session even if the download or install fails before enrollment: the token so a later process started from that session can't inherit a still-usable one, and the URL with it, since the installer requires the pair and a leftover URL alone would fail a later plain install instead of letting it proceed without enrolling. (The POSIX example above already scopes both to the installer process, so neither enters the calling shell.)
 
 Enrollment tokens are single use and short lived, but argv is visible in shell history and in `/proc/<pid>/cmdline` while the installer runs. Prefer `FACTORY_ENROLL_TOKEN` (kept in a file the shell reads, not pasted inline); `-Token <value>` and `--enroll <url> <token>` remain available for scripted non-interactive installs.
 
