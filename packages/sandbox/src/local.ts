@@ -1,7 +1,7 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { noCapabilities, type SandboxProvider } from "./index.ts";
+import { noCapabilities, SandboxError, type SandboxProvider } from "./index.ts";
 import { referenceProvider, rejectHostResources } from "./reference.ts";
 import { capture } from "./transport.ts";
 
@@ -14,12 +14,20 @@ export function isLocalPreviewTarget(target: URL): boolean {
 }
 
 /** Host process for trusted development workloads. This provides no isolation. */
-export function createLocalProvider(): SandboxProvider {
+export function createLocalProvider(
+  options: { /** Defaults to this host; tests set it. */ platform?: NodeJS.Platform } = {},
+): SandboxProvider {
   return referenceProvider({
     id: "local",
     isolation: "direct",
     capabilities: { ...noCapabilities, exposedPorts: true },
     async provision(_id, spec) {
+      // The process wrapper needs process groups and select() on a pipe, and gates run /bin/sh.
+      if ((options.platform ?? process.platform) === "win32")
+        throw new SandboxError(
+          "unsupported",
+          "Local isolation needs a POSIX host and does not run on Windows. Use Docker isolation, or run inside WSL.",
+        );
       rejectHostResources(spec);
       await capture({
         command: "python3",
