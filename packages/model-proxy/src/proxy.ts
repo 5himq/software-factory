@@ -258,7 +258,11 @@ function geminiRequestError(body: Record<string, unknown>, url: URL): string | u
       for (const part of parts) {
         const p = object(part);
         if (!p) continue;
-        const nested = object(p.functionResponse ?? p.function_response)?.parts;
+        // Both spellings reach Gemini, so a part carrying each one would hide a file reference
+        // behind whichever this check skipped. Rejected together, as the other keys here are.
+        if ("functionResponse" in p && "function_response" in p)
+          return "specify the function response only once";
+        const nested = object(p.functionResponse)?.parts ?? object(p.function_response)?.parts;
         if (
           [p, ...(Array.isArray(nested) ? nested : [])].some((v) => {
             const item = object(v);

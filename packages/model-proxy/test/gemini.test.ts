@@ -121,6 +121,25 @@ describe("gemini routing and credential swap", () => {
         { generationConfig: { candidateCount: 2 } },
         { generation_config: { candidate_count: 2 } },
         { generationConfig: { maxOutputTokens: 2, max_output_tokens: 20 } },
+        // A nested file reference under either spelling of the function response, including a
+        // part that carries both so neither spelling can hide one the other check skipped.
+        {
+          contents: [
+            { parts: [{ function_response: { parts: [{ file_data: { fileUri: "files/t" } }] } }] },
+          ],
+        },
+        {
+          contents: [
+            {
+              parts: [
+                {
+                  functionResponse: { parts: [] },
+                  function_response: { parts: [{ fileData: { fileUri: "files/t" } }] },
+                },
+              ],
+            },
+          ],
+        },
       ])
         expect((await generate(token, MODEL, action, body)).status).toBe(400);
     }
