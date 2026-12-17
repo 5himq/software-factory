@@ -128,6 +128,36 @@ describe("session vault", () => {
     expect([ids(token), ids("ok")]).toEqual([[], ["a"]]);
   });
 
+  it("redacts credentials before truncating scanned file titles", () => {
+    const customSecret = "super-secret-value-12345";
+    const { vault, file, ids } = setup({
+      redact: (text) => text.replaceAll(customSecret, "[redacted]"),
+    });
+    const dir = temps.make();
+    const jwt = [
+      "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+      "eyJzdWIiOiJ1c2VyXzQyIiwiZW1haWwiOiJwcml2YXRlQGV4YW1wbGUuY29tIn0",
+      "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    ].join(".");
+    const ghp = `ghp_${"a1".repeat(18)}`;
+
+    writeFileSync(join(dir, "jwt.log"), `Authorization: Bearer ${jwt}\nmarker alpha\n`);
+    writeFileSync(join(dir, "ghp.log"), `${"prefix ".repeat(14)}token=${ghp}\nmarker beta\n`);
+    writeFileSync(join(dir, "custom.log"), `${"x".repeat(105)} ${customSecret}\nmarker gamma\n`);
+
+    expect(vault.scanDirectory(dir)).toEqual({ indexed: 3, unchanged: 0, removed: 0 });
+    vault.flush();
+
+    const stored = readFileSync(file, "utf8");
+    expect(stored).not.toContain("eyJzdWIiOiJ1c2VyXzQy");
+    expect(stored).not.toContain("ghp_a1a1");
+    expect(stored).not.toContain("super-sec");
+    expect(ids("marker")).toHaveLength(3);
+    for (const hit of vault.search({ q: "marker" }).hits) {
+      expect(hit.title).toContain("[redacted]");
+    }
+  });
+
   it("bounds each document and the whole index", () => {
     const { vault, ids } = setup({ maxDocumentChars: 400, maxTotalChars: 1_000 });
     vault.indexDocument(doc("long", `start ${"x ".repeat(5_000)} finish`));
