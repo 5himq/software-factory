@@ -27,7 +27,7 @@ ADR-0010 chose Electrobun because it was a third of Electron's size and its main
 
 ### Shell measurements
 
-Taken from [ADR-0010](0010-mac-app.md#evidence), not re-run. Host: Apple M4 Pro, macOS 27.2.1, both shells with the same minimal features. Reproduce with `bun run --cwd apps/mac spike:build` and `spike:measure` ([spike](../../apps/mac/spike)).
+Taken from [ADR-0010](0010-mac-app.md#evidence), not re-run. Host: Apple M4 Pro, macOS 27.2.1, both shells with the same minimal features. Reproduce with `bun run --cwd apps/mac spike:build` and `SPIKE_MEMORY_RUNS=5 bun run --cwd apps/mac spike:measure` ([spike](../../apps/mac/spike)).
 
 | | Electron 45.4.1 | Electrobun 2.0.7 |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ Quitting the app leaves the daemon running. The menu bar says so, and offers **S
 - **Panes.** `xterm.js` with the WebGL renderer for terminal splits, Monaco for editing and for diffs with inline annotations, and `apps/web` for factory screens. There is still one web UI, not two.
 - **Browser preview with Design Mode.** A `WebContentsView` in its own session partition. Through the Chromium DevTools Protocol the user picks an element, in cross-origin frames too, and sends its DOM, computed CSS and a screenshot to an agent.
 - **macOS integration.** A menu bar popover (`◆ N`), a global hotkey (`⌥Space` by default, configurable), native notifications with clicks, and launch at login through `SMAppService`. The shell registers as the main app and the daemon as a bundled launch agent.
-- **Secrets.** Shell credentials go through `safeStorage`. The daemon can't call Electron APIs, so its secrets use the Keychain store `factory` already has ([`store.ts`](../../packages/github-app/src/store.ts)).
+- **Secrets.** Shell credentials (hosted session tokens and the daemon bearer token held by the shell) go through Electron's `safeStorage`, backed by the OS keychain on macOS, DPAPI on Windows, and Secret Service/KWallet on Linux (in-memory only when no OS secret backend is unlocked). The daemon (`factoryd`) runs outside Electron and cannot call `safeStorage`: on macOS its persisted secrets use the Keychain store via `platformCredentialStore` ([`store.ts`](../../packages/github-app/src/store.ts)), while on Linux and Windows `platformCredentialStore` falls back to an owner-only (`0600` / user-ACL) `fileCredentialStore` under the daemon's `0700` state directory (or stdin-delivered ephemeral bearer tokens when supervised by the shell). If the credential backend or `0700` state directory cannot be initialized safely, the daemon refuses to persist secrets to disk and fails closed.
 - **Updates.** Signed updates with binary deltas and a full download as the fallback. Electron's own updater documents a `delta` entry on macOS that goes through the same signature check and falls back to the ZIP ([autoUpdater](https://www.electronjs.org/docs/latest/api/auto-updater)).
 - **Desktop widgets.** A small Swift WidgetKit `.appex` for the desktop and Notification Center, sharing the snapshot format of ADR-0031.
 - **Windows and Linux** use the same shell and daemon. macOS-only items (widgets, `SMAppService`, the popover) get the platform's equivalent or are left out.
@@ -137,7 +137,7 @@ Quitting the app leaves the daemon running. The menu bar says so, and offers **S
 | | **Governed Sandbox** (default) | **Direct Local** (bring your own subscription) |
 | --- | --- | --- |
 | Runs in | The agent sandbox | An isolated worktree on the host, as the user |
-| Credentials the agent can reach | A scoped `sfrun_` token only | Whatever the user's account can read, including their agent CLI login |
+| Credentials the agent can reach | A placeholder only. The gateway substitutes the scoped `sfrun_` token outside the sandbox | Whatever the user's account can read, including their agent CLI login |
 | Network | Deny by default, allowlisted proxies | Unrestricted |
 | Verification | Required, in a fresh `--network=none` verifier | Optional: `factory gate run --base <rev>` |
 | Rule of Two | Enforced by architecture | **Not enforced** |

@@ -111,6 +111,7 @@ This table replaces the last row of ADR-0025's allowlist. Everything not listed 
 | `/api/v0/runs/:id/session/control` and `/commands`, `/heartbeat`, `/release` | maintainer and a steerer of the run | Where the server mounts them |
 | `/api/v0/context`, `/api/v0/context/:id` | per the context permission mapping | Where the server mounts them |
 | `/api/v0/resources/prune` | `nodes.manage` or `team_policy.manage` | Paired only. Hosted has no repository to prune |
+| `DELETE /api/hosted/mobile/account` | authenticated account owner (Bearer device session + email confirmation + password when set) | Hosted (self-service account deletion; Guideline 5.1.1(v)) |
 
 **Rules for every call in the table:**
 
@@ -126,9 +127,9 @@ This table replaces the last row of ADR-0025's allowlist. Everything not listed 
 ### 3. Signing in and deleting an account
 
 - **Three ways in:** email and password, workspace SSO (OIDC or SAML with PKCE), and QR pairing with a desktop. No consumer social logins on iOS.
-- **`DELETE /api/hosted/mobile/account`** permanently deletes the account from inside the app:
-  - It asks for the password or a fresh SSO sign-in, then revokes every device family, widget token, Live Activity and push registration, and removes memberships and personal data.
-  - A sole owner must hand over or delete the workspace first. The app offers both in the same flow, so nobody has to contact support.
+- **`DELETE /api/hosted/mobile/account`** (authorized by a mobile device Bearer session — never combined with a hosted cookie — and explicitly listed in Section 2) permanently deletes the account from inside the app:
+  - It asks for email confirmation and the password (when password-authenticated; SSO accounts rely on their fresh PKCE device session), then revokes every device family, widget token, Live Activity and push registration, and removes memberships and personal data. Single-member workspaces owned only by the departing user are removed directly by the endpoint.
+  - A sole owner of a **multi-member** workspace receives `409 Conflict` (`sole_workspace_owner`) and must first transfer ownership or delete that workspace. Because membership and workspace governance writes stay outside Bearer scope, the app opens the hosted workspace settings URL in an isolated web-session sheet (`ASWebAuthenticationSession` / system browser) authenticated solely by the user's hosted web cookie — never sending a Bearer token alongside a cookie — so the user can transfer ownership (via `PATCH /api/hosted/workspaces/:id/members/:memberId`) or delete the workspace, then return and complete `DELETE /api/hosted/mobile/account` without contacting support.
   - Approval records keep a pseudonymous id, because they are evidence about a change. The screen says what is kept, as [Apple asks](https://developer.apple.com/support/offering-account-deletion-in-your-app/).
   - Where SCIM or SSO manages the account, deletion removes our record and says the organization may create it again.
 - A paired-only user has no hosted account. "Forget this desktop" removes the pairing on both sides.
