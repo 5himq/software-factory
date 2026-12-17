@@ -98,7 +98,17 @@ describe("workflowModelGrant with an unpinned Gemini stage", () => {
 
   it("issues a run token that opens the gemini route on the proxy", async () => {
     const workflow = await geminiStageWorkflow();
-    const proxy = await startModelProxy({ env: { GEMINI_API_KEY: "test-token-gemini-REAL-01" } });
+    const requests: string[] = [];
+    const proxy = await startModelProxy({
+      env: {
+        GEMINI_API_KEY: "test-token-gemini",
+        GEMINI_UPSTREAM_URL: "http://gemini.invalid",
+      },
+      fetch: (async (url) => {
+        requests.push(String(url));
+        return Response.json({ candidates: [] });
+      }) as typeof fetch,
+    });
     try {
       const token = await proxy.tokens.tokenFor(
         "r_gemini",
@@ -115,7 +125,10 @@ describe("workflowModelGrant with an unpinned Gemini stage", () => {
           body: JSON.stringify({ contents: [{ parts: [{ text: "hi" }] }] }),
         },
       );
-      expect(res.status).not.toBe(403);
+      expect(res.status).toBe(200);
+      expect(requests).toEqual([
+        "http://gemini.invalid/v1beta/models/gemini-2.5-flash:generateContent",
+      ]);
     } finally {
       await proxy.close();
     }

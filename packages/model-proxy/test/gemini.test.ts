@@ -102,6 +102,14 @@ describe("gemini routing and credential swap", () => {
     expect(upstream.requests).toHaveLength(0);
   });
 
+  it("allows token counting under a budget too small for generation", async () => {
+    const token = await registry.issue(grant({ budget: { maxTokens: 1 } }));
+    expect((await generate(token, "other-model", "countTokens")).status).toBe(403);
+    expect((await generate(token, MODEL, "countTokens")).status).toBe(200);
+    expect((await generate(token)).status).toBe(402);
+    expect(upstream.requests).toHaveLength(1);
+  });
+
   it("allows only the documented paths", async () => {
     const token = await registry.issue(grant());
     expect((await generate(token, MODEL, "streamGenerateContent")).status).toBe(200);

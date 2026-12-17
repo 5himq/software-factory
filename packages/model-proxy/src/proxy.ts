@@ -408,8 +408,8 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
         const reserved = opts.registry.reserve(
           runId,
           model,
-          Math.ceil(raw.byteLength / bytesPerToken),
-          requestedOutput(parsed, defaultOut),
+          route.billable ? Math.ceil(raw.byteLength / bytesPerToken) : 0,
+          route.billable ? requestedOutput(parsed, defaultOut) : 0,
           provider,
           found.lease?.id,
         );
