@@ -7,6 +7,7 @@ import type {
 } from "@agentrail/contracts";
 import { type ArtifactManifest, validate, validateRef } from "@agentrail/contracts";
 import { canonical, gitChangeHash, hashBytes } from "../canonical.ts";
+import { artifactProblem } from "../cel.ts";
 import type { CompiledWorkflow } from "../compile.ts";
 import type { BlobStore, ProducedArtifact, TriageResult } from "../contract.ts";
 import { loopOutput } from "../loop.ts";
@@ -193,6 +194,13 @@ export function invalidOutputs(
       // What a spawn stage will plan from: refused here, while the agent can still fix it.
       const list = checkTaskList(m.deps.contents.get(a.hash));
       if (!list.ok) return `${a.name} isn't a valid task list (${list.problems[0]})`;
+    }
+    // JSON content CEL couldn't bind as the declared schema says: refused here, at the stage
+    // that wrote it, rather than failing a later stage's `when` or the risk rules.
+    const content = decl?.schema === undefined ? undefined : m.deps.contents.get(a.hash);
+    if (decl?.schema !== undefined && content !== undefined) {
+      const problem = artifactProblem(a.name, content, decl.schema);
+      if (problem) return problem;
     }
   }
   return undefined;

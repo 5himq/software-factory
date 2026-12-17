@@ -9,7 +9,8 @@
  * - `risk`: `{ tier }`; `run`: `{ id, status, reason, in_change_window }`;
  * - `params`: the workflow's params merged with the run's, typed from their values;
  * - each artifact declared with a `schema`, by name, once a stage has produced it and its JSON
- *   content is at hand.
+ *   content is at hand. A `null` field counts as absent (`has()` is false), and an expression
+ *   is bound only the artifacts it reads, so content it doesn't read can't fail it.
  *
  * Evaluation is pure (cel-go in WASM, no clock, no I/O), so the run domain calls it while
  * deciding. Compiled programs are cached by expression and declarations.
@@ -48,6 +49,11 @@ export const UNKNOWN_CHANGE = "unknown" as const;
 export type CelScope = {
   shapes: Record<string, CelShape>;
   bindings: Record<string, unknown>;
+  /**
+   * The variables that are artifacts. Their content is an agent's, so an expression is bound
+   * only those it reads: content it doesn't read can't fail it. Every other variable is bound.
+   */
+  artifacts?: readonly string[];
 };
 
 export type ScopeInput = {
@@ -102,19 +108,136 @@ export function scopeOf(input: ScopeInput): CelScope {
     params,
   };
   if (unknown) delete bindings.change;
+  const artifacts: string[] = [];
   for (const [name, artifact] of Object.entries(input.artifacts ?? {})) {
     if (RESERVED.has(name) || artifact.schema === undefined) continue;
-    shapes[name] = fromJsonSchema(artifact.schema as JsonSchemaNode);
-    if (artifact.content !== undefined) bindings[name] = artifact.content;
+    const shape = fromJsonSchema(artifact.schema as JsonSchemaNode);
+    shapes[name] = shape;
+    artifacts.push(name);
+    if (artifact.content !== undefined) bindings[name] = withoutNulls(artifact.content, shape);
   }
-  return { shapes, bindings };
+  return { shapes, bindings, ...(artifacts.length > 0 && { artifacts }) };
+}
+
+// ─── Artifact content and its declared shape ─────────────────────────────────────────────────────
+
+type Shape = CelShape | undefined;
+const isList = (s: Shape): s is readonly [CelShape] => Array.isArray(s) && s.length === 1;
+const isMap = (s: Shape): s is readonly ["map", CelShape] =>
+  Array.isArray(s) && s.length === 2 && s[0] === "map";
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The shape a record, a map or a record with extras declares for one of its fields. */
+function fieldShape(s: Shape, key: string): Shape {
+  if (isMap(s)) return s[1];
+  if (Array.isArray(s) && s.length === 3 && s[0] === "record") {
+    const [, fields, extra] = s as readonly ["record", Record<string, CelShape>, CelShape];
+    return Object.hasOwn(fields, key) ? fields[key] : extra;
+  }
+  if (s === undefined || typeof s === "string" || Array.isArray(s)) return undefined;
+  return Object.hasOwn(s, key) ? (s as Record<string, CelShape>)[key] : undefined;
+}
+
+const isRecordShape = (s: Shape) =>
+  s !== undefined && typeof s !== "string" && (!Array.isArray(s) || s.length === 3);
+
+/**
+ * The content with each `null` field of a typed object field left out. An artifact `schema` can't
+ * declare a nullable field, so an agent's `null` means "no value": CEL sees the field as absent
+ * (`has()` is false) instead of failing to bind it. A `dyn` field keeps its `null`.
+ */
+function withoutNulls(value: unknown, shape: Shape): unknown {
+  if (shape === undefined || shape === "dyn") return value;
+  if (isList(shape))
+    return Array.isArray(value) ? value.map((v) => withoutNulls(v, shape[0])) : value;
+  if (!isObject(value) || !(isMap(shape) || isRecordShape(shape))) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(value)) {
+    const field = fieldShape(shape, key);
+    if (v === null && field !== undefined && field !== "dyn") continue;
+    out[key] = withoutNulls(v, field);
+  }
+  return out;
+}
+
+const expected: Record<string, string> = {
+  string: "a string",
+  bool: "true or false",
+  int: "a whole number",
+  double: "a number",
+};
+
+function described(v: unknown): string {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "a list";
+  if (typeof v === "object") return "an object";
+  if (typeof v === "string")
+    return `the string ${JSON.stringify(v.length > 40 ? `${v.slice(0, 40)}…` : v)}`;
+  return `${typeof v === "number" ? "the number " : ""}${String(v)}`;
+}
+
+/** What CEL's binder would refuse in `value` at `path`, mirroring go/cel-wasm `bind`. */
+function bindProblem(value: unknown, shape: Shape, path: string): string | undefined {
+  if (shape === undefined || shape === "dyn") return undefined;
+  const fits =
+    shape === "string"
+      ? typeof value === "string"
+      : shape === "bool"
+        ? typeof value === "boolean"
+        : shape === "int"
+          ? typeof value === "number" && Number.isSafeInteger(value)
+          : shape === "double"
+            ? typeof value === "number" && Number.isFinite(value)
+            : typeof shape === "string"
+              ? true // a type artifact schemas don't declare: left to CEL
+              : isList(shape)
+                ? Array.isArray(value)
+                : isObject(value);
+  if (!fits) {
+    const want =
+      typeof shape === "string" ? expected[shape] : isList(shape) ? "a list" : "an object";
+    return `${path} must be ${want}, not ${described(value)}`;
+  }
+  if (isList(shape) && Array.isArray(value)) {
+    for (const [i, item] of value.entries()) {
+      const problem = bindProblem(item, shape[0], `${path}[${i}]`);
+      if (problem) return problem;
+    }
+  } else if (isObject(value)) {
+    for (const [key, v] of Object.entries(value)) {
+      const problem = bindProblem(v, fieldShape(shape, key), `${path}.${key}`);
+      if (problem) return problem;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Why CEL couldn't read an artifact's JSON content as its declared `schema` describes it, naming
+ * the field (`hypotheses.needs_code_fix must be true or false, not the string "yes"`); undefined
+ * when it can. A `null` field counts as absent, and fields the schema doesn't name are ignored,
+ * as when the content is bound.
+ */
+export function artifactProblem(name: string, content: unknown, schema: ArtifactSchema) {
+  const shape = fromJsonSchema(schema as JsonSchemaNode);
+  return bindProblem(withoutNulls(content, shape), shape, name);
 }
 
 const programs = new Map<string, CheckedProgram | { error: string }>();
 
-function program(expression: string, scope: CelScope, expect: "bool" | "any") {
+/** An expression's declarations, and the key its program and the artifacts it reads are cached by. */
+function declarations(expression: string, scope: CelScope, expect: "bool" | "any") {
   const { variables } = toVariables(scope.shapes);
-  const key = `${expect}\u0000${expression}\u0000${JSON.stringify(variables)}`;
+  return { variables, key: `${expect}\u0000${expression}\u0000${JSON.stringify(variables)}` };
+}
+
+function program(
+  expression: string,
+  scope: CelScope,
+  expect: "bool" | "any",
+  { variables, key } = declarations(expression, scope, expect),
+) {
   let cached = programs.get(key);
   if (cached === undefined) {
     const checked = compile(expression, { variables, expect });
@@ -142,14 +265,69 @@ function toJson(value: unknown): unknown {
   return value;
 }
 
+const reads = new Map<string, ReadonlySet<string>>();
+const spellings = new Map<string, RegExp>();
+
+/** Matches `name` written as a whole identifier. */
+function spelling(name: string): RegExp {
+  let pattern = spellings.get(name);
+  if (pattern === undefined) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    pattern = new RegExp(`(^|[^A-Za-z0-9_])${escaped}($|[^A-Za-z0-9_])`);
+    if (spellings.size > 2048) spellings.clear();
+    spellings.set(name, pattern);
+  }
+  return pattern;
+}
+
+/**
+ * The artifacts of `scope` an expression reads. A name the expression doesn't spell can't be one,
+ * so most expressions cost nothing more; for one it does (it may be a field or sit in a string),
+ * CEL's checker decides: the expression reads it if it no longer compiles without it.
+ */
+function readArtifacts(
+  expression: string,
+  scope: CelScope,
+  expect: "bool" | "any",
+  { variables, key }: ReturnType<typeof declarations>,
+) {
+  const spelledOut = (scope.artifacts ?? []).filter((name) => spelling(name).test(expression));
+  if (spelledOut.length === 0) return new Set<string>();
+  let names = reads.get(key);
+  if (names === undefined) {
+    const found = new Set<string>();
+    for (const name of spelledOut) {
+      const without: Record<string, unknown> = { ...variables };
+      delete without[name];
+      const checked = compile(expression, { variables: without as typeof variables, expect });
+      if (!checked.ok) found.add(name);
+    }
+    names = found;
+    if (reads.size > 2048) reads.clear();
+    reads.set(key, names);
+  }
+  return names;
+}
+
 export function evalCel(
   expression: string,
   scope: CelScope,
   expect: "bool" | "any" = "bool",
 ): CelResult<unknown> {
-  const p = program(expression, scope, expect);
+  const declared = declarations(expression, scope, expect);
+  const p = program(expression, scope, expect, declared);
   if ("error" in p) return { ok: false, error: p.error };
-  const result = evaluate(p, scope.bindings);
+  // Only the artifacts the expression reads are bound, so content it doesn't read can't fail it.
+  const artifacts = new Set(scope.artifacts);
+  const read =
+    artifacts.size === 0 ? artifacts : readArtifacts(expression, scope, expect, declared);
+  const bindings =
+    artifacts.size === 0
+      ? scope.bindings
+      : Object.fromEntries(
+          Object.entries(scope.bindings).filter(([name]) => !artifacts.has(name) || read.has(name)),
+        );
+  const result = evaluate(p, bindings);
   return result.ok
     ? { ok: true, value: toJson(result.value) }
     : { ok: false, error: result.error.message };

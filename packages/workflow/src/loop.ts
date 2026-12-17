@@ -68,6 +68,7 @@ export function loopScope(
   return {
     shapes: { ...scope.shapes, [id]: fromValue(progress) },
     bindings: { ...scope.bindings, [id]: progress },
+    ...(scope.artifacts && { artifacts: scope.artifacts.filter((name) => name !== id) }),
   };
 }
 

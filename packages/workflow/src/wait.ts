@@ -107,7 +107,8 @@ export function waitScope(base: CelScope, observation?: unknown): CelScope {
     shapes.event = "dyn";
     bindings.event = observation;
   }
-  return { shapes, bindings };
+  const artifacts = base.artifacts?.filter((name) => name !== "calendar") ?? [];
+  return { shapes, bindings, ...(artifacts.length > 0 ? { artifacts } : {}) };
 }
 
 export type WaitJournal = {

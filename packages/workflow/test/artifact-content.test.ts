@@ -1,0 +1,251 @@
+/**
+ * An agent's JSON artifact and the CEL that reads it. A `null` field counts as absent, an
+ * expression is bound only the variables it reads, and content CEL couldn't bind as the declared
+ * schema says is refused when the attempt reports, naming the field. Before, one such field failed
+ * every expression of the run: unrelated stages blocked as `policy_denied`, and every risk rule
+ * counted as matching.
+ */
+import type { ArtifactSchema, WorkItem } from "@agentrail/contracts";
+import { describe, expect, it } from "vitest";
+import {
+  type AgentStageExecutor,
+  artifactProblem,
+  classify,
+  evalCel,
+  evalCondition,
+  type FactoryDocument,
+  memoryBlobStore,
+  renderTemplate,
+  scopeOf,
+  scriptedExecutor,
+} from "../src/index.ts";
+import { setup } from "./fixture.ts";
+
+/** `hypotheses` in examples/workflows/sre.investigate.yaml: both fields optional. */
+const HYPOTHESES = {
+  type: "object",
+  properties: {
+    confidence: { type: "string", enum: ["low", "medium", "high"] },
+    needs_code_fix: { type: "boolean" },
+  },
+} as const satisfies ArtifactSchema;
+
+const work: WorkItem = {
+  id: "w_1",
+  title: "Checkout latency doubled",
+  source: { type: "web" },
+  requester: { kind: "user", id: "a" },
+  domain: "software",
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
+const smallChange = { paths: ["README.md"], linesChanged: 3, filesChanged: 1 };
+const risk = {
+  default: "low" as const,
+  classify: [{ when: "change.lines_changed > 500", tier: "high" as const }],
+};
+
+const withHypotheses = (content: Record<string, unknown>) =>
+  scopeOf({
+    workItem: work,
+    change: smallChange,
+    artifacts: { hypotheses: { schema: HYPOTHESES, content } },
+  });
+
+describe("an artifact's content in CEL", () => {
+  it("doesn't fail expressions that don't read it, whatever it holds", () => {
+    for (const needs_code_fix of [true, null, "yes"]) {
+      const scope = withHypotheses({ confidence: "medium", needs_code_fix });
+      expect(evalCondition("change.lines_changed < 10", scope)).toEqual({ ok: true, value: true });
+      expect(classify(risk, scope)).toEqual({ tier: "low", rule: "default", errors: [] });
+      expect(renderTemplate("{{ work.title }}", scope)).toEqual({ ok: true, value: work.title });
+    }
+  });
+
+  it("reads a null field as absent", () => {
+    const scope = withHypotheses({ confidence: "medium", needs_code_fix: null });
+    expect(evalCondition("has(hypotheses.needs_code_fix)", scope)).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(evalCondition("hypotheses.confidence == 'medium'", scope)).toEqual({
+      ok: true,
+      value: true,
+    });
+    // Reading the absent field itself still fails, as for a field the agent left out.
+    expect(evalCondition("hypotheses.needs_code_fix", scope).ok).toBe(false);
+  });
+
+  it("still fails closed where an expression reads content it can't bind", () => {
+    const scope = withHypotheses({ confidence: "medium", needs_code_fix: "yes" });
+    expect(evalCondition("hypotheses.needs_code_fix", scope)).toEqual({
+      ok: false,
+      error: "hypotheses.needs_code_fix: expected bool",
+    });
+    const reading = {
+      default: "low" as const,
+      classify: [{ when: "hypotheses.needs_code_fix", tier: "high" as const }],
+    };
+    expect(classify(reading, scope).tier).toBe("high");
+  });
+
+  it("binds a variable an expression only names in a string or as a local", () => {
+    const scope = withHypotheses({ confidence: "medium", needs_code_fix: "yes" });
+    expect(evalCondition("work.title != 'hypotheses'", scope)).toEqual({ ok: true, value: true });
+    expect(evalCel("[1, 2].exists(hypotheses, hypotheses > 1)", scope)).toEqual({
+      ok: true,
+      value: true,
+    });
+  });
+
+  it("keeps null where the schema leaves a field's type open", () => {
+    const scope = scopeOf({
+      workItem: work,
+      artifacts: {
+        notes: {
+          schema: { type: "object", properties: { meta: { type: "object" } } },
+          content: { meta: { owner: null } },
+        },
+      },
+    });
+    expect(evalCondition("notes.meta.owner == null", scope)).toEqual({ ok: true, value: true });
+  });
+});
+
+describe("artifactProblem", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      count: { type: "integer" },
+      score: { type: "number" },
+      tags: { type: "array", items: { type: "string" } },
+      nested: { type: "object", properties: { level: { type: "integer" } } },
+      meta: { type: "object" },
+    },
+  } as const satisfies ArtifactSchema;
+
+  it("accepts what CEL binds: absent and null fields, extra fields, open objects", () => {
+    expect(artifactProblem("a", {}, schema)).toBeUndefined();
+    expect(
+      artifactProblem(
+        "a",
+        {
+          count: 3,
+          score: 2,
+          tags: ["x"],
+          nested: { level: null },
+          meta: { any: [1, null] },
+          extra: "x",
+        },
+        schema,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("names the field CEL couldn't bind, and what it holds", () => {
+    expect(artifactProblem("a", { count: 2.5 }, schema)).toBe(
+      "a.count must be a whole number, not the number 2.5",
+    );
+    expect(artifactProblem("a", { score: "high" }, schema)).toBe(
+      'a.score must be a number, not the string "high"',
+    );
+    expect(artifactProblem("a", { tags: ["x", 3] }, schema)).toBe(
+      "a.tags[1] must be a string, not the number 3",
+    );
+    expect(artifactProblem("a", { tags: ["x", null] }, schema)).toBe(
+      "a.tags[1] must be a string, not null",
+    );
+    expect(artifactProblem("a", { nested: { level: "2" } }, schema)).toBe(
+      'a.nested.level must be a whole number, not the string "2"',
+    );
+    expect(artifactProblem("a", { nested: [] }, schema)).toBe(
+      "a.nested must be an object, not a list",
+    );
+    expect(artifactProblem("a", [], schema)).toBe("a must be an object, not a list");
+    expect(artifactProblem("h", { needs_code_fix: "yes" }, HYPOTHESES)).toBe(
+      'h.needs_code_fix must be true or false, not the string "yes"',
+    );
+  });
+});
+
+// ─── End to end: the coordinator, the workflow engine and the scheduler ──────────────────────────
+
+const workflow: FactoryDocument = {
+  file: ".factory/workflows/sre.demo.yaml",
+  data: {
+    apiVersion: "factory/v1beta1",
+    kind: "WorkflowTemplate",
+    metadata: { name: "sre.demo", version: 1 },
+    spec: {
+      artifacts: {
+        hypotheses: { type: "sre/incident_v1", schema: HYPOTHESES },
+        report: { type: "text/markdown" },
+      },
+      stages: [
+        { id: "investigate", kind: "agent", outputs: ["hypotheses"] },
+        // Reads only the work item, never `hypotheses`.
+        { id: "summarize", kind: "agent", outputs: ["report"], when: "work.title != ''" },
+      ],
+    },
+  },
+};
+
+/** The scripted agent, except that `hypotheses` is the JSON an investigation agent writes. */
+function writing(content: Record<string, unknown>, blobs: ReturnType<typeof memoryBlobStore>) {
+  const inner = scriptedExecutor({ blobs });
+  const executor: AgentStageExecutor = {
+    async run(req, hooks) {
+      const outcome = await inner.run(req, hooks);
+      if (outcome.kind !== "submitted") return outcome;
+      const artifacts = await Promise.all(
+        outcome.artifacts.map(async (a) => {
+          if (a.type !== "sre/incident_v1") return a;
+          const text = JSON.stringify(content);
+          const hash = await blobs.put(text, "application/json");
+          return { ...a, hash, mediaType: "application/json", sizeBytes: text.length };
+        }),
+      );
+      return { ...outcome, artifacts };
+    },
+  };
+  return executor;
+}
+
+async function runWith(content: Record<string, unknown>) {
+  const blobs = memoryBlobStore();
+  const t = await setup({
+    docs: [workflow],
+    blobs,
+    scheduler: { executor: writing(content, blobs) },
+  });
+  const runId = await t.submit({ workflow: "sre.demo" });
+  await t.drain();
+  const events = await t.events(runId);
+  return {
+    view: await t.view(runId),
+    started: events.flatMap((e) => (e.type === "stage.started" ? [e.payload.stage.id] : [])),
+    refusals: events.flatMap((e) =>
+      e.type === "stage.completed" && e.payload.error?.code === "invalid_output"
+        ? [e.payload.error.message]
+        : [],
+    ),
+  };
+}
+
+describe("a run whose agent writes a JSON artifact", () => {
+  it("goes on when a field is null: the field is absent", async () => {
+    const r = await runWith({ confidence: "medium", needs_code_fix: null });
+    expect(r.view.status).toBe("succeeded");
+    expect(r.started).toEqual(["investigate", "summarize"]);
+  });
+
+  it("refuses content CEL can't bind at the stage that wrote it, naming the field", async () => {
+    const r = await runWith({ confidence: "medium", needs_code_fix: "yes" });
+    const refusal =
+      'The agent\'s submission was refused: hypotheses.needs_code_fix must be true or false, not the string "yes".';
+    // Refused, retried once, refused again: the run fails at investigate, never at summarize.
+    expect(r.refusals).toEqual([refusal, refusal]);
+    expect(r.started).toEqual(["investigate", "investigate"]);
+    expect(r.view.status).toBe("failed");
+    expect(r.view.reason).toBe("stage_failed");
+  });
+});
