@@ -196,8 +196,8 @@ export function invalidOutputs(
       if (!list.ok) return `${a.name} isn't a valid task list (${list.problems[0]})`;
     }
     // JSON content CEL couldn't bind as the declared schema says: refused here, at the stage
-    // that wrote it, rather than failing a later stage's `when` or the risk rules.
-    const content = decl?.schema === undefined ? undefined : m.deps.contents.get(a.hash);
+    // that wrote it, rather than left for the expressions that read it to fail.
+    const content = m.deps.contents.get(a.hash);
     if (decl?.schema !== undefined && content !== undefined) {
       const problem = artifactProblem(a.name, content, decl.schema);
       if (problem) return problem;

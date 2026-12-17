@@ -1,9 +1,9 @@
 /**
- * An agent's JSON artifact and the CEL that reads it. A `null` field counts as absent, an
- * expression is bound only the variables it reads, and content CEL couldn't bind as the declared
- * schema says is refused when the attempt reports, naming the field. Before, one such field failed
- * every expression of the run: unrelated stages blocked as `policy_denied`, and every risk rule
- * counted as matching.
+ * An agent's JSON artifact and the CEL that reads it. A `null` field counts as absent, content CEL
+ * can't bind is left unbound so it fails only the expressions that read it, and such content is
+ * refused when the attempt reports, naming the field. Before, one such field failed every
+ * expression of the run: unrelated stages blocked as `policy_denied`, and every risk rule counted
+ * as matching.
  */
 import type { ArtifactSchema, WorkItem } from "@agentrail/contracts";
 import { describe, expect, it } from "vitest";
@@ -79,7 +79,7 @@ describe("an artifact's content in CEL", () => {
     const scope = withHypotheses({ confidence: "medium", needs_code_fix: "yes" });
     expect(evalCondition("hypotheses.needs_code_fix", scope)).toEqual({
       ok: false,
-      error: "hypotheses.needs_code_fix: expected bool",
+      error: "no such attribute(s): hypotheses",
     });
     const reading = {
       default: "low" as const,
@@ -88,7 +88,7 @@ describe("an artifact's content in CEL", () => {
     expect(classify(reading, scope).tier).toBe("high");
   });
 
-  it("binds a variable an expression only names in a string or as a local", () => {
+  it("leaves content it can't bind unbound, so a name in a string or a local is unaffected", () => {
     const scope = withHypotheses({ confidence: "medium", needs_code_fix: "yes" });
     expect(evalCondition("work.title != 'hypotheses'", scope)).toEqual({ ok: true, value: true });
     expect(evalCel("[1, 2].exists(hypotheses, hypotheses > 1)", scope)).toEqual({
@@ -141,29 +141,25 @@ describe("artifactProblem", () => {
     ).toBeUndefined();
   });
 
-  it("names the field CEL couldn't bind, and what it holds", () => {
-    expect(artifactProblem("a", { count: 2.5 }, schema)).toBe(
-      "a.count must be a whole number, not the number 2.5",
-    );
-    expect(artifactProblem("a", { score: "high" }, schema)).toBe(
-      'a.score must be a number, not the string "high"',
-    );
-    expect(artifactProblem("a", { tags: ["x", 3] }, schema)).toBe(
-      "a.tags[1] must be a string, not the number 3",
-    );
-    expect(artifactProblem("a", { tags: ["x", null] }, schema)).toBe(
-      "a.tags[1] must be a string, not null",
-    );
+  it("names the field CEL couldn't bind, in CEL's own words", () => {
+    expect(artifactProblem("a", { count: 2.5 }, schema)).toBe("a.count: expected int");
+    expect(artifactProblem("a", { score: "high" }, schema)).toBe("a.score: expected double");
+    expect(artifactProblem("a", { tags: ["x", 3] }, schema)).toBe("a.tags[1]: expected string");
+    expect(artifactProblem("a", { tags: ["x", null] }, schema)).toBe("a.tags[1]: expected string");
     expect(artifactProblem("a", { nested: { level: "2" } }, schema)).toBe(
-      'a.nested.level must be a whole number, not the string "2"',
+      "a.nested.level: expected int",
     );
-    expect(artifactProblem("a", { nested: [] }, schema)).toBe(
-      "a.nested must be an object, not a list",
-    );
-    expect(artifactProblem("a", [], schema)).toBe("a must be an object, not a list");
+    expect(artifactProblem("a", { nested: [] }, schema)).toBe("a.nested: expected record");
+    expect(artifactProblem("a", [], schema)).toBe("a: expected record");
     expect(artifactProblem("h", { needs_code_fix: "yes" }, HYPOTHESES)).toBe(
-      'h.needs_code_fix must be true or false, not the string "yes"',
+      "h.needs_code_fix: expected bool",
     );
+  });
+
+  it("refuses what CEL's binder refuses inside a free-form field, such as too deep a nesting", () => {
+    let deep: unknown = 1;
+    for (let i = 0; i < 70; i++) deep = [deep];
+    expect(artifactProblem("a", { meta: { deep } }, schema)).toContain("maximum depth");
   });
 });
 
@@ -240,8 +236,7 @@ describe("a run whose agent writes a JSON artifact", () => {
 
   it("refuses content CEL can't bind at the stage that wrote it, naming the field", async () => {
     const r = await runWith({ confidence: "medium", needs_code_fix: "yes" });
-    const refusal =
-      'The agent\'s submission was refused: hypotheses.needs_code_fix must be true or false, not the string "yes".';
+    const refusal = "The agent's submission was refused: hypotheses.needs_code_fix: expected bool.";
     // Refused, retried once, refused again: the run fails at investigate, never at summarize.
     expect(r.refusals).toEqual([refusal, refusal]);
     expect(r.started).toEqual(["investigate", "investigate"]);
