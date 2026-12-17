@@ -269,6 +269,26 @@ export default function SettingsScreen() {
 
             <View style={styles.divider} />
 
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="Privacy Policy"
+              accessibilityHint="Opens the AgentRail privacy policy in your browser"
+              onPress={() => void Linking.openURL("https://agentrail.co/privacy")}
+              style={({ pressed }) => [styles.actionRow, pressed && baseStyles.pressed]}
+            >
+              <View style={baseStyles.grow}>
+                <Text {...dynamicTypeProps("subheading")} style={baseStyles.subheading}>
+                  Privacy Policy
+                </Text>
+                <Text {...dynamicTypeProps("caption")} style={baseStyles.muted}>
+                  agentrail.co/privacy
+                </Text>
+              </View>
+              <TabIcon name="chevron" size={16} color={colors.muted} />
+            </Pressable>
+
+            <View style={styles.divider} />
+
             <View style={styles.switchRow}>
               <View style={styles.switchIcon}>
                 <TabIcon name="lock" size={18} color={colors.accent} />

@@ -315,6 +315,9 @@ export function createPairingController(options: PairingControllerOptions) {
           localPrivateKey: keys.privateKey,
           remotePublicKey: payload.hostPublicKey,
           pairingNonce: payload.pairingNonce,
+          hostId: payload.hostId,
+          hostPublicKey: payload.hostPublicKey,
+          clientPublicKey: keys.publicKey,
         };
         const verificationCode = await deriveVerificationCode(keyInput);
         const sessionKeys = await deriveSessionKeys({ ...keyInput, role: "client" });

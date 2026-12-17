@@ -1113,12 +1113,22 @@ describe("Design Mode in the workspace", () => {
     expect(pastedElement("{").ok).toBe(false);
   });
 
-  it("goes to the agent in the tab on show", () => {
-    const from = { sessions: [session()], runs: [run(), run({ id: "r_2", state: "succeeded" })] };
-    expect(designTarget(sessionTab(session()).content, from)).toMatchObject({
+  it("goes to the agent in the tab on show and rejects plain shell sessions", () => {
+    const agent = session({ id: "s1", harness: "claude-code" });
+    const shell = session({ id: "s2", harness: "shell" });
+    const unknown = session({ id: "s3" });
+    const from = {
+      sessions: [agent, shell, unknown],
+      runs: [run(), run({ id: "r_2", state: "succeeded" })],
+    };
+    expect(designTarget(sessionTab(agent).content, from)).toMatchObject({
       kind: "session",
       id: "s1",
+      harness: "claude-code",
     });
+    // Raw shell sessions must never receive untrusted Design Mode prompts
+    expect(designTarget(sessionTab(shell).content, from)).toBeUndefined();
+    expect(designTarget(sessionTab(unknown).content, from)).toBeUndefined();
     expect(designTarget(diffTab(run()).content, from)).toMatchObject({ id: "r_1", running: true });
     // A finished run has no agent to hear it
     expect(designTarget(chatTab(run({ id: "r_2" })).content, from)).toBeUndefined();
@@ -1135,7 +1145,7 @@ describe("Design Mode in the workspace", () => {
       },
     };
     const { host, calls } = answering({ ok: true, value: {} });
-    const target = { kind: "session" as const, id: "s1", title: "Fix" };
+    const target = { kind: "session" as const, id: "s1", title: "Fix", harness: "claude-code" };
     await sendDesignPrompt({ client, host, target, prompt: prompt() });
     expect(calls[0]).toMatchObject({
       op: "sessions.frame",
@@ -1167,8 +1177,10 @@ describe("Design Mode in the workspace", () => {
         () => "sent",
         (e: Error) => e.message,
       );
-    const toSession = { kind: "session" as const, id: "s1", title: "Fix" };
+    const toSession = { kind: "session" as const, id: "s1", title: "Fix", harness: "codex" };
+    const toShell = { kind: "session" as const, id: "s2", title: "zsh", harness: "shell" };
     expect(await send(undefined)).toContain("No agent");
+    expect(await send(toShell, answering({ ok: true, value: {} }).host)).toContain("not a shell");
     expect(await send(toSession)).toContain("another computer");
     expect(await send(toSession, answering({ ok: false, error: "gone" }).host)).toBe("gone");
     expect(await send({ kind: "run", id: "r_1", title: "Fix", running: true })).toBe("not now");

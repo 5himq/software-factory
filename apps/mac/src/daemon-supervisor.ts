@@ -64,7 +64,8 @@ export type DaemonSpawn = (
 /** Where the running daemon is remembered between launches (the Keychain store). */
 export interface DaemonMemory {
   get(): string | null;
-  set(value: string): void;
+  /** Returns `false` if the credential could not be persisted (e.g. Keychain unavailable). */
+  set(value: string): boolean | void;
   clear(): void;
 }
 
@@ -159,6 +160,8 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
   let lastExit: DaemonStatus["lastExit"];
   let cancelRetry: (() => void) | undefined;
   let cancelPoll: (() => void) | undefined;
+  /** True only when the current connection was recalled or persisted to `options.memory`. */
+  let persisted = false;
   /** Changes whenever the daemon we follow does, so a late answer about an old one is ignored. */
   let generation = 0;
 
@@ -191,23 +194,65 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
     health = undefined;
     missed = 0;
     attached = false;
+    persisted = false;
+  }
+
+  type CheckResult =
+    | { kind: "ok"; health: Health }
+    | { kind: "rejected" }
+    | { kind: "inconclusive" };
+
+  async function probe(to: DaemonConnection): Promise<CheckResult> {
+    try {
+      const res = await doFetch(new URL(HEALTH_PATH, to.url), {
+        headers: { authorization: `Bearer ${to.token}` },
+        signal: AbortSignal.timeout(healthTimeoutMs),
+        redirect: "error",
+      });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return res.status === 401 || res.status === 403 || res.status === 404
+          ? { kind: "rejected" }
+          : { kind: "inconclusive" };
+      }
+      const parsed = await readHealth(res);
+      return parsed ? { kind: "ok", health: parsed } : { kind: "inconclusive" };
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      const code =
+        typeof (error as { cause?: { code?: unknown }; code?: unknown })?.code === "string"
+          ? (error as { code: string }).code
+          : typeof (error as { cause?: { code?: unknown } })?.cause?.code === "string"
+            ? (error as { cause: { code: string } }).cause.code
+            : "";
+      if (name === "TimeoutError" || name === "AbortError") return { kind: "inconclusive" };
+      if (code === "ECONNREFUSED") return { kind: "rejected" };
+      return { kind: "inconclusive" };
+    }
   }
 
   async function check(to: DaemonConnection): Promise<Health | undefined> {
-    const res = await doFetch(new URL(HEALTH_PATH, to.url), {
-      headers: { authorization: `Bearer ${to.token}` },
-      signal: AbortSignal.timeout(healthTimeoutMs),
-      redirect: "error",
-    });
-    if (!res.ok) {
-      await res.body?.cancel();
-      return undefined;
-    }
-    return readHealth(res);
+    const res = await probe(to);
+    return res.kind === "ok" ? res.health : undefined;
+  }
+
+  /** Probes health with one immediate retry to absorb a transient timeout. */
+  async function probeWithRetry(to: DaemonConnection): Promise<CheckResult> {
+    const first = await probe(to);
+    if (first.kind === "ok") return first;
+    return probe(to);
   }
 
   function remember(pid: number) {
-    if (connection) options.memory?.set(JSON.stringify({ ...connection, pid }));
+    if (!connection || !options.memory) {
+      persisted = false;
+      return;
+    }
+    const saved = options.memory.set(JSON.stringify({ ...connection, pid }));
+    persisted = saved !== false;
+    if (!persisted) {
+      log("[daemon] could not persist daemon credentials; sessions will stop when the app quits");
+    }
   }
 
   function recall(): (DaemonConnection & { pid: number }) | undefined {
@@ -344,15 +389,32 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
     const known = recall();
     if (!known) return false;
     const current = generation;
-    const answer = await check(known).catch(() => undefined);
+    const probed = await probeWithRetry(known);
     if (current !== generation) return true;
-    if (answer?.pid !== known.pid) {
+    if (probed.kind !== "ok") {
+      // Preserve credentials when an inconclusive check happens while the remembered PID is alive.
+      if (probed.kind === "inconclusive" && signal(known.pid, 0)) {
+        connection = { url: known.url, token: known.token };
+        health = { pid: known.pid, version: "unknown", activeSessions: 0, uptimeMs: 0 };
+        attached = true;
+        persisted = true;
+        log(`[daemon] remembered pid ${known.pid} is alive but unresponsive; keeping credentials`);
+        emit("unresponsive", { pid: known.pid });
+        schedulePoll();
+        return true;
+      }
+      options.memory?.clear();
+      return false;
+    }
+    const answer = probed.health;
+    if (answer.pid !== known.pid) {
       options.memory?.clear();
       return false;
     }
     connection = { url: known.url, token: known.token };
     health = answer;
     attached = true;
+    persisted = true;
     startedAt = now() - answer.uptimeMs;
     log(`[daemon] attached to pid ${answer.pid} with ${answer.activeSessions} active sessions`);
     emit("running");
@@ -382,13 +444,41 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
       return;
     }
     if (pid === undefined) return;
-    // A process id can be reused: signal it only if it still answers with our token.
-    const answer = connection && (await check(connection).catch(() => undefined));
-    if (answer?.pid === pid && signal(pid, "SIGTERM")) {
+    // Already exited on its own.
+    if (!signal(pid, 0)) {
+      forget();
+      options.memory?.clear();
+      emit("stopped");
+      return;
+    }
+    // A process id can be reused: signal it only after verifying it still answers with our token.
+    const probed = connection
+      ? await probeWithRetry(connection)
+      : { kind: "inconclusive" as const };
+    if (probed.kind === "inconclusive") {
+      log(
+        `[daemon] could not verify attached daemon pid ${pid} before stopping; keeping credentials`,
+      );
+      emit("unresponsive", { pid });
+      schedulePoll();
+      return;
+    }
+    if (probed.kind === "ok" && probed.health.pid === pid && signal(pid, "SIGTERM")) {
       const deadline = now() + killTimeoutMs;
       while (signal(pid, 0) && now() < deadline)
         await new Promise<void>((resolve) => void setTimer(resolve, 100));
-      if (signal(pid, 0)) signal(pid, "SIGKILL");
+      if (signal(pid, 0)) {
+        signal(pid, "SIGKILL");
+        const killDeadline = now() + Math.min(killTimeoutMs, 1000);
+        while (signal(pid, 0) && now() < killDeadline)
+          await new Promise<void>((resolve) => void setTimer(resolve, 50));
+      }
+      if (signal(pid, 0)) {
+        log(`[daemon] attached daemon pid ${pid} is still alive after SIGKILL`);
+        emit("unresponsive", { pid });
+        schedulePoll();
+        return;
+      }
     }
     forget();
     options.memory?.clear();
@@ -426,8 +516,8 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
      * Returns false when no daemon will be left running.
      */
     detach(): boolean {
-      // Not ready yet: there is no address to find it by later, so it has to be stopped.
-      if (!connection) return false;
+      // Not ready yet, or credentials couldn't be saved: next launch could not reattach, so stop it.
+      if (!connection || (options.memory && !persisted)) return false;
       child = undefined;
       forget();
       status = { state: "idle", attached: false, restarts };

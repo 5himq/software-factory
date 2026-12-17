@@ -319,8 +319,22 @@ it("sends only state to a followed run and prunes permanent activity bounces", a
     "/3/device/test-token-bounce",
   ]);
   expect(sends[0]?.body).toMatchObject({
-    aps: { event: "update", "content-state": { runId: follow.runId, status: "running" } },
+    aps: {
+      event: "update",
+      "content-state": {
+        stage: "code",
+        status: "running",
+        gatesPassed: 0,
+        gatesTotal: 0,
+        needsApproval: false,
+      },
+    },
   });
+  const contentState = (
+    sends[0]?.body as { aps?: { "content-state"?: Record<string, unknown> } } | undefined
+  )?.aps?.["content-state"];
+  expect(typeof contentState?.elapsedOrigin).toBe("number");
+  expect(typeof contentState?.updatedAt).toBe("number");
   expect(JSON.stringify(sends)).not.toContain("onboarding");
   expect(
     state.deviceFamilies?.find((f) => f.userId === session.user.id)?.liveActivities,
@@ -383,4 +397,22 @@ it("drops registrations and widgets on remote revocation and logout", async () =
     (await request("GET", routes.widgetSnapshot, undefined, headers(second.token))).status,
   ).toBe(401);
   expect((await persisted()).deviceFamilies).toHaveLength(0);
+  // Revocation and logout emit immediate Live Activity `end` pushes with Swift ContentState shape.
+  await new Promise((r) => setTimeout(r, 30));
+  const ends = sends.filter(
+    (send) => (send.body as { aps?: { event?: string } }).aps?.event === "end",
+  );
+  expect(ends.length).toBeGreaterThanOrEqual(2);
+  expect(ends[0]?.body).toMatchObject({
+    aps: {
+      event: "end",
+      "content-state": {
+        stage: "approve",
+        status: "canceled",
+        gatesPassed: 0,
+        gatesTotal: 0,
+        needsApproval: false,
+      },
+    },
+  });
 });

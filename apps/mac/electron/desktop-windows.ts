@@ -18,19 +18,26 @@ const LOADING = (name: string, text: string) =>
     `<!doctype html><meta charset="utf-8"><title>${name}</title><style>:root{color-scheme:light dark}body{font:15px system-ui;display:grid;place-items:center;height:100vh;margin:0;background:light-dark(#f4f6f8,#000);color:light-dark(#52606d,#a1a1a1)}</style><p role="status">${text}</p>`,
   )}`;
 
+/** Expected same-origin redirects for hidden owner sign-in windows, scoped by webContents id. */
+const hiddenLoginOrigins = new Map<number, string>();
+
 /** Applies to every page the app ever opens, whoever opens it. */
 export function guardPages(appOrigin: () => string | undefined) {
   app.on("web-contents-created", (_event: unknown, contents: WebContents) => {
     const follow = (event: { preventDefault(): void }, url: string) => {
-      const policy = navigationPolicy(url, appOrigin());
+      const origin = hiddenLoginOrigins.get(contents.id) ?? appOrigin();
+      const policy = navigationPolicy(url, origin);
       if (policy === "allow") return;
       event.preventDefault();
-      if (policy === "browser") void shell.openExternal(url);
+      if (!hiddenLoginOrigins.has(contents.id) && policy === "browser") {
+        void shell.openExternal(url);
+      }
     };
     contents.on("will-navigate", follow);
     contents.on("will-redirect", follow);
     contents.on("will-attach-webview", (event) => event.preventDefault());
     contents.setWindowOpenHandler(({ url }) => {
+      if (hiddenLoginOrigins.has(contents.id)) return { action: "deny" };
       const policy = navigationPolicy(url, appOrigin());
       if (policy === "browser") void shell.openExternal(url);
       // Our own pages open in the window manager's windows, through the bridge.
@@ -181,9 +188,12 @@ export async function signInHidden(loginUrl: string): Promise<void> {
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
+  const contentsId = window.webContents.id;
+  hiddenLoginOrigins.set(contentsId, new URL(loginUrl).origin);
   try {
     await window.loadURL(loginUrl);
   } finally {
+    hiddenLoginOrigins.delete(contentsId);
     window.destroy();
   }
 }

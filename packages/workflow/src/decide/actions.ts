@@ -44,6 +44,7 @@ import { status } from "./status.ts";
 
 /** Formats optional inline diff comments onto a guidance message so the agent receives every annotation. */
 function formatGuidanceMessage(
+  m: DecisionContext,
   message: string,
   diffComments: readonly DiffLineComment[] | undefined,
 ): string {
@@ -53,6 +54,16 @@ function formatGuidanceMessage(
   if (parsed === undefined) {
     refuse("invalid_decision", "Invalid inline diff comments.");
     return base;
+  }
+  const activeHash = currentChange(m.s)?.hash;
+  for (const c of parsed) {
+    if (c.artifactHash !== undefined && (!activeHash || c.artifactHash !== activeHash)) {
+      refuse(
+        "stale_binding",
+        "An inline diff comment references a change that is no longer current.",
+      );
+      return base;
+    }
   }
   const lines = parsed.map((c) => {
     const range = c.endLine === undefined ? `${c.line}` : `${c.line}-${c.endLine}`;
@@ -112,7 +123,7 @@ export function act(
       return;
     }
     case "guide": {
-      const message = formatGuidanceMessage(action.message, action.diffComments);
+      const message = formatGuidanceMessage(m, action.message, action.diffComments);
       if (collect && reviewApprovalId) {
         const a = s.approvals[reviewApprovalId];
         if (
@@ -165,7 +176,7 @@ export function act(
         id: (target as AgentStage).id,
         attempt: (m.s.attempts[(target as AgentStage).id] ?? 0) + 1,
       };
-      status(m, "running", { reason: "guide", detail: message.slice(0, 2000), stage: next });
+      status(m, "running", { reason: "guide", detail: message, stage: next });
       retryAgent(m, target as AgentStage, "guidance");
       return;
     }

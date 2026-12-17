@@ -534,12 +534,30 @@ const REFUSAL: Record<string, string> = {
 };
 
 /** Inline diff comments converted to `approval.decided` line comments with file/range context. */
-function diffLineComments(given: readonly DiffLineComment[] | undefined): LineComment[] {
+function diffLineComments(
+  m: DecisionContext,
+  bindsTo: readonly Binding[],
+  given: readonly DiffLineComment[] | undefined,
+): LineComment[] {
   if (!given?.length) return [];
   const parsed = parseDiffLineComments(given);
   if (parsed === undefined) {
     refuse("invalid_decision", "Invalid inline diff comments.");
     return [];
+  }
+  const activeHash = currentChange(m.s)?.hash;
+  for (const c of parsed) {
+    if (
+      c.artifactHash !== undefined &&
+      c.artifactHash !== activeHash &&
+      !bindsTo.some((b) => b.hash === c.artifactHash)
+    ) {
+      refuse(
+        "stale_binding",
+        "An inline diff comment references a change that is no longer current.",
+      );
+      return [];
+    }
   }
   return parsed.map((c) => {
     const range = c.endLine === undefined ? `${c.line}` : `${c.line}-${c.endLine}`;
@@ -624,7 +642,7 @@ export function decideApproval(
   const comment = action.comment?.trim() ?? "";
   const comments = lineComments([
     ...(action.comments ?? []),
-    ...diffLineComments(action.diffComments),
+    ...diffLineComments(m, approval.bindsTo, action.diffComments),
   ]);
   // What the policy and the agent read: the comment, then each line comment.
   const said = feedbackText(comment, comments, via);

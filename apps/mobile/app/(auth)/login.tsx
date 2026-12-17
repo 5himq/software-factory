@@ -7,7 +7,9 @@ import { useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Linking,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -411,6 +413,17 @@ export default function LoginScreen() {
               )}
             </Card>
           )}
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel="Privacy Policy"
+            accessibilityHint="Opens the AgentRail privacy policy in your browser"
+            onPress={() => void Linking.openURL("https://agentrail.co/privacy")}
+            style={styles.privacyFooter}
+          >
+            <Text {...dynamicTypeProps("caption")} style={baseStyles.muted}>
+              Privacy Policy
+            </Text>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -462,6 +475,10 @@ const loginStyles = createMobileStyles((colors) =>
       flex: 1,
       height: StyleSheet.hairlineWidth,
       backgroundColor: colors.border,
+    },
+    privacyFooter: {
+      alignItems: "center",
+      paddingVertical: spacing[12],
     },
   }),
 );

@@ -443,7 +443,7 @@ export function BrowserPreviewPane({
                     title={`Preview: ${activeTarget.label}`}
                     src={activeTarget.url}
                     className="sf-preview__iframe"
-                    sandbox="allow-scripts allow-forms allow-same-origin"
+                    sandbox="allow-scripts allow-forms"
                     referrerPolicy="no-referrer"
                   />
                 </div>

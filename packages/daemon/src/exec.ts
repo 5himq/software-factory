@@ -47,8 +47,15 @@ export function runCommand(
       timedOut = true;
       kill();
     }, options.timeoutMs);
+    let settled = false;
+    let drainTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      if (drainTimer) clearTimeout(drainTimer);
+      child.stdout.destroy();
+      child.stderr.destroy();
       resolve({
         ok: code === 0 && !timedOut,
         ...(code === null ? {} : { code }),
@@ -59,6 +66,11 @@ export function runCommand(
     child.on("error", (error) => {
       text.stderr += error.message;
       finish(null);
+    });
+    // Resolve shortly after `exit` even if a background child keeps stdout/stderr open.
+    child.on("exit", (code) => {
+      drainTimer = setTimeout(() => finish(code), 50);
+      drainTimer.unref?.();
     });
     child.on("close", finish);
     child.stdin.on("error", () => {});

@@ -268,6 +268,9 @@ export function createPairingHost(options: PairingHostOptions): PairingHost {
         localPrivateKey: current.privateKey,
         remotePublicKey: clientPublicKey,
         pairingNonce,
+        hostId,
+        hostPublicKey: current.publicKey,
+        clientPublicKey,
       };
       const clientId = `c_${(await sha256Hex(clientPublicKey)).slice(0, 32)}`;
       let keys: Awaited<ReturnType<typeof deriveSessionKeys>>;

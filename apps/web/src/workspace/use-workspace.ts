@@ -54,7 +54,8 @@ export function useWorkspace(host: WorkspaceHost | undefined) {
 
   const reloadWorktrees = usePoll(async () => {
     if (!host) return;
-    const known = await host.repos.list();
+    const raw = await host.repos.list();
+    const known = Array.isArray(raw) ? raw : [];
     setRepos(known);
     const lists = new Map<string, readonly Worktree[]>();
     for (const { root } of known) {

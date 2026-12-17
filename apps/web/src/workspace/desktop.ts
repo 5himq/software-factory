@@ -52,6 +52,7 @@ export type StreamListener = {
 export type DesktopState = {
   platform: string;
   windowId: string;
+  mode?: "local" | "coordinator" | "replica" | "remote" | "hosted";
   daemon: { state: string };
   hosted: { signedIn: boolean; email?: string };
   /** This window's tabs, as last reported. */

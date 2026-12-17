@@ -260,7 +260,7 @@ describe("outliving the app", () => {
       t.setHealth(health);
       await t.supervisor.start();
       expect(t.children).toHaveLength(1);
-      expect(t.signals).toEqual([]);
+      expect(t.signals.filter(([, s]) => s !== 0)).toEqual([]);
     }
   });
 
@@ -289,7 +289,7 @@ describe("outliving the app", () => {
     expect(t.children).toHaveLength(1);
   });
 
-  it("doesn't signal a process that took over the daemon's id", async () => {
+  it("doesn't signal a process that took over the daemon's id and preserves credentials on inconclusive stop", async () => {
     const memory = memoryOf(JSON.stringify({ url: URL_, token: createDaemonToken(), pid: 77 }));
     const t = setup({ memory });
     t.setHealth({ pid: 77, activeSessions: 0 });
@@ -298,6 +298,24 @@ describe("outliving the app", () => {
     t.setHealth(undefined);
     await t.supervisor.stop();
     expect(t.signals.filter(([, s]) => s !== 0)).toEqual([]);
+    expect(t.supervisor.status.state).toBe("unresponsive");
+    expect(memory.value).not.toBeNull();
+  });
+
+  it("refuses to detach when credential persistence fails", async () => {
+    const unwritable: DaemonMemory = {
+      get: () => null,
+      set: () => false,
+      clear: () => {},
+    };
+    const t = setup({ memory: unwritable });
+    await t.supervisor.start();
+    t.children[0]?.say(
+      `${JSON.stringify({ event: "ready", url: URL_, port: 41000, pid: 501, version: "0.3.0" })}\n`,
+    );
+    await settle();
+    expect(t.supervisor.detach()).toBe(false);
+    await t.supervisor.stop();
   });
 });
 

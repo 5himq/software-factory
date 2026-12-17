@@ -202,11 +202,18 @@ export function createTerminalBuffer(options: { maxLines?: number } = {}): Termi
     if (sequence[1] !== "[") return;
     const final = sequence.at(-1);
     const params = sequence.slice(2, -1);
-    // Private modes (`?25l` and the like) change nothing a viewer shows.
-    if (!/^[0-9;:]*$/.test(params)) return;
-    const amount = Math.min(MAX_COLUMNS, Number(params.split(";")[0] || 0));
-    if (final === "m") style = applySgr(style, params);
-    else if (final === "K") {
+    if (final === "m") {
+      // SGR supports colon-separated color subparameters (e.g. `38:2::r:g:b`).
+      if (!/^[0-9;:]*$/.test(params)) return;
+      style = applySgr(style, params);
+      return;
+    }
+    // Non-SGR CSI commands only accept semicolon-separated numeric parameters.
+    if (!/^[0-9;]*$/.test(params)) return;
+    const raw = Number(params.split(";")[0] || 0);
+    if (!Number.isFinite(raw)) return;
+    const amount = Math.min(MAX_COLUMNS, Math.max(0, Math.trunc(raw)));
+    if (final === "K") {
       if (amount === 0) cells.length = Math.min(cells.length, column);
       else if (amount === 2) cells = [];
       else for (let i = 0; i <= column && i < cells.length; i++) cells[i] = { char: " ", style };
@@ -244,8 +251,8 @@ export function createTerminalBuffer(options: { maxLines?: number } = {}): Termi
         else if (code === 0x0d) column = 0;
         else if (code === 0x08) column = Math.max(0, column - 1);
         else if (code === 0x09) {
-          do put(" ");
-          while (column % 8 !== 0);
+          const spaces = Math.min(8, 8 - (column % 8));
+          for (let i = 0; i < spaces; i++) put(" ");
         } else if (code >= 0x20 && code !== 0x7f) put(text.slice(at, at + width));
         at += width;
       }

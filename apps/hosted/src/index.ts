@@ -1,10 +1,12 @@
 import { mkdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KmsProvider } from "@agentrail/blobs";
 import {
   HOSTED_MOBILE_ROUTES,
   MOBILE_WORKSPACE_HEADER,
+  type MobileLiveActivityRegistrationRequest,
   parseMobileLoginRequest,
 } from "@agentrail/contracts";
 import { CSP, HSTS_HEADER, SECURITY_HEADERS, serveStatic, statusRoutes } from "@agentrail/server";
@@ -32,7 +34,7 @@ import {
   type Task,
 } from "./executor.ts";
 import { authenticateDelivery } from "./ingress.ts";
-import { watchActivities } from "./live-activities.ts";
+import { endLiveActivities, watchActivities } from "./live-activities.ts";
 import { sessionStream } from "./live-session.ts";
 import {
   bearerAllowed,
@@ -175,6 +177,17 @@ export async function createHostedApp(options: HostedOptions = {}) {
   const enrollFailures = failureThrottle();
   const pollFailures = failureThrottle(100);
   const approveFailures = failureThrottle();
+  const pendingCleanup = new Set<Promise<void>>();
+  const trackCleanup = (work: Promise<void>) => {
+    const tracked = work
+      .catch((err) => {
+        console.error("Hosted background cleanup failed", err);
+      })
+      .finally(() => {
+        pendingCleanup.delete(tracked);
+      });
+    pendingCleanup.add(tracked);
+  };
   const sinks = hostedSinks(options.placement);
   if (!options.placement) mkdirSync(dir, { recursive: true, mode: 0o700 });
   let provider = options.kms ?? (options.placement ? undefined : kmsProvider(dir));
@@ -556,6 +569,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
         );
       }
       const deleted: Workspace[] = [];
+      const droppedActivities: MobileLiveActivityRegistrationRequest[] = [];
       let follow: Workspace | undefined;
       const input =
         exchange ||
@@ -626,21 +640,32 @@ export async function createHostedApp(options: HostedOptions = {}) {
                 const scoped = sinks.transaction(w, tx);
                 const vault = vaultFor(w, kms, scoped);
                 for (const key of w.keys)
-                  await vault.deleteSecret("provider-account", "model_key/" + key.id);
+                  await vault.deleteSecret("provider-account", `model_key/${key.id}`);
                 for (const repo of w.repos)
                   for (const prefix of ["webhook_secret/", "forge_token/"])
                     await vault.deleteSecret("integration", prefix + repo.id);
-                await scoped.put("checkpoint", "workspace-deleted/" + w.id, "1");
+                await scoped.put("checkpoint", `workspace-deleted/${w.id}`, "1");
                 deleted.push(w);
               }),
+            (rows) => droppedActivities.push(...rows),
           );
         });
       });
+      if (droppedActivities.length > 0 && push.liveDriver) {
+        trackCleanup(endLiveActivities(droppedActivities, push.liveDriver));
+      }
       if (follow) (await activeRuntime(follow)).activities?.wake();
       for (const w of deleted) {
         const rt = runtimes.get(w.id);
         runtimes.delete(w.id);
-        if (rt) await (await rt).close();
+        trackCleanup(
+          (async () => {
+            if (rt) await (await rt).close();
+            if (storage.mode === "sqlite") {
+              await rm(storage.path(w), { recursive: true, force: true });
+            }
+          })(),
+        );
       }
       return result;
     }
@@ -922,6 +947,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
     },
     async close() {
       for (const r of runtimes.values()) await (await r).close();
+      await Promise.allSettled([...pendingCleanup]);
       await storage.catalog.close();
       await storage.close();
     },

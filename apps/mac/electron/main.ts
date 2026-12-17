@@ -13,6 +13,7 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -286,7 +287,7 @@ const daemon = superviseDaemon({
   spawn: detachedSpawn({ logPath: join(logs, "factoryd.log") }),
   memory: {
     get: () => keychain.get(DAEMON_ACCOUNT),
-    set: (value) => void keychain.set(DAEMON_ACCOUNT, value),
+    set: (value) => keychain.set(DAEMON_ACCOUNT, value),
     clear: () => keychain.delete(DAEMON_ACCOUNT),
   },
   log: (line) => log.write(line),
@@ -895,11 +896,12 @@ const updater = createUpdater({
   manifestUrl: release.manifestUrl ?? "",
   publicKey: MAC && !DEV ? release.publicKey : undefined,
   async stage() {
-    const dir = join(support, "updates");
-    rmSync(dir, { recursive: true, force: true });
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const path = join(dir, "update.zip");
-    const file = createWriteStream(`${path}.partial`, { mode: 0o600 });
+    const baseDir = join(support, "updates");
+    const stageDir = join(baseDir, "staging", randomUUID());
+    const currentDir = join(baseDir, "current");
+    mkdirSync(stageDir, { recursive: true, mode: 0o700 });
+    const partialPath = join(stageDir, "update.zip.partial");
+    const file = createWriteStream(partialPath, { mode: 0o600 });
     const failed = new Promise<never>((_, reject) => file.once("error", reject));
     failed.catch(() => {});
     const finished = () =>
@@ -914,12 +916,19 @@ const updater = createUpdater({
         ]),
       async commit() {
         await finished();
-        renameSync(`${path}.partial`, path);
-        return path;
+        mkdirSync(currentDir, { recursive: true, mode: 0o700 });
+        const committedName = `${randomUUID()}.zip`;
+        const committedPath = join(currentDir, committedName);
+        renameSync(partialPath, committedPath);
+        rmSync(stageDir, { recursive: true, force: true });
+        for (const entry of readdirSync(currentDir)) {
+          if (entry !== committedName) rmSync(join(currentDir, entry), { force: true });
+        }
+        return committedPath;
       },
       async discard() {
         file.destroy();
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(stageDir, { recursive: true, force: true });
       },
     };
   },

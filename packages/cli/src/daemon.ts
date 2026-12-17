@@ -4,7 +4,15 @@
  * the token comes in on stdin, one ready line goes out, and SIGTERM ends every terminal.
  */
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import {
@@ -74,6 +82,55 @@ function reposFrom(file: string, directLocal: boolean, err: (text: string) => vo
   };
 }
 
+function pidAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function acquireStateLock(stateDir: string): { path: string } | { error: string } {
+  const lockPath = join(stateDir, "daemon.pid");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(lockPath, "wx", 0o600);
+      try {
+        writeFileSync(fd, `${process.pid}\n`);
+      } finally {
+        closeSync(fd);
+      }
+      return { path: lockPath };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        return { error: `could not lock ${stateDir}: ${(error as Error).message}` };
+      }
+      let holder: number | undefined;
+      try {
+        const raw = Number.parseInt(readFileSync(lockPath, "utf8").trim(), 10);
+        if (Number.isSafeInteger(raw) && raw > 0) holder = raw;
+      } catch {
+        // Lock disappeared or unreadable; retry once.
+      }
+      if (holder !== undefined && pidAlive(holder)) {
+        return { error: `another factory daemon (pid ${holder}) is already using ${stateDir}` };
+      }
+      rmSync(lockPath, { force: true });
+    }
+  }
+  return { error: `another factory daemon is already using ${stateDir}` };
+}
+
+function removeOwnFile(path: string, expected: string): void {
+  try {
+    if (readFileSync(path, "utf8").trim() === expected) rmSync(path, { force: true });
+  } catch {
+    // Already removed.
+  }
+}
+
 /** Runs the daemon until `rt.stop` resolves. Returns the exit code. */
 export async function daemon(args: DaemonArgs, rt: DaemonRuntime): Promise<number> {
   const fail = (message: string) => {
@@ -112,8 +169,12 @@ export async function daemon(args: DaemonArgs, rt: DaemonRuntime): Promise<numbe
 
   let pty: ReturnType<typeof createPtyManager> | undefined;
   let server: ReturnType<typeof createDaemonServer> | undefined;
+  let lockFile: string | undefined;
   try {
     mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    const lock = acquireStateLock(stateDir);
+    if ("error" in lock) return fail(lock.error);
+    lockFile = lock.path;
     pty = createPtyManager({ stateDir });
     server = createDaemonServer({
       version: rt.version,
@@ -141,6 +202,8 @@ export async function daemon(args: DaemonArgs, rt: DaemonRuntime): Promise<numbe
   } catch (error) {
     await pty?.close();
     await server?.close();
+    if (tokenFile) removeOwnFile(tokenFile, token);
+    if (lockFile) removeOwnFile(lockFile, String(process.pid));
     return fail(
       (error as NodeJS.ErrnoException).code === "EADDRINUSE"
         ? `port ${args.port} is already in use`
@@ -152,6 +215,7 @@ export async function daemon(args: DaemonArgs, rt: DaemonRuntime): Promise<numbe
   // Terminals first: each one's last output is indexed as it ends, and closing the server saves it.
   await pty.close();
   await server.close();
-  if (tokenFile) rmSync(tokenFile, { force: true });
+  if (tokenFile) removeOwnFile(tokenFile, token);
+  if (lockFile) removeOwnFile(lockFile, String(process.pid));
   return 0;
 }

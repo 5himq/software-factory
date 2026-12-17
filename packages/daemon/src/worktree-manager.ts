@@ -7,11 +7,13 @@
  * branch being worked on can't change them (ADR-0030, condition 5).
  */
 import {
+  appendFileSync,
   constants,
   copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   statSync,
 } from "node:fs";
@@ -414,6 +416,23 @@ export function createWorktreeManager(options: WorktreeManagerOptions): Worktree
             targetRoot: result.path,
             caches: sharedCaches,
           });
+          const linked = result.caches
+            .filter((entry) => entry.strategyUsed === "symlink")
+            .map((entry) => entry.path.replaceAll("\\", "/").replace(/^\/+/, ""));
+          if (linked.length > 0) {
+            const exclude = await git(result.path, ["rev-parse", "--git-path", "info/exclude"]);
+            if (exclude.ok) {
+              const excludePath = resolve(result.path, exclude.stdout.trim());
+              mkdirSync(dirname(excludePath), { recursive: true });
+              const existing = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
+              const lines = new Set(existing.split(/\r?\n/).map((line) => line.trim()));
+              const missing = linked.filter((p) => !lines.has(p) && !lines.has(`/${p}`));
+              if (missing.length > 0) {
+                const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
+                appendFileSync(excludePath, `${prefix}${missing.map((p) => `/${p}`).join("\n")}\n`);
+              }
+            }
+          }
         }
         const env = copyEnv(repoRoot, result.path, envCopy);
         result.envCopied = env.copied;

@@ -553,3 +553,16 @@ describe("voice dictation", () => {
     }
   });
 });
+
+describe("ANSI parser malformed sequence hardening", () => {
+  it("ignores colon-separated cursor params and bounds tab expansion without freezing", () => {
+    const parser = createTerminalBuffer();
+    parser.write("ab\x1b[1:2G\tcde");
+    const rendered = parser
+      .lines()
+      .map((line) => line.spans.map((s) => s.text).join(""))
+      .join("\n");
+    expect(rendered).toContain("ab");
+    expect(rendered).toContain("cde");
+  });
+});

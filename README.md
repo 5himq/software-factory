@@ -117,7 +117,7 @@ The desktop app bundles the `factory` engine, the `factoryd` workspace daemon (p
 
 #### iOS (TestFlight)
 
-The native iOS app (`apps/mobile`) brings the Approval Inbox, inline diff comments, live session chat/terminal control, QR desktop pairing, Home Screen and Lock Screen widgets, and opt-in Dynamic Island Live Activities to iPhone and iPad.
+The native iOS app (`apps/mobile`) brings the Approval Inbox, inline diff comments, runs and insights, Home Screen and Lock Screen widgets, and opt-in Dynamic Island Live Activities to iPhone and iPad (with QR desktop pairing and live terminal streaming in preview).
 
 Want early access? Join the [**AgentRail Discord**](https://discord.gg/8jQhK2pZE) and ping us there for a **TestFlight invite**.
 
@@ -242,7 +242,7 @@ Coming from Symphony, Attractor, or custom agent loops? Read [Moving from Sympho
 - **Team mode:** coordinator + peer workers over Tailscale/Headscale, team directory, CODEOWNERS & separation-of-duties approvals, Slack/Linear/Sentry/PagerDuty intake, team context records, and read-only replicas. See [Team Quickstart](docs/team-quickstart.md).
 - **Self-hosted:** run `apps/hosted` locally or deploy with the Render Blueprint (note: boots with the simulated executor unless you wire a pool driver). See [Deploy on Render](docs/deploy-render.md).
 - **Mac app:** multi-window desktop workspace + menu-bar presence for a local engine, team coordinator, or hosted server. [Download the signed macOS `.dmg`](https://github.com/agentrail-co/software-factory/releases/download/v0.2.1/Agentrail-Factory-0.2.1-arm64.dmg) or see [apps/mac](apps/mac/README.md).
-- **iOS app:** native approvals, live sessions, QR pairing, and widgets — ping us in the [AgentRail Discord](https://discord.gg/8jQhK2pZE) for a TestFlight invite.
+- **iOS app:** native approvals, inline diff comments, runs, insights, and widgets — ping us in the [AgentRail Discord](https://discord.gg/8jQhK2pZE) for a TestFlight invite.
 
 ---
 

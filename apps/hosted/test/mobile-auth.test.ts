@@ -507,11 +507,12 @@ it("scopes mobile work and steering by role and preserves quoted guidance", asyn
       "idempotency-key": role,
     };
     const form = { title: "Work for " + role };
+    const lowRole = role === "viewer" || role === "reviewer";
     expect((await call("POST", "/api/v0/estimate", form, headers)).status).toBe(
-      role === "viewer" ? 403 : 200,
+      lowRole ? 403 : 200,
     );
     const created = await call("POST", "/api/v0/work-items", form, headers);
-    if (role === "viewer") {
+    if (lowRole) {
       expect(created.status).toBe(403);
       continue;
     }
@@ -520,10 +521,6 @@ it("scopes mobile work and steering by role and preserves quoted guidance", asyn
     const path = "/api/v0/runs/" + runId;
     const action = (kind: string, fields = {}) =>
       call("POST", path + "/actions", { kind, ...fields }, { ...headers, "idempotency-key": kind });
-    if (role === "reviewer") {
-      expect((await action("cancel")).status).toBe(403);
-      continue;
-    }
     const guide = await action("guide", {
       message: "Review this",
       diffComments: [{ path: "file", line: 1, side: "old", body: "Test note" }],

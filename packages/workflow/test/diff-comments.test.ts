@@ -130,4 +130,52 @@ describe("inline diffComments persistence on decide and guide", () => {
     expect(delivered).toContain("src/parser.ts:18 (removed)");
     expect(delivered).toContain("Restore the null check removed here.");
   });
+
+  it("refuses inline diffComments whose artifactHash is stale", async () => {
+    const compiled = await compileFactory([factoryYaml(), runnerYaml, flow], { loadAgent });
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.error));
+    const c = await coordinatorFor({
+      factory: compiled.value,
+      workflow: "acme.diff-comments",
+      specsFrom: "acme.diff-comments",
+      ttlMs: 6_000,
+    });
+    const worker = c.worker("dev-mbp");
+    await worker.hello();
+    const runId = await c.submit();
+    await c.t.drain();
+    const assigned = await worker.assigned("a-1");
+    c.git.push(assigned.access.git?.id ?? "", assigned.request.pushRef ?? "", sha(3));
+    await worker.report(assigned.lease.fence, worker.change(assigned.request, sha(3)));
+    await c.t.drain();
+
+    const state = await c.t.view(runId);
+    if (state.current.kind !== "approval" || !state.current.approvalId) {
+      throw new Error("expected open approval");
+    }
+    const approval = state.approvals[state.current.approvalId];
+    if (!approval) throw new Error("missing approval");
+
+    const stale = await c.t.act(
+      runId,
+      {
+        kind: "decide",
+        approvalId: approval.approvalId,
+        decision: "request_changes",
+        bindsTo: approval.bindsTo,
+        diffComments: [
+          {
+            path: "src/auth.ts",
+            side: "new",
+            line: 10,
+            body: "Stale comment",
+            artifactHash: `sha256:${"f".repeat(64)}`,
+          },
+        ],
+      },
+      reviewer,
+    );
+    expect(stale.ok).toBe(false);
+    if (!stale.ok) expect(stale.error.code).toBe("stale_binding");
+  });
 });

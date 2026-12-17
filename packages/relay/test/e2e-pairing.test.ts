@@ -283,4 +283,36 @@ describe("messages from a phone", () => {
     expect(decode({ kind: "exec", command: "sh" })).toBeUndefined();
     expect(decodePairedClientMessage(new Uint8Array([0xff]))).toBeUndefined();
   });
+
+  it("rejects non-canonical X25519 keys and binds hostId and public keys into verification codes", async () => {
+    const host = await generateX25519KeyPair();
+    const client = await generateX25519KeyPair();
+    const raw = Buffer.from(client.publicKey, "base64url");
+    raw[31] = (raw[31] ?? 0) | 0x80;
+    const nonCanonical = raw.toString("base64url");
+    await expect(
+      deriveVerificationCode({
+        localPrivateKey: host.privateKey,
+        remotePublicKey: nonCanonical,
+        pairingNonce: "nonce-canonical-check",
+      }),
+    ).rejects.toThrow("not canonical");
+    const codeA = await deriveVerificationCode({
+      localPrivateKey: host.privateKey,
+      remotePublicKey: client.publicKey,
+      pairingNonce: "nonce-bind",
+      hostId: "h_one",
+      hostPublicKey: host.publicKey,
+      clientPublicKey: client.publicKey,
+    });
+    const codeB = await deriveVerificationCode({
+      localPrivateKey: host.privateKey,
+      remotePublicKey: client.publicKey,
+      pairingNonce: "nonce-bind",
+      hostId: "h_two",
+      hostPublicKey: host.publicKey,
+      clientPublicKey: client.publicKey,
+    });
+    expect(codeA).not.toBe(codeB);
+  });
 });

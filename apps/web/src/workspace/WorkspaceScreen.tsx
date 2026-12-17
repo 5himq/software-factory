@@ -190,14 +190,15 @@ function Workspace({
   const navigate = useNavigate();
   const narrow = useNarrow();
   const windowId = state?.windowId ?? "browser";
+  const localDesktop = state?.mode !== "remote" && state?.mode !== "hosted" ? desktop : undefined;
   const host = useMemo<WorkspaceHost | undefined>(
     () =>
       client.source === "fixtures"
         ? demoHost()
-        : desktop
-          ? { kind: "desktop", daemon: desktop.daemon, repos: desktop.repos }
+        : localDesktop
+          ? { kind: "desktop", daemon: localDesktop.daemon, repos: localDesktop.repos }
           : undefined,
-    [client.source, desktop],
+    [client.source, localDesktop],
   );
   const data = useWorkspace(host);
   const runs = useRuns();
@@ -939,21 +940,38 @@ function ToolPane({
 // ---- preview and Design Mode ------------------------------------------------------------
 
 type DesignPrompt = Extract<DesignModePromptResult, { ok: true }>;
-/** Who hears a Design Mode prompt: the agent in the tab on show. */
+/** Recognized coding-agent harnesses that may receive untrusted Design Mode prompts. */
+const DESIGN_AGENT_HARNESSES = new Set([
+  "claude",
+  "claude-code",
+  "codex",
+  "gemini",
+  "gemini-cli",
+  "opencode",
+  "pi",
+  "acp",
+]);
+
+export function isDesignAgentHarness(harness: string | undefined): harness is string {
+  return typeof harness === "string" && DESIGN_AGENT_HARNESSES.has(harness.trim().toLowerCase());
+}
+
+/** Who hears a Design Mode prompt: the agent in the tab on show (never a raw shell). */
 export type DesignTarget =
-  | { kind: "session"; id: string; title: string }
+  | { kind: "session"; id: string; title: string; harness: string }
   | { kind: "run"; id: string; title: string; running: boolean };
 
 export function designTarget(
   content: PaneTab["content"] | undefined,
   from: {
-    sessions: readonly Pick<DaemonPtySessionView, "id" | "title">[];
+    sessions: readonly Pick<DaemonPtySessionView, "id" | "title" | "harness">[];
     runs: readonly Pick<RunSummary, "id" | "title" | "state">[];
   },
 ): DesignTarget | undefined {
   if (content?.kind === "session") {
     const session = from.sessions.find((s) => s.id === content.sessionId);
-    return session && { kind: "session", id: session.id, title: session.title };
+    if (!session || !isDesignAgentHarness(session.harness)) return undefined;
+    return { kind: "session", id: session.id, title: session.title, harness: session.harness };
   }
   if (content?.kind !== "chat" && content?.kind !== "diff") return undefined;
   const run = from.runs.find((r) => r.id === content.runId);
@@ -975,6 +993,9 @@ export async function sendDesignPrompt(input: {
   const { client, host, target, prompt } = input;
   if (!target)
     throw new Error("No agent is on show. Open its session or run, or create a work item.");
+  if (target.kind === "session" && !isDesignAgentHarness(target.harness)) {
+    throw new Error("Design Mode prompts can only be sent to an agent session, not a shell.");
+  }
   if (target.kind === "session" && !host) throw new Error("The session is on another computer.");
   const result =
     target.kind === "session"

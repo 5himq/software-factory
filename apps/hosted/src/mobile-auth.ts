@@ -253,6 +253,7 @@ export async function mobileAuth(
   handleSso?: () => Promise<Response>,
   directory?: HostedDirectory,
   removeAccount?: (user: User) => Promise<void>,
+  onActivitiesDropped?: (rows: readonly MobileLiveActivityRegistrationRequest[]) => void,
 ) {
   const now = Date.now();
   if (path === routes.sessions && req.method === "GET" && family)
@@ -307,10 +308,12 @@ export async function mobileAuth(
   for (const sessionId of pending ?? []) unregister(sessionId);
   const families = (s.deviceFamilies ?? []).filter((f) => {
     if (f.until > now) return true;
+    if (f.liveActivities?.length) onActivitiesDropped?.(f.liveActivities);
     unregister(f.device.deviceSessionId);
     return false;
   });
   function revoke(target: DeviceFamily) {
+    if (target.liveActivities?.length) onActivitiesDropped?.(target.liveActivities);
     unregister(target.device.deviceSessionId);
     s.deviceFamilies = families.filter((row) => row !== target);
   }
@@ -406,6 +409,7 @@ export async function mobileAuth(
       await removeAccount(user);
       s.deviceFamilies = families.filter((f) => {
         if (f.userId !== user.id) return true;
+        if (f.liveActivities?.length) onActivitiesDropped?.(f.liveActivities);
         unregister(f.device.deviceSessionId);
         return false;
       });

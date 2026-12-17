@@ -103,14 +103,45 @@ type KeyInput = {
   remotePublicKey: string;
   /** Unpadded base64url. Salts every derived value, so each pairing gets its own. */
   pairingNonce: string;
+  /** Optional pairing transcript fields bound in fixed host-then-client order into HKDF info. */
+  hostId?: string;
+  hostPublicKey?: string;
+  clientPublicKey?: string;
 };
 
+/** Rejects non-canonical X25519 u-coordinates (high bit set or >= 2^255 - 19). */
+function isCanonicalX25519Key(bytes: Uint8Array): boolean {
+  if (bytes.length !== 32) return false;
+  if (((bytes[31] ?? 0) & 0x80) !== 0) return false;
+  if (bytes[31] !== 0x7f) return true;
+  for (let i = 30; i >= 1; i--) {
+    if (bytes[i] !== 0xff) return true;
+  }
+  return (bytes[0] ?? 0) < 0xed;
+}
+
 /** ECDH, then a function that derives 32 bytes of HKDF output under a label. */
-async function keySchedule({ localPrivateKey, remotePublicKey, pairingNonce }: KeyInput) {
+async function keySchedule({
+  localPrivateKey,
+  remotePublicKey,
+  pairingNonce,
+  hostId,
+  hostPublicKey,
+  clientPublicKey,
+}: KeyInput) {
   const { subtle } = webcrypto();
   const remote = fromBase64Url(remotePublicKey);
   if (localPrivateKey.length !== 32 || remote.length !== 32) {
     throw new Error("X25519 keys are 32 bytes");
+  }
+  if (!isCanonicalX25519Key(remote)) {
+    throw new Error("X25519 public key is not canonical");
+  }
+  if (hostPublicKey !== undefined && !isCanonicalX25519Key(fromBase64Url(hostPublicKey))) {
+    throw new Error("X25519 host public key is not canonical");
+  }
+  if (clientPublicKey !== undefined && !isCanonicalX25519Key(fromBase64Url(clientPublicKey))) {
+    throw new Error("X25519 client public key is not canonical");
   }
   const pkcs8 = new Uint8Array(48);
   pkcs8.set(PKCS8_X25519);
@@ -128,10 +159,14 @@ async function keySchedule({ localPrivateKey, remotePublicKey, pairingNonce }: K
   const root = await subtle.importKey("raw", shared, "HKDF", false, ["deriveBits"]);
   shared.fill(0);
   const salt = fromBase64Url(pairingNonce);
+  const transcript =
+    hostId !== undefined || hostPublicKey !== undefined || clientPublicKey !== undefined
+      ? `|v1|${hostId ?? ""}|${hostPublicKey ?? ""}|${clientPublicKey ?? ""}`
+      : "";
   return async (label: string) =>
     new Uint8Array(
       await subtle.deriveBits(
-        { name: "HKDF", hash: "SHA-256", salt, info: utf8(label) },
+        { name: "HKDF", hash: "SHA-256", salt, info: utf8(`${label}${transcript}`) },
         root,
         256,
       ),

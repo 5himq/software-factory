@@ -61,6 +61,9 @@ async function phone(uri: string) {
     localPrivateKey: keys.privateKey,
     remotePublicKey: payload.hostPublicKey,
     pairingNonce: payload.pairingNonce,
+    hostId: payload.hostId,
+    hostPublicKey: payload.hostPublicKey,
+    clientPublicKey: keys.publicKey,
   };
   return { payload, request, keyInput };
 }

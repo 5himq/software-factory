@@ -19,7 +19,7 @@ import {
   statSync,
   symlinkSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type {
   PruneResourcesResponse,
@@ -81,6 +81,30 @@ export async function materializeSharedCaches(input: {
   const exec = input.exec ?? defaultExec;
   const results: SharedCacheEntryResult[] = [];
 
+  const realSrcRoot = existsSync(srcRoot) ? realpathSync(srcRoot) : srcRoot;
+  const realDstRoot = existsSync(dstRoot) ? realpathSync(dstRoot) : dstRoot;
+  const staysInside = (target: string, realRoot: string): boolean => {
+    let probe = target;
+    while (!existsSync(probe)) {
+      // A dangling symlink fails existsSync; inspect with lstatSync so we never follow it.
+      try {
+        if (lstatSync(probe).isSymbolicLink()) return false;
+      } catch {
+        // Path segment genuinely does not exist yet.
+      }
+      const parent = dirname(probe);
+      if (parent === probe) return false;
+      probe = parent;
+    }
+    try {
+      const resolved = realpathSync(probe);
+      const rel = relative(realRoot, resolved);
+      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+    } catch {
+      return false;
+    }
+  };
+
   for (const cache of input.caches) {
     const requested = cache.strategy ?? "cow";
     const norm = normalizeCacheRelPath(cache.path);
@@ -95,7 +119,12 @@ export async function materializeSharedCaches(input: {
     }
     const src = resolve(srcRoot, norm);
     const dst = resolve(dstRoot, norm);
-    if (relative(srcRoot, src).startsWith("..") || relative(dstRoot, dst).startsWith("..")) {
+    if (
+      relative(srcRoot, src).startsWith("..") ||
+      relative(dstRoot, dst).startsWith("..") ||
+      !staysInside(src, realSrcRoot) ||
+      !staysInside(dst, realDstRoot)
+    ) {
       results.push({
         path: norm,
         strategyRequested: requested,
@@ -113,7 +142,16 @@ export async function materializeSharedCaches(input: {
       });
       continue;
     }
-    if (existsSync(dst)) {
+    let dstPresent = existsSync(dst);
+    if (!dstPresent) {
+      try {
+        lstatSync(dst);
+        dstPresent = true;
+      } catch {
+        dstPresent = false;
+      }
+    }
+    if (dstPresent) {
       results.push({
         path: norm,
         strategyRequested: requested,

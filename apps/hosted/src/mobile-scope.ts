@@ -77,7 +77,7 @@ export async function authorizeWrite(req: Request, path: string, role: Role, mob
   if (
     (!route && !config) ||
     role === "viewer" ||
-    (role === "reviewer" && route !== "action" && !(mobile && route === "work")) ||
+    (role === "reviewer" && route !== "action") ||
     (route === "prune" && role !== "owner" && role !== "admin") ||
     (!mobile && !config && route !== "action" && route !== "work")
   )
@@ -90,7 +90,8 @@ export async function authorizeWrite(req: Request, path: string, role: Role, mob
     !(mobile && req.method === "POST" && (route === "preview" || route === "control"))
   )
     return { req };
-  const input = await body(req);
+  // Actions can carry up to 8 base64 attachments (64 KiB each) plus inline diff comments.
+  const input = await body(req, route === "action" ? 768 * 1024 : 65536);
   if (role === "reviewer" && input.kind !== "decide")
     fail(403, "Reviewer can only decide approvals");
   if (mobile && route !== "action" && "key" in input && input.key !== key)
