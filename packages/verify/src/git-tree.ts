@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { Change } from "@agentrail/gates";
 import type { ConfigLoader, LoadConfigResult } from "./config.ts";
+import { readBlobs } from "./git-blobs.ts";
 import { isolatedGitEnv } from "./git-env.ts";
 
 const run = promisify(execFile);
@@ -154,6 +155,7 @@ export async function readFactoryTree(
     let files = 0;
     let bytes = 0;
     const tree = join(root, "tree");
+    const wanted: { path: string; oid: string; size: number }[] = [];
     for (const entry of entries) {
       // "<mode> <type> <object> <size>\t<path>"
       const tab = entry.indexOf("\t");
@@ -167,15 +169,14 @@ export async function readFactoryTree(
         throw new Error(
           `.factory/ at the base revision is larger than ${maxFiles} files or ${maxBytes} bytes`,
         );
-      const blob = await run("git", ["-C", gitDir, "cat-file", "blob", object], {
-        env,
-        signal,
-        encoding: "buffer",
-        maxBuffer: maxBytes,
-      });
+      wanted.push({ path, oid: object, size: Number(size) });
+    }
+    // One git process for all of them, not one each (#261).
+    const blobs = await readBlobs(gitDir, wanted, { env, signal });
+    for (const [i, { path }] of wanted.entries()) {
       const target = join(tree, path);
       await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, blob.stdout);
+      await writeFile(target, blobs[i] as Buffer);
     }
     return { ok: true, dir: join(tree, ".factory"), dispose };
   } catch (error) {
