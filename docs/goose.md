@@ -45,6 +45,8 @@ const session = await driver.start({
 });
 ```
 
+Warning: direct use skips the factory's plugin check, and plugin hooks run outside the tool policy. Before every turn, not only the first (a turn can create plugins), make sure `.agents/plugins` does not exist in the checkout, the config root (`isolation.configDir`) or the goose `HOME`. The factory checks `<repo>/.agents/plugins`, `run/goose/.agents/plugins` and `run/home/.agents/plugins`.
+
 ## Tool permissions
 
 The policy becomes goose's own per-extension tool list, so a tool that isn't allowed is never offered to the model.
@@ -63,7 +65,7 @@ Enforcement is per tool. A rule with an argument, such as `Write(./docs/**)`, is
 ## Limits
 
 - **Read-only stages:** goose reads text files through `shell`. Without `Bash`, it can list files but not read them, so use goose for `workspace_write` stages. A stage that must write an output file is refused unless goose has `Write` or `Bash` without a pattern.
-- **Repository plugins:** goose runs plugins from `.agents/plugins/` in the checkout, including their hooks and MCP servers, outside the tool policy. The factory refuses to start a goose turn while that directory exists.
+- **Plugins:** goose runs plugins from `.agents/plugins/` in the checkout, its config root and `HOME`, including their hooks and MCP servers, outside the tool policy. The factory refuses to start a goose turn while any of those directories exists; direct driver use doesn't get that check (see the warning above).
 - **Cost limit:** goose has no cost flag, so a stage's cost limit is checked between turns, not during one. The model proxy's run limits still apply to every request.
 - **Skills:** the factory writes profile skills to `~/.agents/skills`, where goose looks for them. Whether goose offers them to the model in this mode is not confirmed.
 - **Resume:** follow-up turns continue the session. A new attempt in another sandbox starts a fresh one, because goose keeps sessions in a local SQLite database.
