@@ -52,5 +52,22 @@ describe("effect.started delivered after the effect succeeded", () => {
     if (!twice) throw new Error("no state for the run");
     expect(twice.effects[idempotencyKey]?.status).toBe("succeeded");
     expect(twice.effects[idempotencyKey]?.starts).toBe(once.effects[idempotencyKey]?.starts);
+
+    // A late start that carries a calendar proof moves nothing either: the entry the succeeded
+    // effect recorded is the one its scope was proved against.
+    const withCalendar = {
+      ...started,
+      payload: {
+        ...(started.payload as Record<string, unknown>),
+        calendar: { scope: {}, evidence: {} },
+      },
+    } as EventEnvelope;
+    const third = foldLog([...events, later(events, withCalendar)]).get(runId);
+
+    if (!third) throw new Error("no state for the run");
+    expect(third.effects[idempotencyKey]?.calendar).toBe(once.effects[idempotencyKey]?.calendar);
+    expect(third.effects[idempotencyKey]?.calendarStartId).toBe(
+      once.effects[idempotencyKey]?.calendarStartId,
+    );
   }, 60_000);
 });

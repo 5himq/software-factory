@@ -1441,18 +1441,17 @@ export function reduceRun(
     }
     case "effect.started": {
       const fx = s.effects[e.payload.idempotencyKey];
-      if (fx) {
-        if (e.payload.calendar) {
-          fx.calendar = e.payload.calendar;
-          fx.calendarStartId = e.id;
-        }
-        // An effect that already succeeded is done: a start delivered late (a commit replayed into
-        // another node, an event merged back) must not put it back in flight, and must not count
-        // another attempt. A retry re-requests the effect first, which resets the record itself.
-        if (fx.status === "succeeded") break;
-        fx.status = "started";
-        fx.starts = (fx.starts ?? 0) + 1;
+      // An effect that already succeeded is done: a start recorded after the success must not put it
+      // back in flight, count another attempt, or move the calendar entry it recorded. A retry
+      // re-requests the effect first, and `effect.requested` resets the record itself, so no
+      // legitimate transition needs this one.
+      if (!fx || fx.status === "succeeded") break;
+      if (e.payload.calendar) {
+        fx.calendar = e.payload.calendar;
+        fx.calendarStartId = e.id;
       }
+      fx.status = "started";
+      fx.starts = (fx.starts ?? 0) + 1;
       break;
     }
     case "effect.succeeded": {
