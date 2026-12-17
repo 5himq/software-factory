@@ -163,7 +163,7 @@ function imageStep(
   const starter = runnerStarter(stack);
   if (stack.devcontainer) {
     const deps = starter.deps
-      ? `, into ${starter.deps} (the runner's setup step copies the node_modules there into each checkout)`
+      ? `, into ${starter.deps} (the runner's setup step copies the node_modules there into each checkout, with bash and GNU tar, which the image also needs)`
       : "";
     return `Warning: the verifier can't build a devcontainer. Until \`environment.image\` in .factory/runners/default.yaml names a prebuilt image, the gates that need the sandbox (tests, lint, typecheck, secret_scan) can't run, in \`factory baseline\` and pull request verification, with --isolation docker and --isolation local alike. Build one with the Dev Container CLI (npm install -g @devcontainers/cli):${CMD}devcontainer build --workspace-folder . --image-name ${image.tag}${TEXT}then replace the environment line with \`environment: { image: "${image.tag}" }\`. A devcontainer build doesn't run postCreateCommand (or the other lifecycle commands), so install the dependencies in the devcontainer's Dockerfile${deps}; the image also needs git and Python 3.12+${verifyOnly ? "" : ", and, since the agents run in it too, the `claude` CLI (action/runner/Dockerfile.agent in the software-factory repository is a worked example)"}.`;
   }

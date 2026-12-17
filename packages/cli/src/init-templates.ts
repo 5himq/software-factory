@@ -359,10 +359,11 @@ export interface RunnerStarter {
 /**
  * Copies every node_modules tree under `dir` (the root's and each workspace's) into the checkout
  * at the same paths. It does nothing when `dir` is missing, and never overwrites a file the
- * checkout already has (GNU tar's --skip-old-files: the runner images are Debian).
+ * checkout already has (GNU tar's --skip-old-files: the runner images are Debian). bash's
+ * pipefail makes a failure on either side of the pipe fail the step, not only the last tar's.
  */
 export function copyNodeModules(dir: string): string {
-  return `if [ -d ${dir} ]; then (cd ${dir} && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files; fi`;
+  return `if [ -d ${dir} ]; then bash -o pipefail -c '(cd ${dir} && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files'; fi`;
 }
 
 /** The starter Dockerfile for a stack (action/runner/ in the software-factory repository). */
