@@ -168,7 +168,7 @@ it("approves a browser device login once, by role, and delivers the token once",
   expect(login.deviceCode).toMatch(/^sfd_[\w-]{43}$/);
   expect(login.userCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
   expect(login).toMatchObject({
-    verificationUrl: `${f.origin}/runner/approve?code=${login.userCode}`,
+    verificationUrl: `${f.origin}/runner/approve`,
     expiresIn: 600,
     interval: 2,
   });
@@ -188,9 +188,25 @@ it("approves a browser device login once, by role, and delivers the token once",
     await c.json("POST", `/api/hosted/workspaces/${w.id}/members`, { email, role }, 201);
     return other;
   };
-  for (const role of ["viewer", "reviewer"])
-    await (await member(role)).json("POST", approve, { userCode: login.userCode }, 403);
+  const nonApprovers = [];
+  for (const role of ["viewer", "reviewer"]) nonApprovers.push(await member(role));
+  for (const other of nonApprovers)
+    await other.json("POST", approve, { userCode: login.userCode }, 403);
   const maintainer = await member("maintainer");
+  const preview = `/api/hosted/workspaces/${w.id}/runners/device/preview?userCode=${login.userCode}`;
+  for (const other of nonApprovers) expect((await other.request("GET", preview)).status).toBe(403);
+  expect(await maintainer.json<Record<string, unknown>>("GET", preview)).toMatchObject({
+    userCode: login.userCode,
+    name: "ci-box",
+    os: "linux",
+    arch: "arm64",
+  });
+  await maintainer.json(
+    "GET",
+    `/api/hosted/workspaces/${w.id}/runners/device/preview?userCode=ZZZZ-ZZZZ`,
+    undefined,
+    404,
+  );
   expect(
     (await c.request("POST", approve, { userCode: login.userCode }, { origin: "https://x.test" }))
       .status,

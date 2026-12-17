@@ -10,7 +10,7 @@ import { createHostedClient, type HostedSessionResponse, missingSetupSteps } fro
 import { HostedContext, type ResourceCount, useHostedAction } from "./context.tsx";
 import { parseWebRunHandoff, resolveWebRunHandoff } from "./handoff.ts";
 import { landingVisible } from "./landing.ts";
-import RunnerApproveScreen, { runnerApprovalCode } from "./RunnerApproveScreen.tsx";
+import RunnerApproveScreen, { isRunnerApprovalPath } from "./RunnerApproveScreen.tsx";
 import "./hosted.css";
 
 const HostedAuthScreen = lazy(() => import("./HostedAuthScreen.tsx"));
@@ -31,9 +31,6 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
     () => !landingVisible(window.location.pathname, window.location.search),
   );
   const [handoff] = useState(() => parseWebRunHandoff(window.location.pathname));
-  const [approvalCode] = useState(() =>
-    runnerApprovalCode(window.location.pathname, window.location.search),
-  );
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const updateCount = useCallback((kind: ResourceCount, count: number) => {
     setWorkspace((current) =>
@@ -73,7 +70,8 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
   }, [client, handoff, initial.user, initial.workspaces, workspace?.id]);
 
   if (!initial.user) {
-    if (showSignIn || approvalCode !== undefined) {
+    // The approval route always needs a session first, even when the landing heuristic changes.
+    if (showSignIn || isRunnerApprovalPath(window.location.pathname)) {
       return (
         <Suspense fallback={<HostedLoading />}>
           <HostedAuthScreen
@@ -95,11 +93,10 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
       </Suspense>
     );
   }
-  if (approvalCode !== undefined) {
+  if (isRunnerApprovalPath(window.location.pathname)) {
     return (
       <RunnerApproveScreen
         client={client}
-        initialCode={approvalCode}
         workspaces={initial.workspaces}
         activeWorkspaceId={workspace?.id}
       />
