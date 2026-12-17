@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { createDaemonToken, detachedSpawn, superviseDaemon } from "@agentrail/mac";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../src/args.ts";
-import { parseRepos } from "../src/daemon.ts";
+import { daemon, parseRepos } from "../src/daemon.ts";
 import { run, VERSION } from "../src/main.ts";
 
 const bin = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
@@ -276,11 +276,45 @@ describe("the running daemon", () => {
     }
   }, 30_000);
 
-  it("stops when told to while it still waits for a token", async () => {
-    const child = launch("--token-stdin");
-    // Long enough for the process to load and start reading.
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    expect(await child.stop("SIGTERM")).toMatchObject({ code: 0, stdout: "" });
+  it("stops cleanly when signaled while still waiting for a token", async () => {
+    let stopNow: ((signal: string) => void) | undefined;
+    const stop = new Promise<string>((resolve) => {
+      stopNow = resolve;
+    });
+    const out: string[] = [];
+    const err: string[] = [];
+    const silentStdin: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]() {
+        return {
+          next: () => new Promise<IteratorResult<Uint8Array>>(() => {}),
+        };
+      },
+    };
+    const running = daemon(daemonArgs("--token-stdin", "--state-dir", join(dir, "wait-state")), {
+      cwd: dir,
+      version: VERSION,
+      stdin: silentStdin,
+      out: (text) => void out.push(text),
+      err: (text) => void err.push(text),
+      stop,
+    });
+    stopNow?.("SIGTERM");
+    expect(await running).toBe(0);
+    expect(out.join("")).toBe("");
+    expect(err.join("")).toBe("");
+  });
+
+  it("refuses a second daemon on an active state directory", async () => {
+    const stateDir = join(dir, "locked");
+    const first = launch("--ready-json", "--state-dir", stateDir);
+    try {
+      await first.line();
+      const second = await launch("--state-dir", stateDir).done;
+      expect(second.code).toBe(1);
+      expect(second.stderr).toContain("already using");
+    } finally {
+      await first.stop("SIGTERM");
+    }
   }, 30_000);
 
   it("runs under the desktop app's supervisor, and outlives it", async () => {
