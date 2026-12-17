@@ -81,7 +81,8 @@ export const CONNECTIONS = [
 /** Where the tests, running on the host, reach each service. */
 export const HOST = {
   gateway: `http://127.0.0.1:${PORTS.gateway}/mcp`,
-  misconfigured: `http://127.0.0.1:${PORTS.misconfigured}`,
+  /** Published on a free loopback port; run.sh exports it as SF_NEGATIVE_GATEWAY_PORT. */
+  misconfigured: `http://127.0.0.1:${process.env.SF_NEGATIVE_GATEWAY_PORT ?? PORTS.misconfigured}`,
   coordinator: `http://127.0.0.1:${PORTS.coordinator}`,
   broker: `http://127.0.0.1:${PORTS.broker}`,
   upstreamAs: `http://127.0.0.1:${PORTS.upstreamAs}`,

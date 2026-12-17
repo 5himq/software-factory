@@ -65,7 +65,7 @@ The negative controls are not in that table because they are not in the default 
 
 | Container | Port | What it is |
 | --- | --- | --- |
-| `sf-p0-08-gateway-negative` | 59002 | A second agentgateway that is **wrong on purpose** (token passthrough, confused target, no rules). It has its own client key at the broker (`sf-gateway-negative`, registered only when the overlay is on) and its own run-token audience, so a run token minted for port 59000 is refused here, and the reverse. |
+| `sf-p0-08-gateway-negative` | 59002 in the container, any free loopback port on the host (`SF_NEGATIVE_GATEWAY_PORT`) | A second agentgateway that is **wrong on purpose** (token passthrough, confused target, no rules). It has its own client key at the broker (`sf-gateway-negative`, registered only when the overlay is on) and its own run-token audience, so a run token minted for port 59000 is refused here, and the reverse. |
 
 ## Layout
 

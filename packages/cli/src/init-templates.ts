@@ -335,8 +335,11 @@ export function runnerImage(input: InitInput): { image: string; placeholder: boo
     : { image: `${input.name}-factory-runner:latest`, placeholder: true };
 }
 
-function missingNodeLockfileNote(stack: Stack): string | undefined {
-  if (stack.kind !== "node" || stack.commands.install) return undefined;
+function missingLockfileNote(stack: Stack): string | undefined {
+  if (stack.commands.install) return undefined;
+  if (stack.kind === "rust")
+    return "no Cargo.lock was found; run `cargo generate-lockfile` and commit `Cargo.lock` before building the image, then fetch with `cargo fetch --locked`";
+  if (stack.kind !== "node") return undefined;
   switch (stack.packageManager) {
     case "npm":
       return "no npm lockfile was found; run `npm install --package-lock-only` and commit `package-lock.json` before building the image, then install with `npm ci`";
@@ -383,7 +386,7 @@ ${commands.join("\n")}`
   #   verify_commands: { test: "make test" }
   # then add a \`command\` gate that runs \`{{ runner.verify_commands.test }}\` (see the README).`;
   const found = stack.evidence.map((e) => `#   ${e}`).join("\n");
-  const missingLockfile = missingNodeLockfileNote(stack);
+  const missingLockfile = missingLockfileNote(stack);
   const installed = missingLockfile
     ? `the installed dependencies (${missingLockfile})`
     : `the installed dependencies${stack.commands.install ? ` (\`${stack.commands.install}\`)` : ""}`;

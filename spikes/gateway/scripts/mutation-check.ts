@@ -546,7 +546,9 @@ async function waitForStack(): Promise<void> {
     try {
       const [gateway, negative, broker, tracker, wiki] = await Promise.all([
         fetch("http://127.0.0.1:59000/mcp", { method: "POST" }),
-        fetch("http://127.0.0.1:59002/no-rules/mcp", { method: "POST" }),
+        fetch(`http://127.0.0.1:${process.env.SF_NEGATIVE_GATEWAY_PORT ?? 59002}/no-rules/mcp`, {
+          method: "POST",
+        }),
         fetch("http://127.0.0.1:59020/healthz"),
         fetch("http://127.0.0.1:59040/healthz"),
         fetch("http://127.0.0.1:59041/healthz"),

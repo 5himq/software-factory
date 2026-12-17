@@ -202,7 +202,7 @@
     },
     "packages/cli": {
       "name": "@agentrail/cli",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "bin": {
         "factory": "./src/bin.ts",
       },

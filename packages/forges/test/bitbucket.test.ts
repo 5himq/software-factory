@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { globCovers } from "../src/bitbucket.ts";
 import {
   createBitbucketClient,
   identityKey,
@@ -162,4 +163,33 @@ it("resolves abbreviated pull request SHAs and refuses an unrelated or missing c
   await expect(client.readChangeState(key)).rejects.toThrow(/prefix/);
   resolved = "";
   await expect(client.readChangeState(key)).rejects.toThrow(/404/);
+});
+
+it("covers a branch with a restriction glob only when Bitbucket certainly applies it", () => {
+  expect(globCovers("factory/run/build", "factory/run/build")).toBe(true);
+  expect(globCovers("factory/**", "factory/run/build")).toBe(true);
+  expect(globCovers("factory/*/build", "factory/run/build")).toBe(true);
+  expect(globCovers("**", "factory/run/build")).toBe(true);
+  // `*` stays within one path segment, so a narrower reading of the rule never counts as a fence.
+  expect(globCovers("factory/*", "factory/run/build")).toBe(false);
+  expect(globCovers("*", "factory/run/build")).toBe(false);
+  expect(globCovers("factory/run", "factory/run/build")).toBe(false);
+  expect(globCovers("", "factory/run/build")).toBe(false);
+  // Regex metacharacters in a pattern are literal.
+  expect(globCovers("factory.run/**", "factoryXrun/build")).toBe(false);
+  expect(globCovers("fix(1)/*", "fix(1)/a")).toBe(true);
+  // The loose reading lets `*` cross segments, so a grant is never dropped for an unclear rule.
+  expect(globCovers("*", "factory/run/build", true)).toBe(true);
+  expect(globCovers("factory/*", "factory/run/build", true)).toBe(true);
+  expect(globCovers("release/*", "factory/run/build", true)).toBe(false);
+  expect(globCovers("factory/***", "factory/run/build")).toBe(true);
+  expect(globCovers("factory/*/", "factory/run/")).toBe(true);
+  expect(globCovers("factory/*/", "factory/run")).toBe(false);
+  // Many wildcards stay linear in the pattern and branch, with no regex backtracking.
+  const slow = `factory/${"a".repeat(2000)}/${"a".repeat(2000)}`;
+  const started = performance.now();
+  expect(globCovers(`factory/${"*a".repeat(40)}*z`, slow, true)).toBe(false);
+  expect(globCovers(`factory/${"**a".repeat(40)}**z`, slow)).toBe(false);
+  expect(globCovers(`factory/${"*a".repeat(40)}*`, slow, true)).toBe(true);
+  expect(performance.now() - started).toBeLessThan(1000);
 });

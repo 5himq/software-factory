@@ -9,11 +9,13 @@ import { router } from "../router.tsx";
 import { createHostedClient, type HostedSessionResponse, missingSetupSteps } from "./client.ts";
 import { HostedContext, type ResourceCount, useHostedAction } from "./context.tsx";
 import { parseWebRunHandoff, resolveWebRunHandoff } from "./handoff.ts";
+import { landingVisible } from "./landing.ts";
 import RunnerApproveScreen, { runnerApprovalCode } from "./RunnerApproveScreen.tsx";
 import "./hosted.css";
 
 const HostedAuthScreen = lazy(() => import("./HostedAuthScreen.tsx"));
 const CreateWorkspaceScreen = lazy(() => import("./CreateWorkspaceScreen.tsx"));
+const HostedLanding = lazy(() => import("./HostedLanding.tsx"));
 
 type FactoryEnv = Pick<SelectEnv, "fetch" | "EventSource">;
 
@@ -24,6 +26,10 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
   const [client] = useState(() => createHostedClient(env.fetch));
   const [workspace, setWorkspace] = useState(initial.activeWorkspace);
   const [creating, setCreating] = useState(false);
+  // The landing's own sign-in action opens the auth screen in place instead of navigating.
+  const [showSignIn, setShowSignIn] = useState(
+    () => !landingVisible(window.location.pathname, window.location.search),
+  );
   const [handoff] = useState(() => parseWebRunHandoff(window.location.pathname));
   const [approvalCode] = useState(() =>
     runnerApprovalCode(window.location.pathname, window.location.search),
@@ -67,18 +73,25 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
   }, [client, handoff, initial.user, initial.workspaces, workspace?.id]);
 
   if (!initial.user) {
+    if (showSignIn || approvalCode !== undefined) {
+      return (
+        <Suspense fallback={<HostedLoading />}>
+          <HostedAuthScreen
+            client={client}
+            providers={initial.ssoProviders.filter(
+              ({ startUrl }) => typeof startUrl === "string" && startUrl.length > 0,
+            )}
+            onSignedIn={() => {
+              // Keep the current URL across sign-in, including a runner approval query.
+              window.location.reload();
+            }}
+          />
+        </Suspense>
+      );
+    }
     return (
       <Suspense fallback={<HostedLoading />}>
-        <HostedAuthScreen
-          client={client}
-          providers={initial.ssoProviders.filter(
-            ({ startUrl }) => typeof startUrl === "string" && startUrl.length > 0,
-          )}
-          onSignedIn={() => {
-            // Keep the current URL across sign-in, including a runner approval query.
-            window.location.reload();
-          }}
-        />
+        <HostedLanding onSignIn={() => setShowSignIn(true)} />
       </Suspense>
     );
   }

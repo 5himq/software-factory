@@ -10,7 +10,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-export type StackKind = "node" | "python" | "go" | "jvm" | "ruby" | "unknown";
+export type StackKind = "node" | "python" | "go" | "rust" | "jvm" | "ruby" | "unknown";
 
 export interface StackCommands {
   /** Installs dependencies. Baked into the runner image, since the sandbox has no network. */
@@ -23,7 +23,7 @@ export interface StackCommands {
 
 export interface Stack {
   kind: StackKind;
-  /** bun, pnpm, yarn, npm; uv, poetry, pdm, pipenv, pip; go; maven, gradle; bundler. */
+  /** bun, pnpm, yarn, npm; uv, poetry, pdm, pipenv, pip; go; cargo; maven, gradle; bundler. */
   packageManager: string | undefined;
   commands: StackCommands;
   /** Path of a devcontainer.json, from the repository top. */
@@ -249,6 +249,37 @@ function detectGo(dir: string, evidence: string[]): Omit<Stack, "devcontainer" |
   };
 }
 
+function detectRust(dir: string, evidence: string[]): Omit<Stack, "devcontainer" | "alsoFound"> {
+  const locked = isFile(join(dir, "Cargo.lock"));
+  evidence.push(locked ? "Cargo.toml and Cargo.lock (cargo)" : "Cargo.toml (cargo)");
+  // A workspace root lists its members in the [workspace] table; naming them in the evidence
+  // makes it clear the commands below cover the whole workspace, not one crate.
+  const workspace = /^\[workspace\][^\S\n]*\n([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(
+    read(join(dir, "Cargo.toml")),
+  )?.[1];
+  const members = workspace
+    ? [...(/members\s*=\s*\[([\s\S]*?)\]/.exec(workspace)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map(
+        (m) => m[1] as string,
+      )
+    : [];
+  if (members.length > 0) evidence.push(`Cargo workspace members: ${members.join(", ")}`);
+  return {
+    kind: "rust",
+    packageManager: "cargo",
+    commands: {
+      // Fetching the locked dependency set is what the runner image bakes in; without a
+      // Cargo.lock there is nothing reproducible to fetch.
+      ...(locked ? { install: "cargo fetch --locked" } : {}),
+      build: "cargo build",
+      test: "cargo test",
+      lint: "cargo clippy --all-targets -- -D warnings",
+      typecheck: "cargo check",
+    },
+    failToPass: false,
+    evidence,
+  };
+}
+
 function detectJvm(dir: string, evidence: string[]): Omit<Stack, "devcontainer" | "alsoFound"> {
   const has = (file: string) => isFile(join(dir, file));
   if (has("pom.xml")) {
@@ -303,12 +334,13 @@ const PYTHON_MARKERS = ["pyproject.toml", "requirements.txt", "setup.py", "setup
 const JVM_MARKERS = ["pom.xml", "build.gradle", "build.gradle.kts"];
 
 /** The stack of the repository at `dir`. A repository with several is read as the first of
- * Node, Python, Go, JVM, Ruby; the others are listed in `alsoFound`. */
+ * Node, Python, Go, Rust, JVM, Ruby; the others are listed in `alsoFound`. */
 export function detectStack(dir: string): Stack {
   const found: StackKind[] = [];
   if (isFile(join(dir, "package.json"))) found.push("node");
   if (PYTHON_MARKERS.some((f) => isFile(join(dir, f)))) found.push("python");
   if (isFile(join(dir, "go.mod"))) found.push("go");
+  if (isFile(join(dir, "Cargo.toml"))) found.push("rust");
   if (JVM_MARKERS.some((f) => isFile(join(dir, f)))) found.push("jvm");
   if (isFile(join(dir, "Gemfile"))) found.push("ruby");
 
@@ -321,20 +353,22 @@ export function detectStack(dir: string): Stack {
         ? detectPython(dir, evidence)
         : kind === "go"
           ? detectGo(dir, evidence)
-          : kind === "jvm"
-            ? detectJvm(dir, evidence)
-            : kind === "ruby"
-              ? detectRuby(dir, evidence)
-              : {
-                  kind: "unknown" as const,
-                  packageManager: undefined,
-                  commands: {},
-                  failToPass: false,
-                  evidence,
-                };
+          : kind === "rust"
+            ? detectRust(dir, evidence)
+            : kind === "jvm"
+              ? detectJvm(dir, evidence)
+              : kind === "ruby"
+                ? detectRuby(dir, evidence)
+                : {
+                    kind: "unknown" as const,
+                    packageManager: undefined,
+                    commands: {},
+                    failToPass: false,
+                    evidence,
+                  };
   if (kind === "unknown")
     evidence.push(
-      "no package.json, Python project file, go.mod, pom.xml, build.gradle(.kts) or Gemfile at the top of the repository",
+      "no package.json, Python project file, go.mod, Cargo.toml, pom.xml, build.gradle(.kts) or Gemfile at the top of the repository",
     );
 
   const devcontainer = [".devcontainer/devcontainer.json", ".devcontainer.json"].find((f) =>
