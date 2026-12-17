@@ -61,7 +61,7 @@ import {
 import { defaultWorkflow } from "./baseline.ts";
 import { defaultSeams } from "./defaults.ts";
 import { GATE_EXIT, type GateRunArgs } from "./gate-args.ts";
-import { loadFactoryConfig } from "./gate-config.ts";
+import { allowDirect, loadFactoryConfig } from "./gate-config.ts";
 import { allEvents, openLog, type StoreRuntime } from "./ledger.ts";
 
 const exec = promisify(execFile);
@@ -323,16 +323,7 @@ async function runLocalGatePass(
   const runnable = plan.gates.filter((g) => !FORGE_ONLY_GATES.has(g.spec.kind));
   const skipped = plan.gates.filter((g) => FORGE_ONLY_GATES.has(g.spec.kind));
   const evidence = memoryEvidenceSink();
-  const runners =
-    args.isolation === "local" && plan.runner && config.runners[plan.runner]
-      ? {
-          ...config.runners,
-          [plan.runner]: {
-            ...config.runners[plan.runner],
-            isolation: [...(config.runners[plan.runner]?.isolation ?? []), "direct" as const],
-          },
-        }
-      : config.runners;
+  const runners = args.isolation === "local" ? allowDirect(config.runners) : config.runners;
   const passId = `local-${randomUUID()}`;
   const passResult = await runGatePass(
     {

@@ -110,3 +110,78 @@ it("passes bounded review anchors through to the coordinator", () => {
   ])
     expect(parseAction(decision(path, quote))).toBe("invalid field: comments");
 });
+
+describe("diffComments", () => {
+  const hash = `sha256:${"a".repeat(64)}`;
+  const comment = { path: "src/export.ts", side: "new", line: 11, body: "Why can this be null?" };
+  const actions = [
+    {
+      kind: "decide",
+      approvalId: "r_1:review:1",
+      decision: "request_changes",
+      bindsTo: [{ name: "change", hash }],
+      comment: "See the diff.",
+    },
+    { kind: "guide", message: "See the diff." },
+    { kind: "guide", message: "See the diff.", live: "next_turn" },
+  ];
+
+  it("passes a valid list through unchanged", () => {
+    for (const diffComments of [
+      [],
+      [comment],
+      [{ ...comment, side: "old", endLine: 14, artifactHash: hash }, comment],
+      Array(100).fill(comment),
+      [{ ...comment, body: "b".repeat(4000) }],
+    ])
+      for (const action of actions) {
+        const body = JSON.parse(JSON.stringify({ ...action, diffComments }));
+        expect(parseAction(body)).toEqual({ ...action, diffComments });
+      }
+  });
+
+  it("refuses a malformed, traversing or oversized list", () => {
+    const { body: _, ...noBody } = comment;
+    for (const diffComments of [
+      null,
+      {},
+      "src/export.ts:11",
+      [null],
+      [noBody],
+      [{ ...comment, body: "" }],
+      [{ ...comment, body: "b".repeat(4001) }],
+      [{ ...comment, side: "both" }],
+      [{ ...comment, line: 0 }],
+      [{ ...comment, line: 1.5 }],
+      [{ ...comment, line: "11" }],
+      [{ ...comment, endLine: 10 }],
+      [{ ...comment, artifactHash: "sha256:short" }],
+      [{ ...comment, author: "someone" }],
+      ...[
+        "../secrets",
+        "src/../../secrets",
+        "/etc/passwd",
+        "C:\\x",
+        "src\\x",
+        "./x",
+        "a//b",
+        "",
+      ].map((path) => [{ ...comment, path }]),
+      [{ ...comment, path: "src/a\0b" }],
+      // One bad comment refuses the whole list: none may go missing unnoticed.
+      [comment, { ...comment, line: -1 }],
+      Array(101).fill(comment),
+    ])
+      for (const action of actions)
+        expect(parseAction({ ...action, diffComments }), JSON.stringify(diffComments)).toBe(
+          "invalid field: diffComments",
+        );
+  });
+
+  it("belongs to decide and guide alone", () => {
+    for (const action of [{ kind: "cancel" }, { kind: "answer", questionId: "q_1", text: "Yes" }])
+      expect(parseAction({ ...action, diffComments: [comment] })).toBe(
+        "unexpected field: diffComments",
+      );
+  });
+});

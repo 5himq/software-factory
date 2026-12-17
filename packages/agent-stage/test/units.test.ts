@@ -559,6 +559,14 @@ describe("policy, models and messages", () => {
     expect(harnessModel("anthropic/claude-sonnet-5-5")).toBe("claude-sonnet-5-5");
     expect(harnessModel("openai/*")).toBeUndefined();
     expect(harnessModel(undefined)).toBeUndefined();
+    // A namespaced id keeps its owner segment: only the vendor is dropped.
+    expect(harnessModel("openai/Qwen/Qwen2.5-Coder-7B-Instruct")).toBe(
+      "Qwen/Qwen2.5-Coder-7B-Instruct",
+    );
+    expect(harnessModel("openai/meta-llama/llama-3.3-70b-instruct:free")).toBe(
+      "meta-llama/llama-3.3-70b-instruct:free",
+    );
+    expect(harnessModel("openai/Qwen/*")).toBeUndefined();
     expect(modelBaseUrl("claude-code", "http://127.0.0.1:7360/")).toBe(
       "http://127.0.0.1:7360/anthropic",
     );

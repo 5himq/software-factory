@@ -1,15 +1,37 @@
-import type {
-  MobilePlatform,
-  MobilePushDeviceRegistrationRequest,
-  MobilePushEnvironment,
+import {
+  type MobileDeepLink,
+  type MobilePlatform,
+  type MobilePushDeviceRegistrationRequest,
+  type MobilePushEnvironment,
+  parseMobileDeepLink,
 } from "@agentrail/contracts";
 import type { HostedMobileClient } from "@agentrail/sdk";
-import {
-  createPendingNavigation,
-  type MobileDestination,
-  type MobileNavigationInput,
-  resolveMobileNavigation,
-} from "../model/deep-link.ts";
+import { type MobileNavigationInput, resolveMobileNavigation } from "../model/deep-link.ts";
+
+import { type MobileRouterTarget, routeFromMobileDeepLink } from "../model/navigation.ts";
+
+type Destination = MobileDeepLink & { approvalId?: string };
+type Router = (target: MobileRouterTarget) => void;
+const routers = new WeakMap<PushAdapter, Router>();
+
+/** Attach the app router for widget and session links without importing the native runtime. */
+export function bindMobileLinkRouter(adapter: PushAdapter, push: Router) {
+  routers.set(adapter, push);
+  return () => {
+    if (routers.get(adapter) === push) routers.delete(adapter);
+  };
+}
+
+function destinationFor(input: MobileNavigationInput, origin: string): Destination | undefined {
+  if ("url" in input) {
+    const link = parseMobileDeepLink(input.url, origin);
+    if (link) return link;
+    // Preserve the configured loopback HTTP run links supported by the development build.
+    if (!input.url.startsWith("http://")) return;
+  }
+  const run = resolveMobileNavigation(input, origin);
+  return run && { kind: "run", ...run };
+}
 
 export type PushPermission = "undetermined" | "denied" | "granted";
 
@@ -50,7 +72,7 @@ export interface Navigation {
 }
 
 export function createNotificationsController(adapter: PushAdapter, serverOrigin: string) {
-  const pending = createPendingNavigation(serverOrigin);
+  let pending: Destination | undefined;
   const responses = new Set<string>();
   let generation = 0;
   let navigationVersion = 0;
@@ -96,8 +118,9 @@ export function createNotificationsController(adapter: PushAdapter, serverOrigin
     return operation;
   }
 
-  async function route(destination: MobileDestination, nav: Navigation) {
-    const workspace = destination.workspaceId ?? nav.activeWorkspaceId;
+  async function route(destination: Destination, nav: Navigation) {
+    const workspace =
+      (destination.kind === "run" ? destination.workspaceId : undefined) ?? nav.activeWorkspaceId;
     if (!nav.workspaces?.some(({ id }) => id === workspace)) return;
     const version = ++navigationVersion;
     // Auth serializes workspace selections. A newer tap must schedule its selection
@@ -110,12 +133,17 @@ export function createNotificationsController(adapter: PushAdapter, serverOrigin
         if (version === navigationVersion) switching = false;
       }
     }
-    if (version === navigationVersion) nav.navigateToRun(destination.runId, destination.approvalId);
+    if (version !== navigationVersion) return;
+    const target = routeFromMobileDeepLink(destination);
+    if (target.pathname === "/runs/[runId]")
+      nav.navigateToRun(target.params.runId, destination.approvalId);
+    else routers.get(adapter)?.(target);
   }
 
   async function resume(nav: Navigation) {
     if (!nav.workspaces) return;
-    const destination = pending.consumeDeferredNavigation(nav.workspaces);
+    const destination = pending;
+    pending = undefined;
     const origin = pendingOrigin;
     pendingOrigin = undefined;
     if (destination && (!origin || origin === nav.sessionOrigin)) await route(destination, nav);
@@ -128,7 +156,7 @@ export function createNotificationsController(adapter: PushAdapter, serverOrigin
     queue = Promise.resolve();
     pendingOrigin = undefined;
     switching = false;
-    pending.clear();
+    pending = undefined;
   }
 
   return {
@@ -157,16 +185,17 @@ export function createNotificationsController(adapter: PushAdapter, serverOrigin
     async receive(input: MobileNavigationInput, nav: Navigation, responseId?: string) {
       if (responseId && responses.has(responseId)) return;
       const origin = "url" in input && /^https?:/.test(input.url) ? serverOrigin : undefined;
+      const destination = destinationFor(input, serverOrigin);
+      if (!destination) return;
       if (!nav.workspaces) {
-        if (!pending.deferNavigation(input)) return;
+        pending = destination;
         pendingOrigin = origin;
         if (responseId) responses.add(responseId);
         return;
       }
-      const destination = resolveMobileNavigation(input, serverOrigin);
-      if (!destination || (origin && origin !== nav.sessionOrigin)) return;
+      if (origin && origin !== nav.sessionOrigin) return;
       if (responseId) responses.add(responseId);
-      pending.clear();
+      pending = undefined;
       pendingOrigin = undefined;
       await route(destination, nav);
     },

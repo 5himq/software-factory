@@ -16,6 +16,21 @@ describe("parseSelector", () => {
     expect(parseSelector("OpenAI/gpt")).toBeUndefined();
     expect(parseSelector("gpt-6.2")).toBeUndefined();
   });
+
+  it("keeps the owner segment of a namespaced model id", () => {
+    const s = parseSelector("openai/Qwen/Qwen2.5-Coder-7B-Instruct");
+    expect(s?.vendor).toBe("openai");
+    expect(s?.model.test("Qwen/Qwen2.5-Coder-7B-Instruct")).toBe(true);
+    expect(s?.model.test("Qwen2.5-Coder-7B-Instruct")).toBe(false);
+    expect(parseSelector("openai/Qwen/*")?.model.test("Qwen/Qwen2.5-Coder-7B-Instruct")).toBe(true);
+    expect(parseSelector("openai/Qwen/*")?.model.test("meta-llama/llama-3.3-70b")).toBe(false);
+  });
+
+  it("rejects a selector whose segments are empty or traverse", () => {
+    for (const bad of ["openai/../etc", "openai/Qwen//x", "openai/Qwen/", "openai/Qwen x/y"]) {
+      expect(parseSelector(bad), bad).toBeUndefined();
+    }
+  });
 });
 
 describe("selectModel", () => {

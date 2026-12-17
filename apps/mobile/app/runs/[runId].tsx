@@ -20,13 +20,20 @@ export default function RunRoute() {
 
   return (
     <>
-      <Stack.Screen options={{ title: "Run review" }} />
+      <Stack.Screen options={{ title: "Run details" }} />
       {state.status === "hydrating" || state.status === "signing_in" ? (
         <SafeAreaView edges={["bottom", "left", "right"]} style={[styles.screen, { padding: 20 }]}>
           <ActivityIndicator color={colors.accent} accessibilityLabel="Restoring session" />
         </SafeAreaView>
       ) : validRun && runtime ? (
-        <RunReviewScreen key={runId} runId={runId} runtime={runtime} />
+        <RunReviewScreen
+          key={[runtime.deviceSessionId, runtime.workspaceId, runId].join("/")}
+          runId={runId}
+          runtime={{
+            ...runtime,
+            role: state.status === "signed_in" ? state.activeWorkspace?.role : undefined,
+          }}
+        />
       ) : (
         <SafeAreaView edges={["bottom", "left", "right"]} style={[styles.screen, { padding: 20 }]}>
           <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.body}>

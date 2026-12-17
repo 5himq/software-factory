@@ -4,7 +4,7 @@
  * `frame-ancestors 'none'`), and without an opener or a referrer: the preview is the sandbox's
  * page, not the factory's.
  *
- * Includes Orca-style "Design Mode" visual element feedback: copy a one-line DOM picker snippet
+ * Includes "Design Mode" visual element feedback: copy a one-line DOM picker snippet
  * into the preview tab, click any element to capture its selector/bounds/computed CSS, and send
  * structured visual feedback straight to the agent as guidance.
  */

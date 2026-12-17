@@ -389,6 +389,13 @@ export function runnerStarter(stack: Stack): RunnerStarter {
         deps: undefined,
         setup: undefined,
       };
+    case "rust":
+      return {
+        file: "action/runner/Dockerfile.rust",
+        label: "Rust",
+        deps: undefined,
+        setup: undefined,
+      };
     default:
       return { file: undefined, label: stack.kind, deps: undefined, setup: undefined };
   }
@@ -397,6 +404,8 @@ export function runnerStarter(stack: Stack): RunnerStarter {
 /** Why there is no install command, and how to get one; undefined when there is one. */
 export function missingInstallNote(stack: Stack): string | undefined {
   if (stack.commands.install) return undefined;
+  if (stack.kind === "rust")
+    return "no Cargo.lock was found; run `cargo generate-lockfile` and commit `Cargo.lock` before building the image, then fetch with `cargo fetch --locked`";
   if (stack.kind === "python" && stack.packageManager === "pip")
     return "no requirements file was found; list pyproject.toml's third-party dependencies (and test extras) in requirements.txt and install them with `pip install -r requirements.txt`. Never `pip install -e .`: the tests would import that stale copy of your package, not the checkout under test";
   if (stack.kind !== "node") return undefined;

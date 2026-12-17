@@ -136,6 +136,27 @@ const cases: { good: RunActionRequest; bad: unknown }[] = [
   },
   { good: { kind: "answer", questionId: "q_1", text: "Use HTTPS" }, bad: { text: "" } },
   { good: { kind: "guide", message: "Use HTTPS" }, bad: { message: 1 } },
+  {
+    good: {
+      kind: "decide",
+      approvalId: "ap_1",
+      decision: "request_changes",
+      bindsTo: [{ name: "change", hash }],
+      comment: "See the diff",
+      diffComments: [{ path: "src/a.ts", side: "old", line: 3, endLine: 4, body: "Keep this" }],
+    },
+    bad: { diffComments: [{ path: "../a.ts", side: "old", line: 3, body: "Keep this" }] },
+  },
+  {
+    good: {
+      kind: "guide",
+      message: "See the diff",
+      diffComments: [
+        { path: "src/a.ts", side: "new", line: 3, body: "Name this", artifactHash: hash },
+      ],
+    },
+    bad: { diffComments: [{ path: "src/a.ts", side: "new", line: 3 }] },
+  },
   { good: { kind: "retry" }, bad: { message: "again" } },
   { good: { kind: "cancel", reason }, bad: { reason: null } },
   {

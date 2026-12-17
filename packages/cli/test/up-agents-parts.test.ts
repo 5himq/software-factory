@@ -9,7 +9,7 @@ import type { AgentStageRequest, CompiledWorkflow, RunView } from "@agentrail/wo
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startUp, type UpRuntime } from "../src/up.ts";
 import { agentLoader, workerId } from "../src/up-agents.ts";
-import { parseUpArgs } from "../src/up-args.ts";
+import { parseUpArgs, UP_USAGE, UP_USAGE_LINE } from "../src/up-args.ts";
 import { laneExecutor } from "../src/up-executor.ts";
 import { startModelProxy } from "../src/up-model-proxy.ts";
 import { createForgeObserver, createReviewBridge, pullRequestOf } from "../src/up-reviews.ts";
@@ -36,6 +36,17 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 describe("factory up --agents: arguments", () => {
+  it("parses --owner-github-id as a positive, safe integer", () => {
+    expect(parseUpArgs(["--owner", "alice", "--owner-github-id", "12345"])).toMatchObject({
+      ok: true,
+      args: { ownerGithubId: 12345 },
+    });
+    expect(parseUpArgs(["--owner-github-id", "0"])).toMatchObject({ ok: false });
+    expect(parseUpArgs(["--owner-github-id", "alice"])).toMatchObject({ ok: false });
+    expect(UP_USAGE_LINE).toContain("--owner-github-id");
+    expect(UP_USAGE).toContain("--owner-github-id");
+  });
+
   it("parses --agents, --owner and the development sandbox flag", () => {
     expect(
       parseUpArgs([
@@ -95,6 +106,40 @@ describe("model proxy and run tokens", () => {
       expect(proxy.registry.summary("r_two")?.revoked).toBe(false);
       await expect(proxy.tokens.tokenFor("r_one", {})).rejects.toThrow(/ended/);
       expect((await proxy.registry.lookup(first)).ok).toBe(false);
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it("logs a namespaced model by name instead of refusing it as invalid", async () => {
+    const lines: string[] = [];
+    const proxy = await startModelProxy({
+      env: { OPENAI_API_KEY: "test-token-real-key" },
+      log: (line) => lines.push(line),
+      fetch: (async (_input: string | URL | Request, _init?: RequestInit) =>
+        Response.json({ usage: { prompt_tokens: 3, completion_tokens: 1 } })) as typeof fetch,
+    });
+    try {
+      const token = await proxy.registry.issue({
+        runId: "r_ns",
+        providers: ["openai"],
+        models: ["openai/Qwen/Qwen2.5-Coder-7B-Instruct"],
+        budget: { maxTokens: 100_000 },
+        expiresAt: Date.now() + 60_000,
+      });
+      const res = await fetch(`${proxy.url}/openai/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "Qwen/Qwen2.5-Coder-7B-Instruct",
+          max_tokens: 16,
+          messages: [],
+        }),
+      });
+      expect(res.status).toBe(200);
+      // The audit line has to name the model, or spend cannot be attributed to one.
+      expect(lines.at(-1)).toContain("Qwen/Qwen2.5-Coder-7B-Instruct");
+      expect(lines.at(-1)).not.toContain("[invalid]");
     } finally {
       await proxy.close();
     }

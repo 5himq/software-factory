@@ -336,10 +336,10 @@ export async function hostedWorkspaces(
   }
 }
 
-/** Reads a persisted hosted session if valid and matching `expectedOrigin` (when given). */
-export function readHostedSession(path: string, expectedOrigin?: string): HostedSession | null {
+/** Checks a persisted hosted session, and that it is for `expectedOrigin` (when given). */
+export function parseHostedSession(value: unknown, expectedOrigin?: string): HostedSession | null {
   try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const raw = value as Record<string, unknown>;
     if (
       typeof raw.origin !== "string" ||
       typeof raw.deviceId !== "string" ||
@@ -370,6 +370,15 @@ export function readHostedSession(path: string, expectedOrigin?: string): Hosted
       ...(workspaceId ? { workspaceId } : {}),
       workspaces: raw.workspaces,
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a hosted session from the plaintext file that `keychain-session.ts` replaces. */
+export function readHostedSession(path: string, expectedOrigin?: string): HostedSession | null {
+  try {
+    return parseHostedSession(JSON.parse(readFileSync(path, "utf8")), expectedOrigin);
   } catch {
     return null;
   }
@@ -409,21 +418,37 @@ export function hostedTransport(options: HostedTransportOptions): Transport {
   const fetchFn = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   let refreshing: Promise<HostedSession | null> | undefined;
+  let refreshingKey: string | undefined;
+
+  const sessionKey = (s: HostedSession) => `${new URL(s.origin).origin}::${s.deviceSessionId}`;
+
+  const sameSession = (a: HostedSession | null | undefined, b: HostedSession) =>
+    a != null && sessionKey(a) === sessionKey(b);
 
   async function refreshOnce(stale: HostedSession): Promise<HostedSession | null> {
     const current = options.getSession();
+    // Never reuse or replace a session belonging to a different server or device session.
+    if (!sameSession(current, stale)) return null;
     if (current && current.accessToken !== stale.accessToken) return current;
-    if (!refreshing) {
-      refreshing = (async () => {
+    const key = sessionKey(stale);
+    if (!refreshing || refreshingKey !== key) {
+      const pending = (async () => {
         const updated = await hostedRefresh(stale, fetchFn);
+        if (!sameSession(options.getSession(), stale)) return null;
         if (updated) options.onSessionChange(updated);
         else options.onSessionExpired?.();
         return updated;
       })().finally(() => {
-        refreshing = undefined;
+        if (refreshing === pending) {
+          refreshing = undefined;
+          refreshingKey = undefined;
+        }
       });
+      refreshing = pending;
+      refreshingKey = key;
     }
-    return refreshing;
+    const result = await refreshing;
+    return result && sameSession(result, stale) ? result : null;
   }
 
   function buildHeaders(base: RequestInit["headers"], session: HostedSession): Headers {
@@ -443,9 +468,16 @@ export function hostedTransport(options: HostedTransportOptions): Transport {
         headers: { "content-type": "application/json" },
       });
     }
+    const targetOrigin = new URL(url).origin;
+    if (new URL(session.origin).origin !== targetOrigin) {
+      return new Response(JSON.stringify({ error: "Session origin mismatch" }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    }
     if (Date.parse(session.expiresAt) <= now() + REFRESH_SKEW_MS) {
       session = await refreshOnce(session);
-      if (!session) {
+      if (!session || new URL(session.origin).origin !== targetOrigin) {
         return new Response(JSON.stringify({ error: "Session expired" }), {
           status: 401,
           headers: { "content-type": "application/json" },
@@ -459,7 +491,11 @@ export function hostedTransport(options: HostedTransportOptions): Transport {
     if (res.status === 401) {
       await res.body?.cancel();
       const updated = await refreshOnce(session);
-      if (!updated) {
+      if (
+        !updated ||
+        !sameSession(updated, session) ||
+        new URL(updated.origin).origin !== targetOrigin
+      ) {
         return new Response(JSON.stringify({ error: "Session expired" }), {
           status: 401,
           headers: { "content-type": "application/json" },

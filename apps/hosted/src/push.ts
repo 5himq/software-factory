@@ -3,15 +3,18 @@ import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type FactoryEvent,
+  type MobileLiveActivityRegistrationResponse,
   type MobilePushDeviceRegistrationResponse,
   type MobilePushEnvironment,
   type OpaqueMobilePushPayload,
+  parseMobileLiveActivityRegistrationRequest,
   parseMobilePushDeviceRegistrationRequest,
   type RunDetailResponse,
   HOSTED_MOBILE_ROUTES as routes,
 } from "@agentrail/contracts";
 import {
   createApnsDriver,
+  createApnsLiveActivityDriver,
   createFcmDriver,
   createHttp2NotificationTransport,
   createMobilePushNotifier,
@@ -24,7 +27,7 @@ import {
 import type { CatalogFact } from "@agentrail/server";
 import type { EventStore, StoreTransaction } from "@agentrail/store";
 import type { DeviceFamily } from "./mobile-auth.ts";
-import { fail, type Workspace } from "./model.ts";
+import { fail, id, type Workspace } from "./model.ts";
 
 import type { HostedDirectory } from "./scim.ts";
 export interface MobilePushOptions {
@@ -330,7 +333,38 @@ export function hostedPush(
           },
         }
       : notifier;
-  return { withTokens, notifier: guardedNotifier, device };
+  function activity(
+    path: string,
+    input: unknown,
+    family: DeviceFamily,
+    activeId: string | undefined,
+    selected: string | null,
+  ) {
+    const rows = family.liveActivities ?? [];
+    if (path === routes.liveActivities) {
+      const data = parseMobileLiveActivityRegistrationRequest(input);
+      if (!data) fail(400, "Invalid Live Activity registration");
+      if (activeId !== data.workspaceId) fail(403, "Workspace membership required");
+      if (!allowedEnvironments.includes(data.environment))
+        fail(400, "Unsupported push environment");
+      const kept = rows.filter((row) => row.activityId !== data.activityId);
+      if (kept.length >= 16) fail(429, "Too many Live Activities");
+      family.liveActivities = [...kept, { ...data, registrationId: id() }];
+      return Response.json({
+        activityId: data.activityId,
+      } satisfies MobileLiveActivityRegistrationResponse);
+    }
+    const activityId = path.slice(routes.liveActivities.length + 1);
+    const row = rows.find((r) => r.activityId === activityId);
+    if (selected !== null && (!activeId || (row && row.workspaceId !== activeId)))
+      fail(403, "Workspace membership required");
+    family.liveActivities = rows.filter((r) => r.activityId !== activityId);
+    return new Response(null, { status: 204 });
+  }
+  // The regional guard currently accepts opaque alerts only. Fail closed
+  // until its contract explicitly permits activity state.
+  const liveDriver = apns && !guardDelivery ? createApnsLiveActivityDriver(apns) : undefined;
+  return { withTokens, notifier: guardedNotifier, device, activity, liveDriver };
 }
 
 type Requested = Extract<FactoryEvent, { type: "approval.requested" }>["payload"];

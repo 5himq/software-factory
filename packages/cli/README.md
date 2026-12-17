@@ -6,7 +6,7 @@ source checkout, substitute `bun packages/cli/src/bin.ts` for `factory`.
 ## `factory init`
 
 Run `factory init --dry-run` to preview the files for this repository. The CLI detects
-Node package managers (including Bun), Python and Go projects, their check commands,
+Node package managers (including Bun), Python, Go and Rust projects, their check commands,
 and devcontainer settings. `factory init` writes the workflows, gate definitions,
 runner, agents and editor support, reports each file, then validates and compiles the
 result. Review the runner image and its installed dependencies before running gates or
@@ -29,9 +29,9 @@ merged pull request:
 - `agents/triage.md`, `plan.md` and `implement.md`: the default agents, from the copies
   embedded in `@agentrail/agent-stage`, so the compiled binary needs no files on disk.
 
-The first next step builds the runner image. For npm, pnpm and yarn, Python and Go it names
-the starter Dockerfile in this repository (`action/runner/Dockerfile.node`, `.python`,
-`.go`; Bun uses `action/runner/Dockerfile`), the `curl` command that fetches it at the
+The first next step builds the runner image. For npm, pnpm and yarn, Python, Go and Rust
+it names the starter Dockerfile in this repository (`action/runner/Dockerfile.node`,
+`.python`, `.go`, `.rust`; Bun uses `action/runner/Dockerfile`), the `curl` command that fetches it at the
 CLI's release tag into `.factory/runner.Dockerfile`, what to edit in it, and the exact
 `docker build` command; JVM and Ruby get written steps, as there is no starter. Node
 runners get a `setup` step that copies the image's `node_modules` into each checkout, and

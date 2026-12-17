@@ -1,0 +1,33 @@
+export {
+  ALLOWED_PLUGIN_CAPABILITIES,
+  CONNECTOR_CATALOG,
+  type ConnectorCategory,
+  type ConnectorHealth,
+  type ConnectorId,
+  type ConnectorStatusView,
+  type HighlightSegment,
+  type HookEntry,
+  type HookPhase,
+  type HookTrustState,
+  hooksFromWorktreeConfig,
+  mergeConnectorStatuses,
+  mergeVaultSources,
+  type PluginCapability,
+  type PluginManifestValidationResult,
+  type PluginManifestView,
+  type PluginMcpTransport,
+  type PluginPanelSlot,
+  type RankedVaultHit,
+  type SkillEntry,
+  type SkillSourceKind,
+  splitHighlightSegments,
+  type VaultMergeOptions,
+  type VaultSourceFilter,
+  validatePluginManifest,
+} from "./model.ts";
+export { SessionVaultPanel, type SessionVaultPanelProps } from "./SessionVaultPanel.tsx";
+export {
+  SkillsHooksStudio,
+  type SkillsHooksStudioProps,
+  type StudioTab,
+} from "./SkillsHooksStudio.tsx";

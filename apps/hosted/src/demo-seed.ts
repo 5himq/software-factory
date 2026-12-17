@@ -1,6 +1,6 @@
 import { blobPolicies, coreSource } from "@agentrail/server";
 import type { StoreTransaction } from "@agentrail/store";
-import { batch, config, estimate, intake, review } from "./events.ts";
+import { batch, config, estimate, intake, review, stage } from "./events.ts";
 import { simulatedExecutor } from "./executor.ts";
 import { type Catalog, emailOf, field, id, now, type Workspace } from "./model.ts";
 import { matchesPassword, passwordHash } from "./security.ts";
@@ -103,7 +103,7 @@ export async function seedAppReviewDemo(
     return workspace;
   });
   return app.catalog(true, async (_s, tx) => {
-    const receipt = `app-review-demo-ready/${w.id}`;
+    const receipt = `app-review-demo-ready-v2/${w.id}`;
     if (!(await tx.get("checkpoint", receipt))) {
       await stageReviews(app.storage, w);
       await tx.put("checkpoint", receipt, "1");
@@ -118,7 +118,7 @@ async function stageReviews(storage: SeedContext["storage"], w: Workspace) {
   const blobs = storage.blobs(scope);
   try {
     await store.transaction(async (tx) => {
-      if (await tx.get("checkpoint", "app-review-demo-seeded")) return;
+      if (await tx.get("checkpoint", "app-review-demo-seeded-v2")) return;
       const writer = await coreSource(
         { transaction: (fn) => fn(tx), close: async () => {} },
         { readOnly: true, policies: blobPolicies(blobs) },
@@ -134,8 +134,9 @@ async function stageReviews(storage: SeedContext["storage"], w: Workspace) {
           id: owner.userId,
         };
         const reviewers = w.members.map((m) => ({ kind: "user" as const, id: m.userId }));
-        for (const riskTier of ["low", "high"] as const) {
+        for (const riskTier of ["low", "medium", "high", "running"] as const) {
           const runId = `r_demoreview${riskTier}`;
+          if (await writer.hasRun(runId)) continue;
           const task = {
             tenantId: w.tenantId,
             teamId: w.teamId,
@@ -145,10 +146,12 @@ async function stageReviews(storage: SeedContext["storage"], w: Workspace) {
             repo: repo.fullName,
             repoId: repo.id,
             modelKeyId: key.id,
-            title:
-              riskTier === "low"
-                ? "Document the review workflow"
-                : "Review the production access policy",
+            title: {
+              low: "Document the review workflow",
+              medium: "Update the workspace settings form",
+              high: "Review the production access policy",
+              running: "Check the onboarding flow",
+            }[riskTier],
           };
           const b = batch(runId);
           intake(
@@ -163,11 +166,20 @@ async function stageReviews(storage: SeedContext["storage"], w: Workspace) {
             },
             estimate(key),
           );
-          const change = await simulatedExecutor().prepare(task);
-          await review(b, task, blobs, { ...change, riskTier }, reviewers, requester);
+          if (riskTier === "running") {
+            b.add("stage.started", {
+              runId,
+              stage: stage("implement"),
+              kind: "agent",
+              runner: "simulated",
+            });
+          } else {
+            const change = await simulatedExecutor().prepare(task);
+            await review(b, task, blobs, { ...change, riskTier }, reviewers, requester);
+          }
           await writer.append(b.facts.map((f) => ({ ...f, key: id() })));
         }
-        await tx.put("checkpoint", "app-review-demo-seeded", "1");
+        await tx.put("checkpoint", "app-review-demo-seeded-v2", "1");
       } finally {
         await writer.close();
       }

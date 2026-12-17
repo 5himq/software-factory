@@ -78,6 +78,37 @@ describe("ModelRouter schema", () => {
     expect(validate("ModelRouter", missingRules).ok).toBe(false);
   });
 
+  it("accepts namespaced upstream model ids, and still refuses a traversing one", () => {
+    const router = (model: string) => ({
+      apiVersion: API_VERSION,
+      kind: "ModelRouter",
+      metadata: { name: "namespaced" },
+      spec: {
+        strategy: "rules",
+        default: { model },
+        rules: [{ id: "r1", when: "true", target: { model } }],
+      },
+    });
+    // OpenRouter, Together, Fireworks and vLLM name a model with its own owner.
+    for (const model of [
+      "openai/Qwen/Qwen2.5-Coder-7B-Instruct",
+      "openai/meta-llama/llama-3.3-70b-instruct:free",
+      "openai/deepseek-ai/DeepSeek-R1",
+    ]) {
+      expect(validate("ModelRouter", router(model)).ok, model).toBe(true);
+    }
+    // Every segment must start with a letter or digit, so these are not models.
+    for (const model of [
+      "openai/../../etc/passwd",
+      "openai/Qwen/../secrets",
+      "openai/Qwen//Qwen2.5",
+      "openai/Qwen/",
+      "openai/Qwen 2.5/model",
+    ]) {
+      expect(validate("ModelRouter", router(model)).ok, model).toBe(false);
+    }
+  });
+
   it("allows optional router ref on agents and stages", () => {
     const agent = {
       name: "implement",

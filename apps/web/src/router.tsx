@@ -11,6 +11,7 @@ import { InboxScreen } from "@/screens/InboxScreen";
 import { RUN_TABS, type RunTab } from "@/screens/run/tabs.ts";
 import { Shell } from "@/shell/Shell";
 import type { OrgAuditProps } from "./screens/OrgAuditScreen.tsx";
+import { parseSearch } from "./workspace/model.ts";
 
 // Keep the Inbox eager and load other screens only when their route renders.
 const BenchmarksScreen = lazy(() =>
@@ -73,6 +74,9 @@ const TeamScreen = lazy(() =>
 );
 const WorkItemsScreen = lazy(() =>
   import("./screens/WorkItemsScreen.tsx").then((m) => ({ default: m.WorkItemsScreen })),
+);
+const WorkspaceScreen = lazy(() =>
+  import("./workspace/WorkspaceScreen.tsx").then((m) => ({ default: m.WorkspaceScreen })),
 );
 const WorkflowsScreen = lazy(() =>
   import("./screens/WorkflowsScreen.tsx").then((m) => ({ default: m.WorkflowsScreen })),
@@ -189,6 +193,16 @@ const newWorkItemRoute = createRoute({
   ),
 });
 
+/** The desktop workspace: worktrees, sessions and diffs. Its links say which tab to open. */
+const workspaceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/workspace",
+  validateSearch: parseSearch,
+  component: function WorkspaceRoute() {
+    return <WorkspaceScreen search={workspaceRoute.useSearch()} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   inboxRoute,
   runsRoute,
@@ -196,6 +210,7 @@ const routeTree = rootRoute.addChildren([
   planRoute,
   orgAuditRoute,
   configRoute,
+  workspaceRoute,
   page("/benchmarks", BenchmarksScreen),
   page("/operator", OperatorScreen),
   page("/work-items", gated(WorkItemsScreen, "workItems", "Work items")),

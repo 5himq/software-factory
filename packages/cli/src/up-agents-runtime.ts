@@ -87,6 +87,8 @@ export async function startAgentsRuntime(
     scheduler: ReturnType<typeof createScheduler>;
     intakeStop: AbortController;
     readBack: ReturnType<typeof reader> | undefined;
+    soloIdentities?: Record<string, AgentsInput["owner"]>;
+    ensureSoloIdentities?: () => Promise<boolean>;
     gate: InputGate;
     blobs: BlobStore;
     modelProxy: ModelProxy;
@@ -130,6 +132,8 @@ export async function startAgentsRuntime(
     scheduler,
     intakeStop,
     readBack,
+    soloIdentities: providedSoloIdentities,
+    ensureSoloIdentities,
     gate,
     blobs,
     modelProxy,
@@ -204,13 +208,16 @@ export async function startAgentsRuntime(
   }
 
   // 10. GitHub reviews into approvals: a team's through its directory, the lookup Slack uses too.
+  const soloIdentities = providedSoloIdentities ?? { [owner.id.toLowerCase()]: owner };
   const reviews =
     readBack &&
     createReviewBridge({
       get: readBack.get,
+      host,
       runs: engine,
       coordinator,
-      identities: { [owner.id.toLowerCase()]: owner },
+      identities: soloIdentities,
+      ...(!plan && ensureSoloIdentities ? { ensureIdentities: ensureSoloIdentities } : {}),
       ...(plan ? { directory } : {}),
       now,
       onWarning: warn,

@@ -10,6 +10,11 @@ export const HOSTED_MOBILE_ROUTES = {
   session: "/api/hosted/mobile/sessions/:id",
   pushDevices: "/api/hosted/mobile/push/devices",
   pushDevice: "/api/hosted/mobile/push/devices/:deviceId",
+  widgetSnapshot: "/api/hosted/mobile/widget-snapshot",
+  widgetToken: "/api/hosted/mobile/widget-token",
+  liveActivities: "/api/hosted/mobile/live-activities",
+  liveActivity: "/api/hosted/mobile/live-activities/:id",
+  accountDelete: "/api/hosted/mobile/account",
 } as const;
 
 export const MOBILE_WORKSPACE_HEADER = "x-factory-workspace";
@@ -85,6 +90,30 @@ export interface MobilePushDeviceRegistrationResponse {
   deviceId: string;
 }
 
+export interface MobileLiveActivityRegistrationRequest {
+  activityId: string;
+  runId: string;
+  workspaceId: string;
+  pushToken: string;
+  environment: MobilePushEnvironment;
+  redacted?: boolean;
+}
+
+export interface MobileLiveActivityRegistrationResponse {
+  activityId: string;
+}
+
+export interface MobileWidgetTokenResponse {
+  token: string;
+  expiresAt: string;
+}
+
+export interface MobileAccountDeleteRequest {
+  confirmEmail: string;
+  password?: string;
+  reason?: string;
+}
+
 export interface OpaqueMobilePushPayload {
   v: 1;
   workspaceId: string;
@@ -122,7 +151,8 @@ const inboxKinds = {
   returned: true,
 } satisfies Record<InboxItemKind, true>;
 
-function isPlainClosedRecord(
+/** Shared checks for decoded wire data. Never invoke accessors while parsing. */
+export function isPlainClosedRecord(
   value: unknown,
   required: readonly string[],
   optional: readonly string[] = [],
@@ -141,15 +171,43 @@ function isPlainClosedRecord(
   return true;
 }
 
+/** Only dense JSON arrays, with no extra properties or custom serialization. */
+export function isClosedArray<T>(
+  value: unknown,
+  max: number,
+  check: (item: unknown) => item is T,
+): value is T[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > max ||
+    Object.getPrototypeOf(value) !== Array.prototype ||
+    Reflect.ownKeys(value).length !== value.length + 1
+  )
+    return false;
+  for (let i = 0; i < value.length; i++) {
+    const field = Object.getOwnPropertyDescriptor(value, i);
+    if (!field?.enumerable || !("value" in field) || !check(field.value)) return false;
+  }
+  return true;
+}
+
+/** UTC wire timestamps, rejecting dates that would roll over into the next month. */
+export function isUtcTimestamp(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value))
+    return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
+}
+
 function isKind(value: unknown): value is InboxItemKind {
   return typeof value === "string" && Object.hasOwn(inboxKinds, value);
 }
 
-function isId(value: unknown): value is string {
+export function isId(value: unknown): value is string {
   return typeof value === "string" && value.length <= 128 && /^[A-Za-z0-9_-]+$/.test(value);
 }
 
-function isRunId(value: unknown): value is string {
+export function isRunId(value: unknown): value is string {
   return typeof value === "string" && MOBILE_RUN_ID_PATTERN.test(value);
 }
 
@@ -165,7 +223,7 @@ function isPushEnvironment(value: unknown): value is MobilePushEnvironment {
   return value === "sandbox" || value === "production";
 }
 
-function isBoundedText(value: unknown, max: number): value is string {
+export function isBoundedText(value: unknown, max: number): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= max;
 }
 
@@ -237,6 +295,60 @@ export function parseMobilePushDeviceRegistrationRequest(
   return { deviceId, platform, environment, token };
 }
 
+export function parseMobileLiveActivityRegistrationRequest(
+  value: unknown,
+): MobileLiveActivityRegistrationRequest | undefined {
+  if (
+    !isPlainClosedRecord(
+      value,
+      ["activityId", "runId", "workspaceId", "pushToken", "environment"],
+      ["redacted"],
+    )
+  )
+    return;
+  const { activityId, runId, workspaceId, pushToken, environment } = value;
+  if (
+    !isId(activityId) ||
+    !isRunId(runId) ||
+    !isId(workspaceId) ||
+    !isPushEnvironment(environment) ||
+    typeof pushToken !== "string" ||
+    !/^[A-Za-z0-9:._-]{16,4096}$/.test(pushToken)
+  )
+    return;
+  const result: MobileLiveActivityRegistrationRequest = {
+    activityId,
+    runId,
+    workspaceId,
+    pushToken,
+    environment,
+  };
+  if (Object.hasOwn(value, "redacted")) {
+    if (typeof value.redacted !== "boolean") return;
+    result.redacted = value.redacted;
+  }
+  return result;
+}
+
+export function parseMobileAccountDeleteRequest(
+  value: unknown,
+): MobileAccountDeleteRequest | undefined {
+  if (!isPlainClosedRecord(value, ["confirmEmail"], ["password", "reason"])) return;
+  const { confirmEmail } = value;
+  if (!isBoundedText(confirmEmail, 256) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(confirmEmail.trim()))
+    return;
+  const result: MobileAccountDeleteRequest = { confirmEmail: confirmEmail.trim().toLowerCase() };
+  if (Object.hasOwn(value, "password")) {
+    if (!isBoundedText(value.password, 1024)) return;
+    result.password = value.password;
+  }
+  if (Object.hasOwn(value, "reason")) {
+    if (!isBoundedText(value.reason, 4000)) return;
+    result.reason = value.reason.trim();
+  }
+  return result;
+}
+
 function parseRunPath(path: string): MobileRunLink | undefined {
   const withWorkspace = /^\/workspaces\/([A-Za-z0-9_-]{1,128})\/runs\/(r_[A-Za-z0-9]{1,40})$/.exec(
     path,
@@ -292,6 +404,34 @@ export function parseMobileRunLink(
   if (!rawUrl.startsWith(`${expected.origin}/`)) return;
   const path = rawUrl.slice(expected.origin.length);
   return parseRunPath(path);
+}
+
+export type MobileDeepLink =
+  | { kind: "inbox" }
+  | { kind: "sessions" }
+  | { kind: "session"; sessionId: string }
+  | { kind: "new_task" }
+  | ({ kind: "run" } & MobileRunLink);
+
+export function parseMobileDeepLink(
+  rawUrl: string,
+  configuredOrigin: string,
+): MobileDeepLink | undefined {
+  if (typeof rawUrl !== "string" || rawUrl.length > 512) return;
+  const prefix = `${MOBILE_URL_SCHEME}://`;
+  if (rawUrl.startsWith(prefix)) {
+    const path = rawUrl.slice(prefix.length);
+    if (path === "inbox") return { kind: "inbox" };
+    if (path === "sessions") return { kind: "sessions" };
+    if (path === "new-task") return { kind: "new_task" };
+    if (path.startsWith("sessions/")) {
+      const sessionId = path.slice("sessions/".length);
+      if (isId(sessionId)) return { kind: "session", sessionId };
+      return;
+    }
+  } else if (!rawUrl.startsWith("https://")) return;
+  const run = parseMobileRunLink(rawUrl, configuredOrigin);
+  if (run) return { kind: "run", ...run };
 }
 
 /** Builds an unclaimed /web/... handoff URL so opening it in the system browser never loops back into the app. */

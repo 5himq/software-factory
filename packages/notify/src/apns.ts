@@ -11,7 +11,7 @@ import {
 import { allowedOutboundUrl } from "@agentrail/net/outbound";
 import type { NotificationTransport } from "./contract.ts";
 import { postWithBody, record, successful } from "./http.ts";
-import type { MobilePushDriver } from "./mobile-push.ts";
+import type { LiveActivityDriver, MobilePushDriver, MobilePushResult } from "./mobile-push.ts";
 
 type Resolver = (name: string) => Promise<readonly { address: string }[]>;
 
@@ -168,7 +168,7 @@ const origins = {
   production: "https://api.push.apple.com",
 };
 
-export function createApnsDriver(options: {
+type ApnsOptions = {
   privateKey: string;
   keyId: string;
   teamId: string;
@@ -176,7 +176,9 @@ export function createApnsDriver(options: {
   transport?: NotificationTransport;
   testOrigins?: Partial<Record<MobilePushEnvironment, string>>;
   now?: () => number;
-}): MobilePushDriver {
+};
+
+function apnsSender(options: ApnsOptions) {
   const key = createPrivateKey(options.privateKey);
   if (key.asymmetricKeyDetails?.namedCurve !== "prime256v1")
     throw new TypeError("Expected P-256 APNs key");
@@ -195,45 +197,84 @@ export function createApnsDriver(options: {
     cache = { issued, jwt: `${input}.${signature.toString("base64url")}` };
     return cache.jwt;
   }
+  return async (
+    environment: MobilePushEnvironment,
+    token: string,
+    type: "alert" | "liveactivity",
+    body: string,
+    signal?: AbortSignal,
+  ): Promise<MobilePushResult> => {
+    const endpoint = new URL(
+      `/3/device/${encodeURIComponent(token)}`,
+      options.testOrigins?.[environment] ?? origins[environment],
+    );
+    try {
+      const { status, json } = await postWithBody(
+        transport,
+        endpoint,
+        {
+          authorization: `bearer ${jwt()}`,
+          "apns-topic":
+            type === "alert" ? options.bundleId : `${options.bundleId}.push-type.liveactivity`,
+          "apns-push-type": type,
+          "apns-priority": "10",
+          "content-type": "application/json",
+        },
+        body,
+        signal,
+      );
+      if (successful(status)) return { ok: true };
+      const retryable = status === 429 || status >= 500;
+      const reason = record(json).reason;
+      const pruneToken =
+        (status === 410 && (reason === "Unregistered" || reason === "ExpiredToken")) ||
+        (status >= 400 &&
+          status < 500 &&
+          !retryable &&
+          (reason === "BadDeviceToken" || reason === "Unregistered"));
+      return { ok: false, error: { code: "apns_http", status }, retryable, pruneToken };
+    } catch {
+      return { ok: false, error: { code: "apns_transport" }, retryable: !signal?.aborted };
+    }
+  };
+}
+
+export function createApnsDriver(options: ApnsOptions): MobilePushDriver {
+  const send = apnsSender(options);
   return {
     async send(device, input, signal) {
       const payload = parseOpaqueMobilePushPayload(input);
       if (!payload)
         return { ok: false, error: { code: "invalid_mobile_payload" }, retryable: false };
-      const endpoint = new URL(
-        `/3/device/${encodeURIComponent(device.token)}`,
-        options.testOrigins?.[device.environment] ?? origins[device.environment],
+      return send(
+        device.environment,
+        device.token,
+        "alert",
+        JSON.stringify({
+          aps: { alert: MOBILE_PUSH_ALERT_TEXT[payload.kind], sound: "default" },
+          payload,
+        }),
+        signal,
       );
-      try {
-        const { status, json } = await postWithBody(
-          transport,
-          endpoint,
-          {
-            authorization: `bearer ${jwt()}`,
-            "apns-topic": options.bundleId,
-            "apns-push-type": "alert",
-            "apns-priority": "10",
-            "content-type": "application/json",
-          },
-          JSON.stringify({
-            aps: { alert: MOBILE_PUSH_ALERT_TEXT[payload.kind], sound: "default" },
-            payload,
-          }),
-          signal,
-        );
-        if (successful(status)) return { ok: true };
-        const retryable = status === 429 || status >= 500;
-        const reason = record(json).reason;
-        const pruneToken =
-          (status === 410 && (reason === "Unregistered" || reason === "ExpiredToken")) ||
-          (status >= 400 &&
-            status < 500 &&
-            !retryable &&
-            (reason === "BadDeviceToken" || reason === "Unregistered"));
-        return { ok: false, error: { code: "apns_http", status }, retryable, pruneToken };
-      } catch {
-        return { ok: false, error: { code: "apns_transport" }, retryable: !signal?.aborted };
-      }
+    },
+  };
+}
+
+export function createApnsLiveActivityDriver(options: ApnsOptions): LiveActivityDriver {
+  const send = apnsSender(options);
+  return {
+    async send({ environment, pushToken }, { event, state, timestamp, dismissalDate }, signal) {
+      const body = JSON.stringify({
+        aps: {
+          timestamp: timestamp ?? Math.floor((options.now ?? Date.now)() / 1000),
+          event,
+          "content-state": state,
+          ...(dismissalDate !== undefined && { "dismissal-date": dismissalDate }),
+        },
+      });
+      if (Buffer.byteLength(body) > 4096 || (event !== "update" && event !== "end"))
+        return { ok: false, error: { code: "invalid_mobile_payload" }, retryable: false };
+      return send(environment, pushToken, "liveactivity", body, signal);
     },
   };
 }

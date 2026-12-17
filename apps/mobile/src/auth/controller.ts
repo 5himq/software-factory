@@ -1,11 +1,14 @@
 import {
+  HOSTED_MOBILE_ROUTES,
   MOBILE_URL_SCHEME,
+  type MobileAccountDeleteRequest,
   type MobileAuthResponse,
   type MobileAuthTokens,
   type MobileLoginRequest,
   type MobileSessionSummary,
   type MobileUserSummary,
   type MobileWorkspaceSummary,
+  parseMobileAccountDeleteRequest,
 } from "@agentrail/contracts";
 import {
   type ClientOptions,
@@ -574,6 +577,116 @@ export function createMobileAuthController(options: MobileAuthOptions) {
         });
       }
       return result;
+    },
+    async deleteAccount(input: MobileAccountDeleteRequest): Promise<Result<{ ok: true }>> {
+      const connection = current;
+      if (!connection || state.status !== "signed_in" || state.signingOut) return unavailable();
+      const parsed = parseMobileAccountDeleteRequest(input);
+      if (!parsed) {
+        return failure(
+          "Enter your account email to confirm permanent deletion.",
+          "invalid_request",
+        );
+      }
+      const session = state;
+      const fetcher = options.fetch ?? globalThis.fetch;
+      const sendDelete = async (accessToken: string | undefined) =>
+        fetcher(session.serverOrigin + HOSTED_MOBILE_ROUTES.accountDelete, {
+          method: "DELETE",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+            ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+          },
+          body: JSON.stringify(parsed),
+          credentials: "omit",
+          redirect: "error",
+          cache: "no-store",
+        });
+
+      let response: Response;
+      try {
+        response = await sendDelete(connection.session?.tokens.accessToken);
+        if (response.status === 401 && current === connection && !connection.clearing) {
+          const refreshed = await connection.client.refresh();
+          if (refreshed.ok && current === connection && !connection.clearing) {
+            response = await sendDelete(refreshed.value.accessToken);
+          }
+        }
+      } catch {
+        return failure(
+          "Couldn’t reach the server to delete your account. Check your connection and try again.",
+          "transport_error",
+        );
+      }
+
+      if (current !== connection || state.status !== "signed_in") return unavailable();
+
+      if (response.status === 204 || response.ok) {
+        publish({ ...state, signingOut: true });
+        try {
+          await Promise.resolve(options.onSignedOut?.(session));
+        } catch {
+          // Best-effort local push cleanup; server already revoked all sessions on deletion.
+        }
+        try {
+          await clear(connection);
+        } catch {
+          // Still finish local sign-out so deleted credentials are never reused.
+        } finally {
+          finish(connection, "Your account has been permanently deleted.");
+        }
+        return { ok: true, value: { ok: true } };
+      }
+
+      const details: unknown = await response.json().catch(() => undefined);
+      const body = record(details) ? details : {};
+      const serverMessage = typeof body.error === "string" ? body.error : undefined;
+      const serverCode = typeof body.code === "string" ? body.code : undefined;
+
+      if (response.status === 404 || response.status === 501) {
+        return {
+          ok: false,
+          error: {
+            status: response.status,
+            code: serverCode ?? "account_deletion_unavailable",
+            message:
+              serverMessage ??
+              "In-app account deletion is not enabled on this server yet. Contact your workspace administrator or update the server.",
+          },
+        };
+      }
+      if (response.status === 409) {
+        return {
+          ok: false,
+          error: {
+            status: 409,
+            code: serverCode ?? "sole_owner",
+            message:
+              serverMessage ??
+              "You are the sole owner of a workspace. Transfer ownership or delete that workspace before deleting your account.",
+          },
+        };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ok: false,
+          error: {
+            status: response.status,
+            code: serverCode ?? "reauth_required",
+            message:
+              serverMessage ?? "Could not verify your identity. Check your password and try again.",
+          },
+        };
+      }
+      return {
+        ok: false,
+        error: {
+          status: response.status,
+          ...(serverCode ? { code: serverCode } : {}),
+          message: serverMessage ?? `Account deletion failed (HTTP ${response.status}).`,
+        },
+      };
     },
   };
 }

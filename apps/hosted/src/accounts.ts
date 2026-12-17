@@ -154,7 +154,10 @@ export async function createWorkspace(
 // Older catalogs placed passwordless invitation placeholders directly in membership.
 // Demo workspaces deliberately have a synthetic passwordless requester.
 export function separateInvitations(state: Catalog) {
-  const placeholders = new Map(state.users.filter((u) => !u.passwordHash).map((u) => [u.id, u]));
+  const authenticated = new Set(state.deviceFamilies?.map((f) => f.userId));
+  const placeholders = new Map(
+    state.users.filter((u) => !u.passwordHash && !authenticated.has(u.id)).map((u) => [u.id, u]),
+  );
   if (!placeholders.size) return;
   for (const w of state.workspaces) {
     if (w.appReviewDemo) continue;
@@ -225,4 +228,47 @@ export function members(
   const member = { userId: user.id, role, joinedAt: now() };
   w.members.push(member);
   return Response.json({ member: view(member) }, { status: 201 });
+}
+
+// Run after confirming ownership, under the same catalog lock as family revocation.
+export async function removeAccount(
+  state: Catalog,
+  tx: StoreTransaction,
+  user: User,
+  dropWorkspace: (w: Workspace) => Promise<void>,
+) {
+  const removed = new Set<string>();
+  for (const w of state.workspaces) {
+    if (w.invitations)
+      w.invitations = w.invitations.filter(
+        (i) => i.id !== user.id && i.email.toLowerCase() !== user.email.toLowerCase(),
+      );
+    if (!w.members.some((m) => m.userId === user.id)) continue;
+    w.members = w.members.filter((m) => m.userId !== user.id);
+    if (w.runners) w.runners = w.runners.filter((r) => r.ownerId !== user.id);
+    if (!w.members.length) {
+      removed.add(w.id);
+      await dropWorkspace(w);
+    }
+  }
+  state.workspaces = state.workspaces.filter((w) => !removed.has(w.id));
+  state.users = state.users.filter((u) => u.id !== user.id);
+  if (state.runnerDevices)
+    state.runnerDevices = state.runnerDevices.filter(
+      (d) =>
+        !d.approved ||
+        state.workspaces.some(
+          (w) =>
+            w.id === d.approved?.workspaceId &&
+            w.runners?.some((r) => r.id === d.approved?.runnerId),
+        ),
+    );
+  for (const { key, value } of (await tx.entries?.("checkpoint")) ?? []) {
+    if (
+      (key.startsWith("session/") || key.startsWith("mobile-sso-code/")) &&
+      value &&
+      JSON.parse(value)?.userId === user.id
+    )
+      await tx.put("checkpoint", key, key.startsWith("session/") ? "null" : "");
+  }
 }

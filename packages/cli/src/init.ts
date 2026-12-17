@@ -107,6 +107,10 @@ function yarnTool(stack: Stack): string {
 function starterEdit(stack: Stack): string {
   const note = missingInstallNote(stack);
   const install = stack.commands.install;
+  if (stack.kind === "rust")
+    return note
+      ? `Uncomment its \`cargo fetch --locked\` lines, which need a committed Cargo.lock: ${note}`
+      : "Uncomment its `cargo fetch --locked` lines (they bind-mount the repository, so cargo sees every workspace manifest)";
   if (stack.kind === "go")
     return stack.lockfile === "go.sum"
       ? "Uncomment its two lines that copy go.mod and go.sum and run `go mod download`"
@@ -170,7 +174,9 @@ function imageStep(
         ? ".git and node_modules"
         : stack.kind === "python"
           ? ".git and .venv"
-          : ".git";
+          : stack.kind === "rust"
+            ? ".git and target"
+            : ".git";
     step = `Build the runner image ${image.tag} from the ${starter.label} starter, ${starter.file} in the software-factory repository (it isn't in yours):${CMD}curl -fsSL -o .factory/runner.Dockerfile ${starterUrl(starter.file)}${TEXT}${starterEdit(stack)}. Add a .dockerignore with ${ignore}, then from the repository root:${CMD}${build}`;
     if (starter.setup)
       step += `${TEXT}The runner's setup step copies the image's node_modules into each checkout when the image has them.`;
@@ -188,6 +194,7 @@ const OTHER_TEST: Record<StackKind, string> = {
   node: "npm test",
   python: "python -m pytest",
   go: "go test ./...",
+  rust: "cargo test",
   jvm: "mvn test",
   ruby: "bundle exec rake test",
   unknown: "make test",
