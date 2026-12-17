@@ -344,3 +344,36 @@ it("rate-limits failed device approvals per client and user", async () => {
   // Another maintainer from a fresh IP can still approve the genuine code.
   expect((await attempt(other, started.userCode, "198.51.100.22")).status).toBe(200);
 });
+
+it("spends the same pairing-code budget on preview as on approve", async () => {
+  const f = await open();
+  const c = f.client();
+  await c.register();
+  const w = await c.workspace("Acme");
+  const base = `/api/hosted/workspaces/${w.id}/runners/device`;
+  const started = (await (await post(f, "device/start", {})).json()) as Started;
+
+  const cookie = [...c.jar].map(([k, v]) => `${k}=${v}`).join("; ");
+  const peek = (userCode: string, ip: string) =>
+    f.app.fetch(
+      new Request(`${f.origin + base}/preview?userCode=${userCode}`, {
+        headers: { origin: f.origin, cookie },
+      }),
+      { incoming: { socket: { remoteAddress: ip } } },
+    );
+
+  // Preview matches a pending code without issuing anything, so unmetered it would be an oracle
+  // for guessing pairing codes that approve refuses to serve.
+  for (let i = 0; i < 10; i++) expect((await peek("ZZZZ-ZZZZ", "198.51.100.30")).status).toBe(404);
+  expect((await peek(started.userCode, "198.51.100.30")).status).toBe(429);
+  // The budget is shared, so approve is blocked by failures spent on preview.
+  const approve = await f.app.fetch(
+    new Request(`${f.origin + base}/approve`, {
+      method: "POST",
+      headers: { origin: f.origin, "content-type": "application/json", cookie },
+      body: JSON.stringify({ userCode: started.userCode }),
+    }),
+    { incoming: { socket: { remoteAddress: "198.51.100.30" } } },
+  );
+  expect(approve.status).toBe(429);
+});

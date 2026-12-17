@@ -1,10 +1,11 @@
 import type { StoreTransaction } from "@agentrail/store";
 import type { HostedDirectory } from "./scim.ts";
+import { digest } from "./storage.ts";
 
 export const sessionLifetime = 7 * 24 * 60 * 60 * 1000;
 const maxSessions = 32;
 
-interface SessionRecord {
+export interface SessionRecord {
   userId: string;
   until: number;
   generation?: string;
@@ -68,6 +69,28 @@ export async function makeSessionRoom(
   const sessions = await listSessions(tx, userId, now, directory);
   for (const old of sessions.sort((a, b) => b.createdAt - a.createdAt).slice(maxSessions - 1))
     await tx.put("checkpoint", `session/${old.recordKey}`, "null");
+}
+
+/**
+ * Revoke every credential the caller presented that this account owns. Clearing the cookies says
+ * the browser is signed out of both names, so both nonces behind them have to be invalidated:
+ * otherwise a copy of the name that was merely dropped stays usable until it expires. A nonce
+ * owned by another account is left alone — the caller is not entitled to revoke it.
+ */
+export async function revokePresented(
+  tx: StoreTransaction,
+  userId: string,
+  tokens: readonly string[],
+) {
+  const revoked: string[] = [];
+  for (const token of tokens) {
+    const key = `session/${digest(token)}`;
+    const record: SessionRecord | null = JSON.parse((await tx.get("checkpoint", key)) ?? "null");
+    if (record?.userId !== userId) continue;
+    await tx.put("checkpoint", key, "null");
+    revoked.push(key);
+  }
+  return revoked;
 }
 
 export async function revokeSession(

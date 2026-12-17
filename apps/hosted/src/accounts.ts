@@ -22,7 +22,12 @@ import {
   sessionName,
   workspaceName,
 } from "./security.ts";
-import { cleanUserAgent, makeSessionRoom, sessionLifetime } from "./sessions.ts";
+import {
+  cleanUserAgent,
+  makeSessionRoom,
+  type SessionRecord,
+  sessionLifetime,
+} from "./sessions.ts";
 import { digest } from "./storage.ts";
 export type Identity = { user?: User; activeId?: string };
 export type Session = (state: Catalog, identity: Identity) => unknown;
@@ -34,31 +39,46 @@ export async function identify(
   selected: string | undefined,
   directory?: HostedDirectory,
 ): Promise<Identity & { sessionKey?: string }> {
+  // A browser served by a mixed-version deployment can hold two live credentials: this version
+  // writes both cookie names, an older one writes only the bare name and cannot see the prefixed
+  // one. Taking the first presented credential would let a stale issuance outrank a newer sign-in
+  // that the older version is already using. Both versions agree when the newest live issuance
+  // wins, because this version writes every nonce it issues to the bare name as well.
+  let chosen:
+    | { user: User; sessionKey: string; record: SessionRecord; issuedAt: number }
+    | undefined;
   for (const token of tokens) {
     const sessionKey = digest(token);
-    const record = JSON.parse((await tx.get("checkpoint", `session/${sessionKey}`)) ?? "null");
+    const record: SessionRecord | null = JSON.parse(
+      (await tx.get("checkpoint", `session/${sessionKey}`)) ?? "null",
+    );
     const user =
       record && record.until > Date.now()
         ? state.users.find((u) => u.id === record.userId)
         : undefined;
-    if (!user || (directory && !directory.eligible(user.id, record.generation))) continue;
-    const seen = Date.now();
-    if (seen - (record.lastSeenAt ?? record.until - sessionLifetime) >= 60_000)
-      await tx.put(
-        "checkpoint",
-        `session/${sessionKey}`,
-        JSON.stringify({ ...record, lastSeenAt: seen }),
-      );
-    return {
-      user,
-      sessionKey,
-      ...(selected &&
-        state.workspaces.some(
-          (w) => w.id === selected && w.members.some((m) => m.userId === user.id),
-        ) && { activeId: selected }),
-    };
+    if (!record || !user || (directory && !directory.eligible(user.id, record.generation)))
+      continue;
+    const issuedAt = record.createdAt ?? record.until - sessionLifetime;
+    // Strictly newer wins, so the caller's own order breaks a tie.
+    if (!chosen || issuedAt > chosen.issuedAt) chosen = { user, sessionKey, record, issuedAt };
   }
-  return {};
+  if (!chosen) return {};
+  const { user, sessionKey, record, issuedAt } = chosen;
+  const seen = Date.now();
+  if (seen - (record.lastSeenAt ?? issuedAt) >= 60_000)
+    await tx.put(
+      "checkpoint",
+      `session/${sessionKey}`,
+      JSON.stringify({ ...record, lastSeenAt: seen }),
+    );
+  return {
+    user,
+    sessionKey,
+    ...(selected &&
+      state.workspaces.some(
+        (w) => w.id === selected && w.members.some((m) => m.userId === user.id),
+      ) && { activeId: selected }),
+  };
 }
 export async function auth(
   route: string,

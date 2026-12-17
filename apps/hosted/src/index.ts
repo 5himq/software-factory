@@ -102,7 +102,7 @@ import {
   type TransportPeer,
   workspaceName,
 } from "./security.ts";
-import { listSessions, revokeSession } from "./sessions.ts";
+import { listSessions, revokePresented, revokeSession } from "./sessions.ts";
 import { catalogScope, kmsProvider, openStorage } from "./storage.ts";
 import { type MobileLinks, wellKnown } from "./well-known.ts";
 import { widgetSnapshot } from "./widget.ts";
@@ -851,7 +851,11 @@ export async function createHostedApp(options: HostedOptions = {}) {
           });
           if (!result.found) fail(404, "Unknown session");
           if (result.wasActive) {
-            // Revoking the session the caller is signed in on also clears their cookie.
+            // Revoking the session the caller is signed in on also clears their cookie. A browser
+            // served by a mixed-version deployment can carry a second live nonce under the other
+            // cookie name, so revoke every presented credential this account owns rather than
+            // dropping a still-usable one from the browser alone.
+            await revokePresented(tx, u.id, presented);
             cookie(sessionName, "");
             cookie(workspaceName, "");
           }
@@ -891,19 +895,15 @@ export async function createHostedApp(options: HostedOptions = {}) {
             addedReviewer = w.id;
           return result;
         }
-        if (p[2] === "runners" && p[3] === "device" && p[4] === "preview" && p.length === 5) {
-          if (method !== "GET") fail(405, "Unsupported method");
-          return previewRunnerDevice(s, role, new URL(req.url).searchParams.get("userCode"));
-        }
-        if (p[2] === "runners" && p[3] === "device" && p[4] === "approve" && p.length === 5) {
-          if (method !== "POST") fail(405, "Unsupported method");
-          if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
+        // Preview and approve both test a pairing code against the cell-wide pending-device list,
+        // so they share one guessing budget per caller and per address. Preview stays read-only.
+        const pairingAttempt = <T>(attempt: () => T): T => {
           const ipKey = `ip/${clientIp(req, peer)}`;
           const userKey = `user/${u.id}`;
           if (approveFailures.blocked(ipKey) || approveFailures.blocked(userKey))
             fail(429, "Too many attempts");
           try {
-            return approveRunnerDevice(s, w, role, b, u.id, directory);
+            return attempt();
           } catch (err) {
             if (err instanceof HttpError && (err.status === 400 || err.status === 404)) {
               approveFailures.fail(ipKey);
@@ -911,6 +911,20 @@ export async function createHostedApp(options: HostedOptions = {}) {
             }
             throw err;
           }
+        };
+        if (p[2] === "runners" && p[3] === "device" && p[4] === "preview" && p.length === 5) {
+          if (method !== "GET") fail(405, "Unsupported method");
+          // Checked here as well as in the preview so an ineligible role is told so rather than
+          // being handed the shared budget's 429.
+          if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
+          return pairingAttempt(() =>
+            previewRunnerDevice(s, role, new URL(req.url).searchParams.get("userCode")),
+          );
+        }
+        if (p[2] === "runners" && p[3] === "device" && p[4] === "approve" && p.length === 5) {
+          if (method !== "POST") fail(405, "Unsupported method");
+          if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
+          return pairingAttempt(() => approveRunnerDevice(s, w, role, b, u.id, directory));
         }
         if (p[2] === "runners")
           return manageRunners(w, role, p.slice(3), method, b, origin, u.id, directory);
