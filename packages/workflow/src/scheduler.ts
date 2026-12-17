@@ -62,7 +62,7 @@ import type {
   IntegrationResult,
   Result,
 } from "./contract.ts";
-import { changeStats, pullNumberOf, recordableStats } from "./decide.ts";
+import { changeStats, recordableStats } from "./decide.ts";
 import {
   createDispatcher,
   type DispatcherOptions,
@@ -94,6 +94,7 @@ import {
   latestAppliedEffect,
   mergeEffectOf,
   type PassRecord,
+  pullNumberFor,
   REVIEW_RESPONSE_BYTES,
   type RunView,
   revertKeyOf,
@@ -621,7 +622,7 @@ export function createScheduler(options: SchedulerOptions) {
         error: { code: "no_repo", message: "the run names no repository" },
         retryable: false,
       };
-    const number = merged.number ?? pullNumberOf(v);
+    const number = merged.number ?? pullNumberFor(v, mergeEffectOf(v)?.effect);
     const found = await observer
       .findRevert(
         {
@@ -668,7 +669,7 @@ export function createScheduler(options: SchedulerOptions) {
       const key = cur.key;
       const fx = v.effects[key];
       const change = gitChangeOf(v, fx?.artifactHash);
-      const number = cur.queued.number ?? pullNumberOf(v);
+      const number = cur.queued.number ?? pullNumberFor(v, fx?.effect);
       // A queued merge on another forge waits for its deadline, as with no observer (#94).
       const reader = observerFor(fx?.effect);
       if (!reader || !change || number === undefined) return false;

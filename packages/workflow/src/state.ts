@@ -1868,6 +1868,16 @@ export function latestPull(
 }
 
 /**
+ * The number of the pull request `effect` acts on: the latest one opened on that effect's own
+ * forge (#94). A merge on GitLab reads GitLab's merge request, never a GitHub pull request of a
+ * mixed-forge run; an effect on no known forge has none.
+ */
+export function pullNumberFor(view: RunView, effect: string | undefined): number | undefined {
+  const forge = effectForge(effect);
+  return forge === undefined ? undefined : latestPull(view, forge)?.number;
+}
+
+/**
  * The merge effect that `merged` records: the one that landed `merged.sha`, else the latest
  * succeeded merge (a queued merge confirmed by the observer carries no landed commit). Its forge
  * is the forge the change landed on (#94).

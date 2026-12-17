@@ -9,7 +9,9 @@ import {
   isForgeEffect,
   latestPull,
   mergeEffectOf,
+  pullNumberFor,
   type RunView,
+  runDomain,
   scriptedEffectors,
 } from "../src/index.ts";
 import { issueStatus } from "../src/issue-status.ts";
@@ -57,6 +59,8 @@ async function gitlabRun(
     docs?: FactoryDocument[];
     /** Scripts by the scripted effectors' own (GitHub) names. */
     effects?: Record<string, EffectScript[]>;
+    /** The merge's result names no merge request, as a queue entry may not. */
+    unnumberedMerge?: boolean;
   } = {},
 ) {
   const template = JSON.parse(
@@ -89,7 +93,20 @@ async function gitlabRun(
   if (!compiled.ok) throw new Error(JSON.stringify(compiled.error, null, 2));
   const scripted = scriptedEffectors(options.effects);
   const effectors = Object.assign(
-    scripted.map((fx): Effector => ({ ...fx, name: GITLAB[fx.name] ?? fx.name })),
+    scripted.map((fx): Effector => {
+      const name = GITLAB[fx.name] ?? fx.name;
+      if (!options.unnumberedMerge || name !== "gitlab.merge_merge_request") return { ...fx, name };
+      return {
+        ...fx,
+        name,
+        async apply(req, signal) {
+          const r = await fx.apply(req, signal);
+          if (!r.ok) return r;
+          const { number: _, ...result } = r.result as Record<string, unknown>;
+          return { ...r, result };
+        },
+      };
+    }),
     { calls: scripted.calls, applied: scripted.applied },
   );
   return setup({
@@ -209,6 +226,42 @@ describe("a run on GitLab's effectors", () => {
     expect(view.merged).toBeUndefined();
   });
 
+  it("polls a queued GitLab merge naming no number through its own merge request", async () => {
+    const t = await gitlabRun({
+      effects: { "github.merge_pull_request": ["queued"] },
+      observerForge: "gitlab",
+      unnumberedMerge: true,
+    });
+    const id = await t.submit();
+    await t.drain();
+    await t.decide(id, "approve");
+    await t.drain();
+    t.clock.now += 120_000;
+    await t.drain();
+    expect(t.observer.calls.filter((c) => c.kind === "pull").map((c) => c.subject)).toContain(
+      "acme/app#100",
+    );
+    expect((await t.view(id)).merged).toBeDefined();
+  });
+
+  it("wakes the runs waiting on it when a GitLab merge lands", async () => {
+    const t = await gitlabRun({ observerForge: "gitlab" });
+    const id = await t.submit();
+    await t.drain();
+    await t.decide(id, "approve");
+    await t.drain();
+    const merge = (await t.events(id)).find(
+      (e) => e.type === "effect.succeeded" && e.payload.effect === "gitlab.merge_merge_request",
+    );
+    if (!merge) throw new Error("no GitLab merge recorded");
+    const domain = runDomain(t.engine.deps);
+    const woken = [{ key: `merged@${merge.id}`, request: { spawn: "merged", runId: id } }];
+    expect(domain.intents?.(merge as never).effects).toEqual(woken);
+    // An event that names the effect only in its key lands it too.
+    const { effect: _, ...keyed } = merge.payload as Record<string, unknown>;
+    expect(domain.intents?.({ ...merge, payload: keyed } as never).effects).toEqual(woken);
+  });
+
   it("doesn't search GitHub's history for a revert of a GitLab landing", async () => {
     const found = { sha: "f".repeat(40), by: { kind: "user" as const, id: "carol" } };
     // The default observer is GitHub's: it would report this revert if it were asked.
@@ -266,5 +319,24 @@ describe("the merge a run's merged state records", () => {
     );
     expect(mergeEffectOf(gitlabThenGithub)?.effect).toBe("github.merge_pull_request");
     expect(foreignMerge(gitlabThenGithub)).toBeUndefined();
+  });
+
+  it("reads a merge's pull request number on the merge's own forge", () => {
+    const opened = (effect: string, number: number) => ({
+      effect,
+      status: "succeeded",
+      result: { number },
+    });
+    const mixed = view(
+      {
+        a: opened("gitlab.open_merge_request", 100),
+        b: opened("github.open_pull_request", 7),
+      },
+      sha("a"),
+    );
+    expect(pullNumberFor(mixed, "gitlab.merge_merge_request")).toBe(100);
+    expect(pullNumberFor(mixed, "github.merge_pull_request")).toBe(7);
+    expect(pullNumberFor(mixed, "bitbucket.merge_pull_request")).toBeUndefined();
+    expect(pullNumberFor(mixed, undefined)).toBeUndefined();
   });
 });

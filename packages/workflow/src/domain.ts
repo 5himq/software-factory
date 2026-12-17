@@ -79,6 +79,7 @@ import {
   matchesBranchLease,
   parseIntegrateTimer,
 } from "./fanout.ts";
+import { isForgeEffect } from "./forge-effects.ts";
 import { isPreflightJob, type PreflightJob, parsePreflightTimer } from "./preflight.ts";
 import {
   isMergedJob,
@@ -156,12 +157,20 @@ function landed(e: { type: string; payload: unknown }): boolean {
   if (e.type === "change.resolved")
     return (e.payload as { resolution?: unknown }).resolution === "merged";
   if (e.type !== "effect.succeeded") return false;
-  const p = e.payload as { idempotencyKey?: unknown; result?: Record<string, unknown> };
-  if (
-    typeof p.idempotencyKey !== "string" ||
-    !p.idempotencyKey.endsWith(":github.merge_pull_request")
-  )
-    return false;
+  const p = e.payload as {
+    effect?: unknown;
+    idempotencyKey?: unknown;
+    result?: Record<string, unknown>;
+  };
+  // Any forge's merge lands the change, not only GitHub's (#94). The effect is named in the
+  // payload; an older event names it only as its key's last segment.
+  const effect =
+    typeof p.effect === "string"
+      ? p.effect
+      : typeof p.idempotencyKey === "string"
+        ? p.idempotencyKey.slice(p.idempotencyKey.lastIndexOf(":") + 1)
+        : undefined;
+  if (!isForgeEffect(effect, "merge_change")) return false;
   const r = p.result ?? {};
   const sha = r.mergeSha ?? r.sha;
   return r.status !== "queued" && typeof sha === "string" && sha !== "";
