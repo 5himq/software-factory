@@ -133,7 +133,13 @@ export function gooseProtocol(): ExecProtocol {
           ? ["--resume", "--name", resumeSessionId]
           : ["--name", sessionName(spec)]),
       );
-      if (spec.model) args.push("--model", spec.model.replace(/^(anthropic|openai)\//, ""));
+      // With a proxy, spec.model is already the native id (the stage strips the vendor once).
+      // Without one, the prefix only chooses the provider, so drop exactly one.
+      if (spec.model)
+        args.push(
+          "--model",
+          spec.modelProxy ? spec.model : spec.model.replace(/^(anthropic|openai)\//, ""),
+        );
       if (spec.model || spec.modelProxy) args.push("--provider", openai ? "openai" : "anthropic");
       if (spec.limits?.maxTurns !== undefined)
         args.push("--max-turns", String(spec.limits.maxTurns));

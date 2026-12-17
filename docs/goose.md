@@ -29,7 +29,7 @@ model: anthropic/claude-sonnet-5-5 # the default
 | Anthropic (the default) | `ANTHROPIC_HOST=<proxy>/anthropic`, `ANTHROPIC_API_KEY=factory-proxy-placeholder` |
 | OpenAI-compatible (an `openai/…` model) | `OPENAI_BASE_URL=<proxy>/openai/v1`, `OPENAI_API_KEY=factory-proxy-placeholder` |
 
-When you use `@agentrail/harness` directly, the base URL selects the provider:
+When you use `@agentrail/harness` directly, the base URL selects the provider, and with a `modelProxy` the `model` is sent to goose unchanged, so give the native id (`my-local-model`, not `openai/my-local-model`):
 
 ```ts
 const driver = harnessDriverFactories.goose({ runner });
@@ -38,7 +38,7 @@ const session = await driver.start({
   stageId: "implement",
   cwd: "/workspace/repo",
   env: { PATH: "/usr/local/bin:/usr/bin:/bin" },
-  model: "openai/my-local-model",
+  model: "my-local-model",
   modelProxy: { baseUrl: "http://127.0.0.1:7360/openai/v1" },
   permissions: { mode: "sandbox-boundary", allowTools: [], denyTools: [], onDenied: "continue" },
   isolation: { configDir: "/workspace/run/goose" },

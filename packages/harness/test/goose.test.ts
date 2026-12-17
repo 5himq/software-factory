@@ -150,6 +150,14 @@ describe("goose invocation", () => {
       arg(inv({ model: "x", modelProxy: { baseUrl: "http://p/openai/v1/" } }).args, "--provider"),
     ).toBe("openai");
   });
+  it("a proxy gets the native model id unchanged; direct use drops one vendor prefix", () => {
+    const proxied = inv({ model: "openai/gpt-4.1", modelProxy: { baseUrl: "http://p/openai/v1" } });
+    expect(arg(proxied.args, "--model")).toBe("openai/gpt-4.1");
+    expect(arg(proxied.args, "--provider")).toBe("openai");
+    const direct = inv({ model: "openai/gpt-4.1" });
+    expect(arg(direct.args, "--model")).toBe("gpt-4.1");
+    expect(arg(direct.args, "--provider")).toBe("openai");
+  });
   it("argv, env, sanitized deterministic session name, prompt on stdin, resume", () => {
     const a = inv({ model: "m1", limits: { maxTurns: 7 } }, "do it");
     expect(a.stdin).toBe("do it");
@@ -171,12 +179,8 @@ describe("goose invocation", () => {
     expect(arg(r, "--name")).toBe("factory-r-s");
   });
   it.each([
-    [
-      { model: "anthropic/claude-x", modelProxy: { baseUrl: "http://p/anthropic" } },
-      "claude-x",
-      "anthropic",
-    ],
-    [{ model: "openai/gpt-x", modelProxy: { baseUrl: "http://p/openai" } }, "gpt-x", "openai"],
+    [{ model: "claude-x", modelProxy: { baseUrl: "http://p/anthropic" } }, "claude-x", "anthropic"],
+    [{ model: "gpt-x", modelProxy: { baseUrl: "http://p/openai" } }, "gpt-x", "openai"],
     [{ model: "gpt-x", modelProxy: { baseUrl: "http://p/openai/v1" } }, "gpt-x", "openai"],
   ])("proxy %j uses placeholder credentials only", (o, model, provider) => {
     const i = inv(o);
