@@ -103,7 +103,7 @@ import {
   workspaceName,
 } from "./security.ts";
 import { listSessions, revokeSession } from "./sessions.ts";
-import { catalogScope, digest, kmsProvider, openStorage } from "./storage.ts";
+import { catalogScope, kmsProvider, openStorage } from "./storage.ts";
 import { type MobileLinks, wellKnown } from "./well-known.ts";
 import { widgetSnapshot } from "./widget.ts";
 
@@ -491,13 +491,19 @@ export async function createHostedApp(options: HostedOptions = {}) {
         headers: file.headers,
       });
     }
-    const token = guard.read(req, sessionName),
-      selected = guard.read(req, workspaceName);
+    const prefixed = guard.read(req, sessionName, true);
+    const bare = guard.read(req, sessionName);
+    const presented = [...new Set([prefixed, bare].filter((v): v is string => !!v))];
+    // The bare copy of a host-marked nonce supports old servers during rollback.
+    // On this version only a signed prefixed cookie may authenticate that nonce.
+    const candidates = presented.filter((v) => v === prefixed || !v.startsWith("host-"));
+    // All versions update the bare workspace selection, including when clearing it.
+    const selected = guard.read(req, workspaceName);
     const workspaceHeader = req.headers.get(MOBILE_WORKSPACE_HEADER);
     const who = (s: Catalog, tx: StoreTransaction) =>
       bearer
         ? mobileIdentity(s, bearer, workspaceHeader, directory)
-        : identify(s, tx, token, selected, directory);
+        : identify(s, tx, candidates, selected, directory);
     if (path === launchPath && req.method === "GET") {
       const url = new URL(req.url);
       const transactionId = url.searchParams.get("transactionId");
@@ -812,7 +818,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
           b,
           s,
           tx,
-          token,
+          presented,
           cookie,
           session,
           directory,
@@ -824,9 +830,9 @@ export async function createHostedApp(options: HostedOptions = {}) {
       const u = whoAmI.user;
       if (!u) fail(401, "Sign in first");
       if (p[0] === "sessions") {
-        const active = token ? digest(token) : undefined;
+        const active = "sessionKey" in whoAmI ? whoAmI.sessionKey : undefined;
         if (p.length === 1 && method === "GET") {
-          const list = await listSessions(tx, u.id, Date.now());
+          const list = await listSessions(tx, u.id, Date.now(), directory);
           return Response.json({
             sessions: list.map((v) => ({
               id: v.id,
@@ -839,7 +845,10 @@ export async function createHostedApp(options: HostedOptions = {}) {
           });
         }
         if (p.length === 2 && method === "DELETE") {
-          const result = await revokeSession(tx, u.id, p[1]!, { activeRecordKey: active });
+          const result = await revokeSession(tx, u.id, p[1]!, {
+            activeRecordKey: active,
+            directory,
+          });
           if (!result.found) fail(404, "Unknown session");
           if (result.wasActive) {
             // Revoking the session the caller is signed in on also clears their cookie.

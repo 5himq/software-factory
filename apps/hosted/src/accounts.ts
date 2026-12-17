@@ -30,38 +30,42 @@ export type Cookie = (name: string, value: string) => void;
 export async function identify(
   state: Catalog,
   tx: StoreTransaction,
-  token: string | undefined,
+  tokens: readonly string[],
   selected: string | undefined,
   directory?: HostedDirectory,
-): Promise<Identity> {
-  if (!token) return {};
-  const record = JSON.parse((await tx.get("checkpoint", `session/${digest(token)}`)) ?? "null");
-  const user =
-    record && record.until > Date.now()
-      ? state.users.find((u) => u.id === record.userId)
-      : undefined;
-  if (!user || (directory && !directory.eligible(user.id, record.generation))) return {};
-  const seen = Date.now();
-  if (seen - (record.lastSeenAt ?? record.until - sessionLifetime) >= 60_000)
-    await tx.put(
-      "checkpoint",
-      `session/${digest(token)}`,
-      JSON.stringify({ ...record, lastSeenAt: seen }),
-    );
-  return {
-    user,
-    ...(selected &&
-      state.workspaces.some(
-        (w) => w.id === selected && w.members.some((m) => m.userId === user.id),
-      ) && { activeId: selected }),
-  };
+): Promise<Identity & { sessionKey?: string }> {
+  for (const token of tokens) {
+    const sessionKey = digest(token);
+    const record = JSON.parse((await tx.get("checkpoint", `session/${sessionKey}`)) ?? "null");
+    const user =
+      record && record.until > Date.now()
+        ? state.users.find((u) => u.id === record.userId)
+        : undefined;
+    if (!user || (directory && !directory.eligible(user.id, record.generation))) continue;
+    const seen = Date.now();
+    if (seen - (record.lastSeenAt ?? record.until - sessionLifetime) >= 60_000)
+      await tx.put(
+        "checkpoint",
+        `session/${sessionKey}`,
+        JSON.stringify({ ...record, lastSeenAt: seen }),
+      );
+    return {
+      user,
+      sessionKey,
+      ...(selected &&
+        state.workspaces.some(
+          (w) => w.id === selected && w.members.some((m) => m.userId === user.id),
+        ) && { activeId: selected }),
+    };
+  }
+  return {};
 }
 export async function auth(
   route: string,
   b: Record<string, unknown>,
   state: Catalog,
   tx: StoreTransaction,
-  token: string | undefined,
+  tokens: readonly string[],
   cookie: Cookie,
   session: Session,
   directory?: HostedDirectory,
@@ -71,7 +75,7 @@ export async function auth(
   secureSession = false,
 ) {
   if (route === "logout") {
-    if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
+    for (const token of tokens) await tx.put("checkpoint", `session/${digest(token)}`, "null");
     cookie(sessionName, "");
     cookie(workspaceName, "");
     return Response.json({ ok: true });
@@ -106,12 +110,12 @@ export async function auth(
   // Rotate the session: a login/register burns the presented session record
   // instead of leaving a possibly fixed or stolen token valid alongside the
   // fresh one (same revocation as logout).
-  if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
+  for (const token of tokens) await tx.put("checkpoint", `session/${digest(token)}`, "null");
   const nonce = secureSession ? `host-${id()}` : id(),
     active = state.workspaces.find((w) => w.members.some((m) => m.userId === user.id)),
     createdAt = Date.now(),
     until = createdAt + sessionLifetime;
-  await makeSessionRoom(tx, user.id, createdAt);
+  await makeSessionRoom(tx, user.id, createdAt, directory);
   await tx.put(
     "checkpoint",
     `session/${digest(nonce)}`,

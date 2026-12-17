@@ -3,7 +3,13 @@ import type { PoolClient } from "pg";
 import { describe, expect, it } from "vitest";
 import { credentialDigest, PreScopeLookup } from "../src/pre-scope.ts";
 import { verifyRlsCatalog } from "../src/tenant-catalog.ts";
-import { hostedSchemaDdl, teamTables } from "../src/tenant-schema.ts";
+import {
+  hostedCatalogScope,
+  hostedSchemaDdl,
+  hostedSessionIndexDdl,
+  hostedSessionRowsSql,
+  teamTables,
+} from "../src/tenant-schema.ts";
 import { deriveTeamLockKey, provisionHostedTeam, TenantScopedStore } from "../src/tenant-store.ts";
 import { pgUrl, withHosted } from "./tenant-fixture.ts";
 
@@ -45,6 +51,53 @@ it("validates both components and pins the signed big-endian lock vector", () =>
     expect(() => deriveTeamLockKey(tenant, a.teamId)).toThrow();
 });
 describe.skipIf(!pgUrl)("deployed Postgres policies", () => {
+  it("looks up current catalog sessions by owner and expiry using the session index", async () => {
+    await withHosted(async ({ admin, app, provision, store }) => {
+      // Roll back the session DDL to model a catalog that already has records at deployment.
+      await admin.query(
+        "ALTER TABLE hosted.sf_state DROP COLUMN web_session_owner, DROP COLUMN web_session_until",
+      );
+      await provisionHostedTeam(provision, hostedCatalogScope);
+      await provisionHostedTeam(provision, a);
+      await store.transaction(a, (tx) =>
+        tx.put("checkpoint", "session/sha256:other", "unrelated text"),
+      );
+      const { tenantId, teamId } = hostedCatalogScope;
+      await admin.query(
+        `INSERT INTO hosted.sf_state (tenant_id,team_id,bucket,key,value)
+        SELECT $1,$2,'checkpoint','session/sha256:' || n,json_build_object('userId',n::text,'until',100)::text
+        FROM generate_series(1,2048) n`,
+        [tenantId, teamId],
+      );
+      await admin.query(hostedSessionIndexDdl);
+      await admin.query(hostedSessionIndexDdl);
+      await admin.query("ANALYZE hosted.sf_state");
+      await store.transaction(hostedCatalogScope, async (tx) => {
+        await tx.put("checkpoint", "unrelated", "plain text");
+        await tx.put(
+          "checkpoint",
+          "session/sha256:expired",
+          JSON.stringify({ userId: "42", until: 10 }),
+        );
+        expect((await tx.webSessions!("42", 10)).map((row) => row.key)).toEqual([
+          "session/sha256:42",
+        ]);
+      });
+      const client = await app.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          "SELECT set_config('app.tenant_id',$1,true), set_config('app.team_id',$2,true)",
+          [tenantId, teamId],
+        );
+        const plan = await client.query("EXPLAIN " + hostedSessionRowsSql, ["42", 10]);
+        expect(JSON.stringify(plan.rows)).toContain("sf_web_sessions");
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+    });
+  }, 30_000);
   it(
     "publishes a verified version-4 engine baseline atomically",
     () =>

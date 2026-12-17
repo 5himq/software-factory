@@ -1,5 +1,6 @@
 import type { EventEnvelope } from "@agentrail/contracts";
 import type pg from "pg";
+import { hostedSessionRowsSql } from "./tenant-schema.ts";
 import { fencedState, tenantState } from "./tenant-state.ts";
 import type { Pending, Queue, StoreTransaction } from "./types.ts";
 
@@ -81,6 +82,10 @@ export function hostedOperations(query: TenantQuery): TenantTransaction {
       return (
         await query<{ body: string }>("SELECT body FROM hosted.sf_event ORDER BY position")
       ).rows.map(body);
+    },
+    async webSessions(userId, now) {
+      return (await query<{ key: string; value: string }>(hostedSessionRowsSql, [userId, now]))
+        .rows;
     },
     async entries(bucket) {
       return (

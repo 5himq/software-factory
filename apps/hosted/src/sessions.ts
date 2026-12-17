@@ -1,4 +1,5 @@
 import type { StoreTransaction } from "@agentrail/store";
+import type { HostedDirectory } from "./scim.ts";
 
 export const sessionLifetime = 7 * 24 * 60 * 60 * 1000;
 const maxSessions = 32;
@@ -6,6 +7,7 @@ const maxSessions = 32;
 interface SessionRecord {
   userId: string;
   until: number;
+  generation?: string;
   createdAt?: number;
   lastSeenAt?: number;
   userAgent?: string;
@@ -26,13 +28,22 @@ export function cleanUserAgent(raw: string | null | undefined): string | undefin
 }
 
 // The credential records are authoritative, including sessions issued by older servers.
-export async function listSessions(tx: StoreTransaction, userId: string, now: number) {
-  if (!tx.entries) throw Error("The hosted catalog must support checkpoint enumeration");
+export async function listSessions(
+  tx: StoreTransaction,
+  userId: string,
+  now: number,
+  directory?: HostedDirectory,
+) {
+  if (!tx.webSessions) throw Error("Hosted catalog requires the session lookup");
   const sessions = [];
-  for (const { key, value } of await tx.entries("checkpoint")) {
-    if (!key.startsWith("session/")) continue;
+  for (const { key, value } of await tx.webSessions(userId, now)) {
     const record: SessionRecord | null = JSON.parse(value);
-    if (record?.userId !== userId || record.until <= now) continue;
+    if (
+      record?.userId !== userId ||
+      record.until <= now ||
+      (directory && !directory.eligible(userId, record.generation))
+    )
+      continue;
     const recordKey = key.slice("session/".length);
     const createdAt = record.createdAt ?? record.until - sessionLifetime;
     sessions.push({
@@ -48,8 +59,13 @@ export async function listSessions(tx: StoreTransaction, userId: string, now: nu
 }
 
 // Run before inserting the new credential in the same transaction, including on timestamp ties.
-export async function makeSessionRoom(tx: StoreTransaction, userId: string, now: number) {
-  const sessions = await listSessions(tx, userId, now);
+export async function makeSessionRoom(
+  tx: StoreTransaction,
+  userId: string,
+  now: number,
+  directory?: HostedDirectory,
+) {
+  const sessions = await listSessions(tx, userId, now, directory);
   for (const old of sessions.sort((a, b) => b.createdAt - a.createdAt).slice(maxSessions - 1))
     await tx.put("checkpoint", `session/${old.recordKey}`, "null");
 }
@@ -58,9 +74,9 @@ export async function revokeSession(
   tx: StoreTransaction,
   userId: string,
   id: string,
-  options: { activeRecordKey?: string | undefined } = {},
+  options: { activeRecordKey?: string | undefined; directory?: HostedDirectory | undefined } = {},
 ) {
-  const sessions = await listSessions(tx, userId, Date.now());
+  const sessions = await listSessions(tx, userId, Date.now(), options.directory);
   const target = sessions.find((entry) => entry.id === id);
   if (!target) return { found: false, wasActive: false };
   await tx.put("checkpoint", `session/${target.recordKey}`, "null");

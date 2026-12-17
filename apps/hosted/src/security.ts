@@ -1,11 +1,6 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { fail } from "./model.ts";
-/**
- * Cookie names, bare. The emitter prefixes them with `__Host-` whenever the connection would
- * accept it (`Secure; Path=/; no Domain`). The reader looks for the prefixed form first and
- * falls back to the bare name so a browser that still holds a pre-`__Host-` cookie from before
- * a deploy stays signed in until its next login or logout rewrites it.
- */
+/** Both generations sign the bare name so old servers can revoke the shared nonce. */
 export const sessionName = "sf_hosted_session",
   workspaceName = "sf_hosted_workspace";
 /** Constant-time comparison of two stored hash strings. */
@@ -84,28 +79,17 @@ export function security() {
         fail(403, "Origin not allowed");
       return external;
     },
-    read(req: Request, name: string) {
-      // Try the `__Host-` form first, then fall back to the bare one so a stale cookie from
-      // before a deploy stays readable until it is rewritten. Both are signed by the same
-      // secret under the same canonical name (`sign(name, value)`), so a legacy cookie's
-      // signature is valid under the prefixed form too.
-      for (const read of [`${cookiePrefix}${name}`, name]) {
-        const cookie = req.headers
-          .get("cookie")
-          ?.split(/;\s*/)
-          .find((v) => v.startsWith(`${read}=`))
-          ?.slice(read.length + 1);
-        if (!cookie) continue;
-        const [value, sig, ...extra] = cookie.split(".");
-        if (!value || !sig || extra.length) continue;
-        if (name === sessionName && read === name && value.startsWith("host-")) continue;
-        const expected = Buffer.from(sign(name, value)),
-          received = Buffer.from(sig);
-        if (expected.length === received.length && timingSafeEqual(expected, received)) {
-          return value;
-        }
-      }
-      return undefined;
+    read(req: Request, name: string, prefixed = false) {
+      const wireName = prefixed ? cookiePrefix + name : name;
+      const cookie = req.headers
+        .get("cookie")
+        ?.split(/;\s*/)
+        .find((entry) => entry.startsWith(wireName + "="))
+        ?.slice(wireName.length + 1);
+      if (!cookie) return;
+      const [value, signature, ...extra] = cookie.split(".");
+      if (!value || !signature || extra.length || !sameHash(sign(name, value), signature)) return;
+      return value;
     },
     isHttps(req: Request) {
       if (origin) return origin.protocol === "https:";

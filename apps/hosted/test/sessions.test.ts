@@ -49,7 +49,7 @@ describe("__Host- cookie prefix on the emitter and reader", () => {
     const rollbackCookie = cookies[1]!.split(";")[0]!;
     expect(rollbackCookie.startsWith("sf_hosted_session=host-abc123.")).toBe(true);
     const req = new Request("https://hosted.test.invalid", { headers: { cookie: rollbackCookie } });
-    expect(guard.read(req, "sf_hosted_session")).toBeUndefined();
+    expect(guard.read(req, "sf_hosted_session", true)).toBeUndefined();
     const line = cookies[0] as string;
     expect(line.startsWith("__Host-sf_hosted_session=")).toBe(true);
     expect(line).toMatch(/; Secure/);
@@ -87,7 +87,7 @@ describe("__Host- cookie prefix on the emitter and reader", () => {
     expect(guard.read(req, "sf_hosted_session")).toBe("token-0001");
   });
 
-  it("prefers the __Host- form when both are sent (post-deploy rollover)", () => {
+  it("verifies each cookie separately when old and new servers have written different values", () => {
     const guard = makeGuard();
     const legacy = (
       guard.cookie("sf_hosted_session", "legacy-val", "http://127.0.0.1:3000")[0] as string
@@ -98,7 +98,8 @@ describe("__Host- cookie prefix on the emitter and reader", () => {
     const req = new Request("http://127.0.0.1/", {
       headers: { cookie: `${legacy}; ${prefixed}` },
     });
-    expect(guard.read(req, "sf_hosted_session")).toBe("fresh-val");
+    expect(guard.read(req, "sf_hosted_session", true)).toBe("fresh-val");
+    expect(guard.read(req, "sf_hosted_session")).toBe("legacy-val");
   });
 
   it("refuses a tampered signature on either form", () => {
@@ -129,6 +130,85 @@ describe("web session list and revoke", () => {
     expect(only?.current).toBe(true);
     expect(only?.id).toMatch(/^[a-f0-9]{32}$/);
     expect(only?.createdAt).toBeGreaterThan(0);
+  });
+
+  it("uses a live legacy login behind a revoked prefixed cookie and revokes it on logout", async () => {
+    setEnv("TRUST_PROXY", "1");
+    const secureHeaders = {
+      origin: f.origin.replace("http:", "https:"),
+      "x-forwarded-proto": "https",
+    };
+    const client = f.client();
+    const account = { name: "Owner", email: "owner@example.test", password: "test-password" };
+    expect(
+      (await client.request("POST", "/api/hosted/auth/register", account, secureHeaders)).status,
+    ).toBe(201);
+    const prefix = client.jar.get("__Host-sf_hosted_session");
+    if (!prefix) throw Error("Missing secure cookie");
+    const bareOnly = { cookie: `sf_hosted_session=${prefix}` };
+    expect((await client.request("GET", "/api/hosted/sessions", undefined, bareOnly)).status).toBe(
+      401,
+    );
+    await client.json("POST", "/api/hosted/auth/logout", {});
+    await client.json("POST", "/api/hosted/auth/login", account);
+    const legacy = client.jar.get("sf_hosted_session");
+    client.jar.set("__Host-sf_hosted_session", prefix);
+    const inventory = await client.json<{ sessions: { current: boolean }[] }>(
+      "GET",
+      "/api/hosted/sessions",
+    );
+    expect(inventory.sessions.map((s) => s.current)).toEqual([true]);
+    await client.json("POST", "/api/hosted/auth/logout", {});
+    expect(
+      (
+        await client.request("GET", "/api/hosted/sessions", undefined, {
+          cookie: `sf_hosted_session=${legacy}`,
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  it("prefers a live prefixed login and burns both presented logins on logout", async () => {
+    setEnv("TRUST_PROXY", "1");
+    const secure = { origin: f.origin.replace("http:", "https:"), "x-forwarded-proto": "https" };
+    const first = f.client();
+    const second = f.client();
+    const account = { name: "First", email: "first@example.test", password: "test-password" };
+    expect((await first.request("POST", "/api/hosted/auth/register", account, secure)).status).toBe(
+      201,
+    );
+    await second.register("second@example.test");
+    const prefixed = first.jar.get("__Host-sf_hosted_session");
+    const legacy = second.jar.get("sf_hosted_session");
+    if (!prefixed || !legacy) throw Error("Missing test cookies");
+    const mixed = { cookie: `sf_hosted_session=${legacy}; __Host-sf_hosted_session=${prefixed}` };
+    const response = await first.request("GET", "/api/hosted/session", undefined, mixed);
+    expect(await response.json()).toMatchObject({ user: { email: account.email } });
+    expect((await first.request("POST", "/api/hosted/auth/logout", {}, mixed)).status).toBe(200);
+    for (const cookie of [`__Host-sf_hosted_session=${prefixed}`, `sf_hosted_session=${legacy}`])
+      expect(
+        (await first.request("GET", "/api/hosted/sessions", undefined, { cookie })).status,
+      ).toBe(401);
+  });
+
+  it("honors a workspace switch written only to the bare cookie", async () => {
+    setEnv("TRUST_PROXY", "1");
+    const client = f.client();
+    await client.register();
+    const first = await client.workspace("First");
+    const second = await client.workspace("Second");
+    const secure = { origin: f.origin.replace("http:", "https:"), "x-forwarded-proto": "https" };
+    expect(
+      (await client.request("POST", `/api/hosted/workspaces/${first.id}/select`, {}, secure))
+        .status,
+    ).toBe(200);
+    expect(client.jar.has("__Host-sf_hosted_workspace")).toBe(true);
+    await client.json("POST", `/api/hosted/workspaces/${second.id}/select`, {});
+    const session = await client.json<{ activeWorkspace: { id: string } }>(
+      "GET",
+      "/api/hosted/session",
+    );
+    expect(session.activeWorkspace.id).toBe(second.id);
   });
 
   it("lists legacy records, updates activity and invalidates the oldest token at capacity", async () => {
