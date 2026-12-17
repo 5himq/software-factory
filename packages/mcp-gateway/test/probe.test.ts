@@ -189,14 +189,17 @@ describe("listGatewayTools", () => {
           );
         }
         if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
-        const stalled = new ReadableStream<Uint8Array>({
-          start() {
-            queueMicrotask(() => controller.abort());
+        const stalled = new ReadableStream<Uint8Array>(
+          {
+            pull() {
+              queueMicrotask(() => controller.abort());
+            },
+            cancel() {
+              streamCancelled = true;
+            },
           },
-          cancel() {
-            streamCancelled = true;
-          },
-        });
+          { highWaterMark: 0 },
+        );
         return new Response(stalled, { headers: { "content-type": "text/event-stream" } });
       },
     });
