@@ -21,14 +21,17 @@ RUN ln -s /usr/share/maven/bin/mvn /usr/local/bin/mvn && \
     mkdir -p /opt/m2 /opt/gradle
 ENV JAVA_HOME=/opt/java/openjdk \
     PATH="/opt/java/openjdk/bin:${PATH}" \
-    MAVEN_CONFIG=/opt/m2 \
+    MAVEN_ARGS="-Dmaven.repo.local=/opt/m2/repository" \
     GRADLE_USER_HOME=/tmp/gradle \
     GRADLE_RO_DEP_CACHE=/opt/gradle/caches
 # Pre-populate the offline dependency cache outside the sandbox (uncomment for your build tool;
 # the bind mount gives it every module manifest without copying your source into the image):
-# Maven — resolve all dependencies and plugins into /opt/m2/repository:
+# Maven — resolve dependencies and plugins into /opt/m2/repository (MAVEN_ARGS above points
+# every `mvn` run at that repository). `dependency:go-offline` is best-effort: a few plugins
+# resolve extra providers only when they execute (for example Surefire's test provider), so
+# verify your gate offline and pre-run the test phase at build time if an artifact is missing:
 # RUN --mount=type=bind,source=.,target=/src \
-#     cd /src && mvn -B -Dmaven.repo.local=/opt/m2/repository dependency:go-offline && \
+#     cd /src && mvn -B dependency:go-offline && \
 #     chmod -R a+rX /opt/m2
 # Gradle — fetch the wrapper distribution and download the actual compile/test artifacts
 # into /opt/gradle (override GRADLE_USER_HOME for this build-time step only; at runtime
@@ -36,18 +39,21 @@ ENV JAVA_HOME=/opt/java/openjdk \
 # is read via GRADLE_RO_DEP_CACHE=/opt/gradle/caches, so the image works with a read-only
 # root fs). Note `./gradlew dependencies` is not enough: it only resolves the dependency
 # graph and downloads no JARs, so the offline test gate would miss its test artifacts.
-# `testClasses` resolves and downloads the compile, runtime, and test configurations; it
-# writes build/ output, so run it in a writable copy of the sources, not the read-only
-# /src bind mount:
+# `testClasses` alone is not enough either: it resolves the compile classpaths, which do
+# not include `runtimeOnly` dependencies. The init script below adds a task that resolves
+# the runtime classpaths too, so their JARs also land in the cache (add your own source
+# sets' runtime configurations there if you have any). Compilation writes build/ output,
+# so run it in a writable copy of the sources, not the read-only /src bind mount:
 # RUN --mount=type=bind,source=.,target=/src \
 #     cp -a /src /tmp/build && cd /tmp/build && \
-#     GRADLE_USER_HOME=/opt/gradle ./gradlew --no-daemon testClasses && \
+#     printf '%s\n' 'allprojects { tasks.register("resolveOfflineDeps") { doLast { configurations.findByName("testRuntimeClasspath")?.resolve(); configurations.findByName("runtimeClasspath")?.resolve() } } }' > /tmp/resolve-offline.gradle && \
+#     GRADLE_USER_HOME=/opt/gradle ./gradlew --no-daemon -I /tmp/resolve-offline.gradle testClasses resolveOfflineDeps && \
 #     rm -rf /tmp/build && chmod -R a+rX /opt/gradle
-# Then run gates offline, e.g. `mvn -o -Dmaven.repo.local=/opt/m2/repository test`. For
-# Gradle, GRADLE_RO_DEP_CACHE covers dependency JARs only, not the wrapper distribution
-# under /opt/gradle/wrapper/dists, so first copy the preloaded wrapper into the writable
-# Gradle home in your runner setup step, then run the gate:
-#   mkdir -p /tmp/gradle && cp -r /opt/gradle/wrapper /tmp/gradle/wrapper
+# Then run gates offline, e.g. `mvn -o test`. For Gradle, GRADLE_RO_DEP_CACHE covers
+# dependency JARs only, not the wrapper distribution under /opt/gradle/wrapper/dists, so
+# first copy the preloaded wrapper into the writable Gradle home in your runner setup
+# step, then run the gate:
+#   mkdir -p /tmp/gradle/wrapper && cp -r /opt/gradle/wrapper/. /tmp/gradle/wrapper/
 #   ./gradlew --offline test
 # Caches live under /opt (world-readable) and writable state under /tmp, so the image
 # works as uid 65534 with a read-only root filesystem.
