@@ -121,6 +121,24 @@ export async function readTar(chunks: AsyncIterable<Uint8Array>): Promise<Archiv
   return invalid();
 }
 
+function splitUstarPath(path: string): { prefix: string; name: string } {
+  const totalBytes = Buffer.byteLength(path);
+  if (totalBytes <= 100) return { prefix: "", name: path };
+  if (totalBytes > 256) invalid();
+  // Pick the rightmost "/" whose prefix fits in 155 bytes so the remainder is minimized.
+  let split = -1;
+  for (let pos = path.indexOf("/"); pos !== -1; pos = path.indexOf("/", pos + 1)) {
+    if (Buffer.byteLength(path.slice(0, pos)) <= 155) split = pos;
+    else break;
+  }
+  if (split < 0) invalid();
+  const prefix = path.slice(0, split);
+  const name = path.slice(split + 1);
+  if (!prefix || !name || Buffer.byteLength(prefix) > 155 || Buffer.byteLength(name) > 100)
+    invalid();
+  return { prefix, name };
+}
+
 export async function* packTar(members: Iterable<ArchiveMember>): AsyncIterable<Uint8Array> {
   let size = 2 * block;
   let count = 0;
@@ -133,16 +151,9 @@ export async function* packTar(members: Iterable<ArchiveMember>): AsyncIterable<
       throw new SandboxError("limit", "Native workspace tar is too large");
 
     const header = Buffer.alloc(block);
-    let basename = member.path;
-    if (Buffer.byteLength(basename) > 100) {
-      const separator = basename.lastIndexOf("/");
-      const prefix = basename.slice(0, separator);
-      basename = basename.slice(separator + 1);
-      if (separator < 0 || Buffer.byteLength(prefix) > 155 || Buffer.byteLength(basename) > 100)
-        invalid();
-      header.write(prefix, 345);
-    }
-    header.write(basename, 0);
+    const { prefix, name } = splitUstarPath(member.path);
+    if (prefix) header.write(prefix, 345);
+    header.write(name, 0);
     header.write(member.kind === "directory" ? "0000755\0" : "0000644\0", 100);
     header.write("0000000\0", 108);
     header.write("0000000\0", 116);
