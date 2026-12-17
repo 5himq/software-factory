@@ -39,6 +39,8 @@ export const PROBE_PROTOCOL_VERSION = "2025-06-18";
 const MAX_PAGES = 50;
 /** A bound on one response body (1 MiB). */
 const MAX_BODY = 1024 * 1024;
+/** Best-effort bound for session teardown so a hung gateway cannot block probe exit. */
+const TEARDOWN_TIMEOUT_MS = 5_000;
 
 class ProbeError extends Error {
   readonly code: GatewayProbeCode;
@@ -53,10 +55,47 @@ class ProbeError extends Error {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-async function boundedText(res: Response): Promise<string> {
-  const text = await res.text();
-  if (text.length > MAX_BODY) throw new ProbeError("bad_response");
-  return text;
+async function boundedText(res: Response, signal?: AbortSignal): Promise<string> {
+  if (signal?.aborted) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new ProbeError("aborted");
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let finished = false;
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal?.aborted) throw new ProbeError("aborted");
+      if (done) {
+        finished = true;
+        break;
+      }
+      total += value.byteLength;
+      if (total > MAX_BODY) throw new ProbeError("bad_response");
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (error instanceof ProbeError) throw error;
+    throw new ProbeError(signal?.aborted ? "aborted" : "bad_response");
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    if (!finished) await reader.cancel().catch(() => undefined);
+    else reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged);
 }
 
 /** The JSON-RPC message with `id` from a JSON or `text/event-stream` body. */
@@ -111,6 +150,7 @@ export async function listGatewayTools(input: GatewayProbeInput): Promise<Gatewa
     ...(protocol ? { "mcp-protocol-version": protocol } : {}),
   });
   async function send(body: Record<string, unknown>): Promise<Response> {
+    if (input.signal?.aborted) throw new ProbeError("aborted");
     try {
       return await input.fetch(input.url, {
         method: "POST",
@@ -132,7 +172,11 @@ export async function listGatewayTools(input: GatewayProbeInput): Promise<Gatewa
     }
     const sid = res.headers.get("mcp-session-id");
     if (sid && /^[\x21-\x7e]{1,256}$/.test(sid)) session = sid;
-    return messageFor(await boundedText(res), res.headers.get("content-type") ?? "", id);
+    return messageFor(
+      await boundedText(res, input.signal),
+      res.headers.get("content-type") ?? "",
+      id,
+    );
   }
 
   try {
@@ -176,18 +220,29 @@ export async function listGatewayTools(input: GatewayProbeInput): Promise<Gatewa
           ...(error.status === undefined ? {} : { status: error.status }),
         },
       };
-    return { ok: false, error: { code: "bad_response" } };
+    return { ok: false, error: { code: input.signal?.aborted ? "aborted" : "bad_response" } };
   } finally {
-    if (session) {
-      // End the session; best effort.
-      await input
-        .fetch(input.url, {
-          method: "DELETE",
-          headers: { authorization: `Bearer ${input.token}`, "mcp-session-id": session },
-          redirect: "error",
-        })
-        .then((res) => res.body?.cancel())
-        .catch(() => undefined);
+    if (session && !input.signal?.aborted) {
+      // End the session; best effort and bounded so a stalled gateway cannot hang teardown.
+      const teardown = new AbortController();
+      const onAbort = () => teardown.abort();
+      const timer = setTimeout(() => teardown.abort(), TEARDOWN_TIMEOUT_MS);
+      if (typeof timer === "object" && "unref" in timer) timer.unref();
+      input.signal?.addEventListener("abort", onAbort, { once: true });
+      try {
+        await input
+          .fetch(input.url, {
+            method: "DELETE",
+            headers: { authorization: `Bearer ${input.token}`, "mcp-session-id": session },
+            signal: teardown.signal,
+            redirect: "error",
+          })
+          .then((res) => res.body?.cancel())
+          .catch(() => undefined);
+      } finally {
+        clearTimeout(timer);
+        input.signal?.removeEventListener("abort", onAbort);
+      }
     }
   }
 }
