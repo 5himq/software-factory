@@ -25,6 +25,10 @@ export async function runtime(
   notifier?: Notifier,
   directory?: import("./scim.ts").HostedDirectory,
   sinks = hostedSinks(options.placement),
+  watch?: (source: Awaited<ReturnType<typeof coreSource>>) => {
+    wake(): void;
+    close(): Promise<void>;
+  },
 ) {
   const scope = { tenantId: w.tenantId, teamId: w.teamId },
     base = await storage.open(scope),
@@ -88,8 +92,10 @@ export async function runtime(
       await reconcileHosted(withdrawal, governance);
     }
     await worker.resume();
+    const activities = watch?.(source);
     return {
       governance,
+      activities,
       claim: worker.claim,
       progress: worker.progress,
       report: worker.report,
@@ -155,6 +161,7 @@ export async function runtime(
         proxy?.disconnect();
         for (const app of clients.values()) app.closeStreams();
         await worker.close();
+        await activities?.close();
         await source.close();
         await store.close();
       },

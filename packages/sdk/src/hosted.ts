@@ -1,15 +1,21 @@
 import {
   MOBILE_WORKSPACE_HEADER,
+  type MobileAccountDeleteRequest,
   type MobileAuthResponse,
   type MobileAuthTokens,
+  type MobileLiveActivityRegistrationRequest,
+  type MobileLiveActivityRegistrationResponse,
   type MobileLoginRequest,
   type MobilePushDeviceRegistrationRequest,
   type MobilePushDeviceRegistrationResponse,
   type MobileRefreshRequest,
   type MobileSessionsResponse,
   type MobileSsoExchangeRequest,
+  type MobileWidgetTokenResponse,
   type MobileWorkspaceSummary,
+  parseWidgetSnapshotV1,
   HOSTED_MOBILE_ROUTES as routes,
+  type WidgetSnapshotV1,
 } from "@agentrail/contracts";
 import { type ClientOptions, FactoryClient, type Result } from "./index.ts";
 
@@ -236,6 +242,71 @@ export class HostedMobileClient {
       undefined,
       workspaceId,
     );
+  }
+
+  requestWidgetToken(workspaceId: string): Promise<Result<MobileWidgetTokenResponse>> {
+    return this.authorized(routes.widgetToken, "POST", undefined, workspaceId);
+  }
+
+  async getWidgetSnapshot(
+    workspaceId: string,
+    options?: { redacted?: boolean; widgetToken?: string },
+  ): Promise<Result<WidgetSnapshotV1>> {
+    const path = routes.widgetSnapshot + (options?.redacted ? "?redacted=1" : "");
+    // An extension must never load or rotate the app's session, even on 401.
+    const result =
+      options?.widgetToken !== undefined
+        ? await this.send<unknown>(path, "GET", undefined, options.widgetToken, workspaceId)
+        : await this.authorized<unknown>(path, "GET", undefined, workspaceId);
+    if (!result.ok) return result;
+    const snapshot = parseWidgetSnapshotV1(result.value);
+    if (
+      !snapshot ||
+      snapshot.workspaceId !== workspaceId ||
+      (options?.redacted && !snapshot.privacyRedacted)
+    )
+      return { ok: false, error: { message: "Invalid widget snapshot", code: "invalid_response" } };
+    return { ok: true, value: snapshot };
+  }
+
+  registerLiveActivity(
+    input: MobileLiveActivityRegistrationRequest,
+  ): Promise<Result<MobileLiveActivityRegistrationResponse>> {
+    return this.authorized(routes.liveActivities, "POST", input, input.workspaceId);
+  }
+
+  unregisterLiveActivity(activityId: string): Promise<Result<Ok>> {
+    return this.authorized(
+      routes.liveActivity.replace(":id", encodeURIComponent(activityId)),
+      "DELETE",
+    );
+  }
+
+  async deleteAccount(input: MobileAccountDeleteRequest): Promise<Result<Ok>> {
+    try {
+      await this.refreshing;
+      let session = await this.getTokens();
+      if (session && Date.parse(session.expiresAt) <= Date.now() + 30000) {
+        const refreshed = await this.refresh();
+        if (!refreshed.ok) return refreshed;
+        session = refreshed.value;
+      }
+      // A 401 can mean a wrong confirmation password. Never replay deletion.
+      const result = await this.send<Ok>(
+        routes.accountDelete,
+        "DELETE",
+        input,
+        session?.accessToken,
+      );
+      if (result.ok) {
+        await this.refreshing;
+        if ((await this.getTokens())?.deviceSessionId === session?.deviceSessionId)
+          await this.clear();
+      }
+      return result;
+    } catch (error) {
+      return transportError(error);
+    }
   }
 
   forWorkspace(workspaceId: string): FactoryClient {

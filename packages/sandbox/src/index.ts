@@ -153,6 +153,7 @@ export class SandboxError extends Error {
 export {
   type CacheExecFn,
   dirSizeBytes,
+  isWorktreeDirty,
   materializeSharedCaches,
   normalizeCacheRelPath,
   type ParsedWorktree,

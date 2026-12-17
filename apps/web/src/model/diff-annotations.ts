@@ -1,5 +1,5 @@
 /**
- * Pure model for Orca-style inline diff annotations.
+ * Pure model for inline diff annotations.
  *
  * Parses unified diffs into numbered lines, tracks reviewer annotations anchored to
  * `{ path, line }`, and converts batched annotations into either a `request_changes`

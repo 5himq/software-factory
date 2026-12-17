@@ -69,6 +69,8 @@
       "version": "0.0.0",
       "dependencies": {
         "@agentrail/contracts": "workspace:*",
+        "@agentrail/design-tokens": "workspace:*",
+        "@agentrail/relay": "workspace:*",
         "@agentrail/sdk": "workspace:*",
         "@expo/metro-runtime": "58.0.18",
         "expo": "58.1.1",
@@ -84,6 +86,7 @@
         "react-native-screens": "4.30.1",
       },
       "devDependencies": {
+        "@agentrail/daemon": "workspace:*",
         "@types/react": "19.3.3",
       },
     },
@@ -214,6 +217,7 @@
         "@agentrail/context": "workspace:*",
         "@agentrail/contracts": "workspace:*",
         "@agentrail/core": "workspace:*",
+        "@agentrail/daemon": "workspace:*",
         "@agentrail/directory": "workspace:*",
         "@agentrail/effectors": "workspace:*",
         "@agentrail/evals": "workspace:*",
@@ -245,6 +249,7 @@
         "yaml": "2.9.1",
       },
       "devDependencies": {
+        "@agentrail/mac": "workspace:*",
         "@agentrail/verifier": "workspace:*",
       },
     },
@@ -303,6 +308,19 @@
         "fast-check": "^4.3.0",
         "pg": "^8.16.3",
       },
+    },
+    "packages/daemon": {
+      "name": "@agentrail/daemon",
+      "version": "0.0.0",
+      "dependencies": {
+        "@agentrail/contracts": "workspace:*",
+        "@agentrail/relay": "workspace:*",
+        "@agentrail/sandbox": "workspace:*",
+      },
+    },
+    "packages/design-tokens": {
+      "name": "@agentrail/design-tokens",
+      "version": "0.0.0",
     },
     "packages/directory": {
       "name": "@agentrail/directory",
@@ -563,6 +581,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@agentrail/blobs": "workspace:*",
+        "@agentrail/contracts": "workspace:*",
         "@agentrail/intake": "workspace:*",
         "@agentrail/server": "workspace:*",
         "@agentrail/store": "workspace:*",
@@ -909,6 +928,10 @@
     "@agentrail/contracts": ["@agentrail/contracts@workspace:packages/contracts"],
 
     "@agentrail/core": ["@agentrail/core@workspace:packages/core"],
+
+    "@agentrail/daemon": ["@agentrail/daemon@workspace:packages/daemon"],
+
+    "@agentrail/design-tokens": ["@agentrail/design-tokens@workspace:packages/design-tokens"],
 
     "@agentrail/directory": ["@agentrail/directory@workspace:packages/directory"],
 

@@ -9,6 +9,7 @@ import { baselineCommand } from "./baseline.ts";
 import { renderHelpHeader, renderWelcome, styleValidateOutput } from "./brand.ts";
 import { changeGroupCommand } from "./change-group.ts";
 import { connectCommand } from "./connect.ts";
+import { daemon } from "./daemon.ts";
 import { explain } from "./explain.ts";
 import { gateRun } from "./gate.ts";
 import { gateResolve } from "./gate-resolve.ts";
@@ -138,6 +139,17 @@ if (isPhase4Command(argv)) {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);
   }
+} else if (parsed.command === "daemon") {
+  process.exitCode = await daemon(parsed.args, {
+    cwd: process.cwd(),
+    version: VERSION,
+    stdin: process.stdin,
+    out: (text) => process.stdout.write(text),
+    err: (text) => process.stderr.write(text),
+    stop: stopSignal(),
+  });
+  // Stopped while still waiting for a token, the open stream would keep the process alive.
+  if (parsed.args.tokenStdin) process.stdin.destroy();
 } else if (parsed.command === "relay") {
   process.exitCode = await relay(parsed.args, {
     cwd: process.cwd(),

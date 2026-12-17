@@ -1,10 +1,32 @@
+import type { DiffLineComment } from "@agentrail/contracts";
 import type { Result } from "@agentrail/sdk";
 import { type PropsWithChildren, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { createMobileStyles, useMobileStyles } from "../ui/theme.ts";
-import type { DiffFile, DiffHunk, DiffPreview } from "./diff-parser.ts";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { Button, NativeSheet, StatusPill } from "../ui/components/index.ts";
+import {
+  createMobileStyles,
+  dynamicTypeProps,
+  minTouchTarget,
+  monoFontFamily,
+  radii,
+  spacing,
+  tabularNums,
+  typography,
+  useMobileStyles,
+} from "../ui/theme.ts";
+import { type DiffHunk, type DiffPreview, numberedLines } from "./diff-parser.ts";
 
+type Anchor = Pick<DiffLineComment, "path" | "side" | "line">;
 interface DiffViewerProps {
+  comment?: ((line: number, body: string, anchor?: Anchor) => boolean) | undefined;
   artifactHash: string;
   artifactName: string;
   isDiff: boolean;
@@ -18,6 +40,7 @@ export function DiffViewer({
   isDiff,
   loadDiff,
   onDiffViewed,
+  comment,
 }: DiffViewerProps) {
   const { styles } = useMobileStyles(reviewStyles);
   const [expanded, setExpanded] = useState(false);
@@ -30,13 +53,20 @@ export function DiffViewer({
         onPress={() => setExpanded(!expanded)}
         style={styles.row}
       >
-        <Text style={styles.heading}>
+        <Text {...dynamicTypeProps("subheading")} style={styles.heading}>
           {expanded ? label : `Open ${label.toLowerCase()}`} · {artifactName}
         </Text>
-        <Text style={styles.muted}>{expanded ? "Hide" : "Show"}</Text>
+        <Text {...dynamicTypeProps("label")} style={styles.action}>
+          {expanded ? "Hide" : "Show"}
+        </Text>
       </Pressable>
       {expanded && (
-        <Preview artifactHash={artifactHash} loadDiff={loadDiff} onDiffViewed={onDiffViewed} />
+        <Preview
+          artifactHash={artifactHash}
+          loadDiff={loadDiff}
+          onDiffViewed={onDiffViewed}
+          comment={comment}
+        />
       )}
     </View>
   );
@@ -46,12 +76,26 @@ function Preview({
   artifactHash,
   loadDiff,
   onDiffViewed,
+  comment,
 }: Omit<DiffViewerProps, "artifactName" | "isDiff">) {
   const { colors, styles } = useMobileStyles(reviewStyles);
   const [preview, setPreview] = useState<DiffPreview>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [wrap, setWrap] = useState(true);
+  const [selected, setSelected] = useState(0);
+  const [target, setTarget] = useState<{ line: number; anchor?: Anchor }>();
+  const [body, setBody] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const file = preview?.files[selected];
+  const annotate =
+    comment && !preview?.truncated
+      ? (line: number, anchor?: Anchor) => {
+          setBody("");
+          setInvalid(false);
+          setTarget({ line, ...(anchor ? { anchor } : {}) });
+        }
+      : undefined;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry fetches the same hash again.
   useEffect(() => {
@@ -77,7 +121,12 @@ function Preview({
   if (error)
     return (
       <View style={styles.content}>
-        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+        <Text
+          {...dynamicTypeProps("callout")}
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          style={styles.error}
+        >
           {error}
         </Text>
         <Pressable
@@ -88,7 +137,9 @@ function Preview({
             setAttempt(attempt + 1);
           }}
         >
-          <Text style={styles.action}>Retry preview</Text>
+          <Text {...dynamicTypeProps("label")} style={styles.action}>
+            Retry preview
+          </Text>
         </Pressable>
       </View>
     );
@@ -103,87 +154,131 @@ function Preview({
 
   return (
     <View style={styles.content}>
-      {preview.truncated && (
-        <Text accessibilityRole="alert" style={styles.warning}>
-          Preview truncated
-        </Text>
-      )}
+      {preview.truncated && <StatusPill status="waiting" label="Preview truncated" compact />}
       <Pressable
         accessibilityRole="switch"
         accessibilityState={{ checked: wrap }}
         onPress={() => setWrap(!wrap)}
         style={styles.control}
       >
-        <Text style={styles.action}>Wrap lines · {wrap ? "On" : "Off"}</Text>
+        <Text {...dynamicTypeProps("label")} style={styles.action}>
+          Wrap lines · {wrap ? "On" : "Off"}
+        </Text>
       </Pressable>
-      {preview.files.length ? (
-        preview.files.map((file, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: File entries in an immutable preview may repeat a path.
-          <FileSection key={`${index}-${file.path}`} file={file} wrap={wrap} />
-        ))
+      {annotate && <Text style={styles.muted}>Tap a line to add a review comment.</Text>}
+      {file ? (
+        <>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {preview.files.map((item, index) => (
+              <Pressable
+                // biome-ignore lint/suspicious/noArrayIndexKey: Paths may repeat in an immutable artifact.
+                key={index}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: index === selected }}
+                onPress={() => setSelected(index)}
+                style={[styles.row, index === selected && { backgroundColor: colors.selectedBg }]}
+              >
+                <Text style={styles.action}>{item.path}</Text>
+                <Text style={[styles.pill, tabularNums, styles.added]}>+{item.additions}</Text>
+                <Text style={[styles.pill, tabularNums, styles.removed]}>−{item.deletions}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <View style={styles.file}>
+            <Text style={[styles.path, styles.notice]}>{file.path}</Text>
+            {!!file.meta?.length && <Text style={styles.muted}>{file.meta.join("\n")}</Text>}
+            {file.hunks.map((hunk, index) => (
+              <HunkSection
+                // biome-ignore lint/suspicious/noArrayIndexKey: Immutable hunks may repeat.
+                key={`${selected}-${index}`}
+                path={file.path}
+                hunk={hunk}
+                wrap={wrap}
+                annotate={annotate}
+              />
+            ))}
+            {!file.hunks.length && (
+              <Text style={styles.muted}>No line changes in this preview.</Text>
+            )}
+          </View>
+        </>
       ) : preview.text ? (
         <CodeBlock wrap={wrap}>
-          <Text style={styles.code} selectable>
-            {preview.text}
-          </Text>
+          {annotate ? (
+            preview.text.split("\n").map((line, i) => (
+              <Pressable
+                // biome-ignore lint/suspicious/noArrayIndexKey: Line numbers anchor comments on this revision.
+                key={i}
+                accessibilityRole="button"
+                onPress={() => annotate(i + 1)}
+                style={styles.line}
+              >
+                <Text style={styles.code}>
+                  {i + 1} {line}
+                </Text>
+              </Pressable>
+            ))
+          ) : (
+            <Text style={styles.code} selectable>
+              {preview.text}
+            </Text>
+          )}
         </CodeBlock>
       ) : (
         <Text style={styles.muted}>This artifact is empty.</Text>
       )}
-    </View>
-  );
-}
-
-function FileSection({ file, wrap }: { file: DiffFile; wrap: boolean }) {
-  const { styles } = useMobileStyles(reviewStyles);
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <View style={styles.file}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        accessibilityLabel={`${file.path}, ${file.additions} additions, ${file.deletions} deletions`}
-        style={styles.row}
-        onPress={() => setExpanded(!expanded)}
-      >
-        <Text style={styles.path}>{file.path}</Text>
-        <Text style={[styles.pill, styles.added]}>+{file.additions}</Text>
-        <Text style={[styles.pill, styles.removed]}>−{file.deletions}</Text>
-      </Pressable>
-      {expanded && (
-        <View>
-          {file.meta && file.meta.length > 0 && (
-            <View style={styles.hunk}>
-              {file.meta.map((entry, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: Metadata lines are immutable.
-                <Text key={`${index}-${entry}`} style={styles.muted}>
-                  {entry}
-                </Text>
-              ))}
-            </View>
+      {target && (
+        <NativeSheet
+          visible
+          title="Add comment"
+          subtitle={
+            target.anchor
+              ? [target.anchor.path, target.anchor.side, target.line].join(" · ")
+              : `Plan line ${target.line}`
+          }
+          onClose={() => setTarget(undefined)}
+        >
+          <TextInput
+            multiline
+            autoFocus
+            maxLength={4000}
+            accessibilityLabel="Line comment"
+            style={[styles.codeBlock, styles.code, { minHeight: 100 }]}
+            value={body}
+            onChangeText={setBody}
+          />
+          {invalid && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              Cannot add this comment. Check the revision and the 100 comment limit.
+            </Text>
           )}
-          {file.hunks.length ? (
-            file.hunks.map((hunk, index) => (
-              <HunkSection
-                // biome-ignore lint/suspicious/noArrayIndexKey: Hunks are immutable and headers may repeat.
-                key={`${index}-${hunk.header}`}
-                path={file.path}
-                hunk={hunk}
-                wrap={wrap}
-              />
-            ))
-          ) : !file.meta?.length ? (
-            <Text style={[styles.muted, styles.notice]}>No line changes in this preview.</Text>
-          ) : null}
-        </View>
+          <Button
+            label="Add to review"
+            disabled={!body.trim()}
+            onPress={() => {
+              if (comment?.(target.line, body.trim(), target.anchor)) setTarget(undefined);
+              else setInvalid(true);
+            }}
+          />
+        </NativeSheet>
       )}
     </View>
   );
 }
 
-function HunkSection({ path, hunk, wrap }: { path: string; hunk: DiffHunk; wrap: boolean }) {
+function HunkSection({
+  path,
+  hunk,
+  wrap,
+  annotate,
+}: {
+  path: string;
+  hunk: DiffHunk;
+  wrap: boolean;
+  annotate: ((line: number, anchor: Anchor) => void) | undefined;
+}) {
   const { styles } = useMobileStyles(reviewStyles);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const summary = hunk.header
     .replace(/^@@ -([\d,]+) \+([\d,]+) @@\s*/, "old lines $1, new lines $2. ")
     .trim();
@@ -196,28 +291,48 @@ function HunkSection({ path, hunk, wrap }: { path: string; hunk: DiffHunk; wrap:
         style={styles.hunk}
         onPress={() => setExpanded(!expanded)}
       >
-        <Text style={styles.code}>{hunk.header}</Text>
+        <Text {...dynamicTypeProps("monoSmall")} style={styles.hunkHeader}>
+          {hunk.header}
+        </Text>
       </Pressable>
       {expanded && (
         <CodeBlock wrap={wrap}>
-          <Text style={styles.code} selectable>
-            {hunk.lines.map((line, index) => (
-              <Text
-                // biome-ignore lint/suspicious/noArrayIndexKey: The immutable hunk can contain identical lines.
+          {numberedLines(hunk).map(({ text, side, line }, index) => {
+            const onPress =
+              annotate && line && side ? () => annotate(line, { path, side, line }) : undefined;
+            return (
+              <Pressable
+                // biome-ignore lint/suspicious/noArrayIndexKey: An immutable hunk can repeat lines.
                 key={index}
-                style={
-                  line.startsWith("+")
+                accessibilityRole={onPress ? "button" : "text"}
+                disabled={!onPress}
+                onPress={onPress}
+                style={[
+                  onPress && styles.line,
+                  text.startsWith("+")
                     ? styles.added
-                    : line.startsWith("-")
+                    : text.startsWith("-")
                       ? styles.removed
-                      : undefined
-                }
+                      : undefined,
+                ]}
               >
-                {line}
-                {index < hunk.lines.length - 1 ? "\n" : ""}
-              </Text>
-            ))}
-          </Text>
+                <Text
+                  {...dynamicTypeProps("mono")}
+                  selectable={!onPress}
+                  style={[
+                    styles.code,
+                    text.startsWith("+")
+                      ? styles.added
+                      : text.startsWith("-")
+                        ? styles.removed
+                        : undefined,
+                  ]}
+                >
+                  {line ?? " "} {text}
+                </Text>
+              </Pressable>
+            );
+          })}
         </CodeBlock>
       )}
     </View>
@@ -229,7 +344,11 @@ function CodeBlock({ wrap, children }: PropsWithChildren<{ wrap: boolean }>) {
   return wrap ? (
     <View style={styles.codeBlock}>{children}</View>
   ) : (
-    <ScrollView horizontal nestedScrollEnabled contentContainerStyle={styles.codeBlock}>
+    <ScrollView
+      horizontal
+      nestedScrollEnabled
+      contentContainerStyle={[styles.codeBlock, { flexDirection: "column" }]}
+    >
       {children}
     </ScrollView>
   );
@@ -241,49 +360,68 @@ const reviewStyles = createMobileStyles((colors) =>
       backgroundColor: colors.surface,
       borderColor: colors.border,
       borderWidth: 1,
-      borderRadius: 12,
+      borderRadius: radii.mobile.xl,
+      overflow: "hidden",
     },
     row: {
-      minHeight: 48,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
+      minHeight: minTouchTarget,
+      paddingHorizontal: spacing[12],
+      paddingVertical: spacing[8],
       flexDirection: "row",
       alignItems: "center",
-      gap: 8,
+      gap: spacing[8],
     },
-    heading: { color: colors.text, fontWeight: "700", fontSize: 16, flex: 1 },
-    content: { paddingHorizontal: 12, paddingBottom: 12, gap: 8 },
+    heading: { ...typography.subheading, color: colors.ink, flex: 1 },
+    content: { paddingHorizontal: spacing[12], paddingBottom: spacing[12], gap: spacing[8] },
     control: {
-      minHeight: 44,
+      minHeight: minTouchTarget,
       justifyContent: "center",
       alignSelf: "flex-start",
-      paddingHorizontal: 8,
+      paddingHorizontal: spacing[4],
     },
-    action: { color: colors.accent, fontWeight: "700" },
-    warning: {
-      color: colors.warning,
-      backgroundColor: colors.warningSurface,
-      padding: 8,
-      borderRadius: 6,
-      alignSelf: "flex-start",
+    action: { ...typography.label, color: colors.accent },
+    muted: { ...typography.caption, color: colors.muted },
+    error: { ...typography.callout, color: colors.status.fail.fg },
+    loading: { padding: spacing[16] },
+    file: {
+      borderWidth: 1,
+      borderRadius: radii.mobile.lg,
+      borderColor: colors.border,
+      overflow: "hidden",
     },
-    muted: { color: colors.muted, fontSize: 14 },
-    error: { color: colors.danger, fontSize: 14 },
-    loading: { padding: 16 },
-    file: { borderWidth: 1, borderRadius: 8, borderColor: colors.border },
-    path: { flex: 1, color: colors.text, fontSize: 14, fontWeight: "600" },
-    pill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 3, fontWeight: "700" },
+    path: {
+      flex: 1,
+      color: colors.ink,
+      fontSize: 13,
+      fontWeight: "600",
+      ...(monoFontFamily ? { fontFamily: monoFontFamily } : {}),
+    },
+    pill: {
+      borderRadius: radii.mobile.sm,
+      paddingHorizontal: spacing[6],
+      paddingVertical: 2,
+      fontWeight: "700",
+      overflow: "hidden",
+    },
     hunk: {
-      minHeight: 44,
+      minHeight: minTouchTarget,
       justifyContent: "center",
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      backgroundColor: colors.accentSurface,
+      paddingHorizontal: spacing[12],
+      paddingVertical: spacing[8],
+      backgroundColor: colors.status.running.bg,
     },
-    codeBlock: { backgroundColor: colors.background, padding: 8 },
-    code: { fontFamily: "monospace", fontSize: 13, lineHeight: 20, color: colors.text },
-    added: { backgroundColor: colors.successSurface, color: colors.success },
-    removed: { backgroundColor: colors.dangerSurface, color: colors.danger },
-    notice: { padding: 10 },
+    hunkHeader: {
+      ...typography.monoSmall,
+      color: colors.status.running.fg,
+    },
+    line: { minHeight: minTouchTarget, justifyContent: "center" },
+    codeBlock: { backgroundColor: colors.sunken, padding: spacing[12] },
+    code: {
+      ...typography.mono,
+      color: colors.ink,
+    },
+    added: { backgroundColor: colors.diff.diffAddBg, color: colors.diff.diffAddFg },
+    removed: { backgroundColor: colors.diff.diffDelBg, color: colors.diff.diffDelFg },
+    notice: { padding: spacing[12] },
   }),
 );

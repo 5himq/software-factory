@@ -1,0 +1,38 @@
+appId: dev.agentrail.factory.staging
+name: Toggle Widget Privacy and verify Delete Account confirmation and cancel guard
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Control"
+    timeout: 20000
+- tapOn: "Control"
+- assertVisible: "Appearance & Privacy"
+- scrollUntilVisible:
+    element: "Widget Privacy"
+    direction: DOWN
+- assertVisible: "Redacted Lock Screen"
+- tapOn:
+    text: "Standard"
+    below: "Widget Privacy"
+- assertVisible: "Standard"
+- tapOn: "Redacted Lock Screen"
+- assertVisible: "Redacted"
+- scrollUntilVisible:
+    element: "Delete Account…"
+    direction: DOWN
+- assertVisible: "Danger Zone"
+- tapOn: "Delete Account…"
+- assertVisible: "Permanent and irreversible"
+- assertVisible: "What will be removed"
+- assertVisible:
+    text: "Permanently Delete Account"
+    enabled: false
+- tapOn: "Confirm email address"
+- inputText: "wrong-email@example.invalid"
+- hideKeyboard
+- assertVisible:
+    text: "Permanently Delete Account"
+    enabled: false
+- tapOn: "Cancel"
+- assertVisible: "Delete Account…"
+- assertNotVisible: "Permanent and irreversible"

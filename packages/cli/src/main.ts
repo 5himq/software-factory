@@ -5,6 +5,7 @@ import { applyCommand } from "./apply.ts";
 import { parseArgs, USAGE } from "./args.ts";
 import { baselineCommand } from "./baseline.ts";
 import { CHANGE_GROUP_USAGE } from "./change-group.ts";
+import { DAEMON_USAGE } from "./daemon-args.ts";
 import { defaultSeams } from "./defaults.ts";
 import { type DoctorProbes, doctor, formatDoctor } from "./doctor.ts";
 import { findingsCommand } from "./findings.ts";
@@ -51,6 +52,8 @@ export function run(argv: readonly string[], io: Io): Outcome {
   switch (parsed.command) {
     case "help":
       return { code: 0, stdout: USAGE, stderr: "" };
+    case "daemon-help":
+      return { code: 0, stdout: DAEMON_USAGE, stderr: "" };
     case "relay-help":
       return { code: 0, stdout: RELAY_USAGE, stderr: "" };
     case "change-group-help":
@@ -74,6 +77,7 @@ export function run(argv: readonly string[], io: Io): Outcome {
         stderr: "factory: github-app runs only from the factory binary\n",
       };
     case "up":
+    case "daemon":
     case "change-group":
     case "run":
     case "relay":

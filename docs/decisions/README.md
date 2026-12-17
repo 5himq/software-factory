@@ -13,7 +13,7 @@ One ADR per open technical question. Copy [0000-template.md](0000-template.md).
 | 0007 | Runtime: Bun compile and Node 24 | P0-09 | accepted: go with conditions |
 | 0008 | CEL implementation | P0-10 | accepted: go with conditions |
 | 0009 | Schema versioning and compatibility | P0-01 | accepted: go (freeze at end of Phase 0) |
-| 0010 | Mac app shell: Electrobun | P1-16 | proposed: go with conditions |
+| 0010 | Mac app shell: Electrobun | P1-16 | proposed: go with conditions; prototype shell superseded for v2 by [0030](0030-desktop-daemon-and-electron-shell.md) |
 | 0011 | Docker sandbox egress: no network, one socket per proxy, the run token added outside | P1-30 | accepted: go |
 | 0012 | SSH sandbox egress: attested tunnels-only VMs, reverse tunnels to the proxies | P1-29 | accepted: go with conditions |
 | 0013 | Peer sync: trusted replicas pull the one coordinator's log as chained commits | P2-00, P2-00b, P2-00c | proposed: go with conditions |
@@ -33,3 +33,5 @@ One ADR per open technical question. Copy [0000-template.md](0000-template.md).
 | [0027](0027-phase-5-scale-and-enterprise.md) | Phase 5: Scale & enterprise adapters (NATS, Kubernetes, native runners, forges, governance, Temporal) | P5-D27 | accepted: go with conditions |
 | [0028](0028-runner-distribution.md) | Unified cross-platform CLI and 1-click runner distribution (`agentrail-factory`, `get.agentrail.co`, 8 targets, OCI, enrollment) | DIST-PR1 | accepted: go with conditions |
 | [0029](0029-routers-config-studio-benchmarks.md) | Declarative model routers, Web Config Studio, and Benchmark Pareto UI | Parity-29 | accepted |
+| [0030](0030-desktop-daemon-and-electron-shell.md) | Local workspace daemon (`factoryd`) and Electron desktop shell; supersedes the ADR-0010 prototype shell for v2 | Desktop v2 | accepted: go with conditions |
+| [0031](0031-mobile-platform-v2-pairing-and-widgets.md) | Mobile platform v2: design system, wider Bearer scope, encrypted QR pairing, iOS widgets and App Store compliance; revises the ADR-0025 allowlist | Mobile v2 | accepted: go with conditions |

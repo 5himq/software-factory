@@ -2,6 +2,7 @@ import type { MobilePushDeviceRegistrationRequest } from "@agentrail/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { redirectSystemPath } from "../app/+native-intent.tsx";
 import {
+  bindMobileLinkRouter,
   createNotificationsController,
   type Navigation,
   type PushPermission,
@@ -216,5 +217,43 @@ describe("notification and app link navigation", () => {
     expect(
       resolvePushEnvironment({ platform: "android", isDev: true, apnsEntitlement: "development" }),
     ).toBe("production");
+  });
+});
+
+describe("widget and session links", () => {
+  it("routes all tab links after sign-in and consumes each response once", async () => {
+    const { adapter, controller, nav, events } = setup();
+    const push = vi.fn();
+    const unbind = bindMobileLinkRouter(adapter, push);
+    for (const path of ["inbox", "sessions", "sessions/session_1", "new-task"]) {
+      const input = { url: `dev.agentrail.factory://${path}` };
+      await controller.receive(input, { ...nav, workspaces: null }, path);
+      await controller.resume(nav);
+      await controller.receive(input, nav, path);
+    }
+    expect(push.mock.calls.map((args) => args[0])).toEqual([
+      { pathname: "/(tabs)" },
+      { pathname: "/(tabs)/sessions" },
+      { pathname: "/(tabs)/sessions", params: { sessionId: "session_1" } },
+      { pathname: "/(tabs)/runs", params: { compose: "1" } },
+    ]);
+    expect(events).toEqual([]);
+    unbind();
+  });
+  it("drops malformed, superseded and signed-out destinations", async () => {
+    const { adapter, controller, nav, events } = setup();
+    const route = vi.fn();
+    const unbind = bindMobileLinkRouter(adapter, route);
+    const signedOut = { ...nav, workspaces: null };
+    await controller.receive({ url: "dev.agentrail.factory://new-task" }, signedOut);
+    await controller.receive({ push }, signedOut);
+    await controller.resume(nav);
+    await controller.receive({ url: "dev.agentrail.factory://sessions/../other" }, nav);
+    await controller.receive({ url: "dev.agentrail.factory://inbox" }, signedOut);
+    controller.clearSession();
+    await controller.resume(nav);
+    expect(route).not.toHaveBeenCalled();
+    expect(events).toEqual(["two", "/runs/r_42?approvalId=approval-7"]);
+    unbind();
   });
 });

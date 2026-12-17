@@ -1,15 +1,19 @@
 import { createHmac, randomBytes } from "node:crypto";
 import {
   type MobileAuthResponse,
+  type MobileLiveActivityRegistrationRequest,
   type MobileLoginRequest,
   type MobileSessionSummary,
   type MobileSessionsResponse,
+  type MobileWidgetTokenResponse,
+  parseMobileAccountDeleteRequest,
   parseMobileLoginRequest,
   parseMobileRefreshRequest,
   HOSTED_MOBILE_ROUTES as routes,
 } from "@agentrail/contracts";
 import type { MobileDeviceTokenStore } from "@agentrail/notify";
 import type { StoreTransaction } from "@agentrail/store";
+import { factoryWrite } from "./mobile-scope.ts";
 import { type Catalog, fail, id, publicUser, type User } from "./model.ts";
 import type { HostedDirectory } from "./scim.ts";
 import { dummyPasswordHash, matchesPassword, sameHash } from "./security.ts";
@@ -106,10 +110,27 @@ export type DeviceFamily = {
   accessUntil: number;
   access: string;
   refresh: string;
+  widget?: { hash: string; workspaceId: string; until: number };
+  liveActivities?: (MobileLiveActivityRegistrationRequest & {
+    registrationId: string;
+    sentAt?: string;
+  })[];
+  viewed?: { workspaceId: string; hash: string }[];
   lastSpent?: string;
   rotationNonce?: string;
   retryUntil?: number;
 };
+
+export const widgetPrefix = "sfw.";
+export function issueWidgetToken(family: DeviceFamily, workspaceId: string) {
+  const token = widgetPrefix + nonce();
+  const until = Math.min(family.until, Date.now() + 86_400_000);
+  family.widget = { hash: digest(token), workspaceId, until };
+  return Response.json({
+    token,
+    expiresAt: new Date(until).toISOString(),
+  } satisfies MobileWidgetTokenResponse);
+}
 
 export function mobileIdentity(
   s: Catalog,
@@ -120,13 +141,18 @@ export function mobileIdentity(
   const hash = digest(bearer);
   const now = Date.now();
   const family = s.deviceFamilies?.find(
-    (f) => sameHash(f.access, hash) && f.accessUntil > now && f.until > now,
+    (f) =>
+      f.until > now &&
+      (bearer.startsWith(widgetPrefix)
+        ? f.widget !== undefined && sameHash(f.widget.hash, hash) && f.widget.until > now
+        : sameHash(f.access, hash) && f.accessUntil > now),
   );
   const user = family && s.users.find((u) => u.id === family.userId);
   if (user && directory && !directory.eligible(user.id, family.generation)) return {};
   const activeId =
     selected &&
     user &&
+    (!bearer.startsWith(widgetPrefix) || family.widget?.workspaceId === selected) &&
     s.workspaces.some((w) => w.id === selected && w.members.some((m) => m.userId === user.id))
       ? selected
       : undefined;
@@ -226,6 +252,8 @@ export async function mobileAuth(
   verifiedLogin?: VerifiedMobileLogin,
   handleSso?: () => Promise<Response>,
   directory?: HostedDirectory,
+  removeAccount?: (user: User) => Promise<void>,
+  onActivitiesDropped?: (rows: readonly MobileLiveActivityRegistrationRequest[]) => void,
 ) {
   const now = Date.now();
   if (path === routes.sessions && req.method === "GET" && family)
@@ -280,10 +308,12 @@ export async function mobileAuth(
   for (const sessionId of pending ?? []) unregister(sessionId);
   const families = (s.deviceFamilies ?? []).filter((f) => {
     if (f.until > now) return true;
+    if (f.liveActivities?.length) onActivitiesDropped?.(f.liveActivities);
     unregister(f.device.deviceSessionId);
     return false;
   });
   function revoke(target: DeviceFamily) {
+    if (target.liveActivities?.length) onActivitiesDropped?.(target.liveActivities);
     unregister(target.device.deviceSessionId);
     s.deviceFamilies = families.filter((row) => row !== target);
   }
@@ -350,6 +380,41 @@ export async function mobileAuth(
       return tokens(f, access, next, s, user, directory);
     }
     if (!family) fail(401, "Device session required");
+    if (path === routes.accountDelete && req.method === "DELETE" && removeAccount) {
+      const request = parseMobileAccountDeleteRequest(input);
+      const user = s.users.find((u) => u.id === family.userId);
+      if (!request || !user || request.confirmEmail !== user.email.trim().toLowerCase())
+        fail(400, "Confirm your account email");
+      if (user.passwordHash) {
+        if (throttle.checkAndCount(request.confirmEmail, ip, now)) fail(429, "Too many attempts");
+        if (!request.password || !matchesPassword(request.password, user.passwordHash))
+          return unauthorized();
+        throttle.clearEmail(request.confirmEmail);
+      }
+      if (
+        s.workspaces.some(
+          (w) =>
+            w.members.length > 1 &&
+            w.members.some((m) => m.userId === user.id && m.role === "owner") &&
+            !w.members.some((m) => m.userId !== user.id && m.role === "owner"),
+        )
+      )
+        return Response.json(
+          {
+            error: "Transfer workspace ownership before deleting your account",
+            code: "sole_workspace_owner",
+          },
+          { status: 409 },
+        );
+      await removeAccount(user);
+      s.deviceFamilies = families.filter((f) => {
+        if (f.userId !== user.id) return true;
+        if (f.liveActivities?.length) onActivitiesDropped?.(f.liveActivities);
+        unregister(f.device.deviceSessionId);
+        return false;
+      });
+      return new Response(null, { status: 204 });
+    }
     let target = family;
     if (path.startsWith(`${routes.sessions}/`) && req.method === "DELETE") {
       const selected = families.find(
@@ -374,7 +439,16 @@ export const credentialExchange = (method: string, path: string) =>
     path === routes.ssoStart ||
     path === routes.ssoExchange);
 
-export function bearerAllowed(method: string, path: string) {
+export function bearerAllowed(
+  method: string,
+  path: string,
+  kind: "session" | "widget" = "session",
+) {
+  if (method === "GET" && path === routes.widgetSnapshot) return true;
+  if (kind === "widget") return false;
+  if (method === "POST" && (path === routes.widgetToken || path === routes.liveActivities))
+    return true;
+  if (method === "DELETE" && path === routes.accountDelete) return true;
   if (credentialExchange(method, path)) return true;
   if (
     method === "GET" &&
@@ -384,11 +458,11 @@ export function bearerAllowed(method: string, path: string) {
   if (method === "POST" && (path === routes.logout || path === routes.pushDevices)) return true;
   if (
     method === "DELETE" &&
-    [routes.sessions, routes.pushDevices].some(
-      (base) => path.startsWith(base + "/") && /^[\w-]+$/.test(path.slice(base.length + 1)),
+    [routes.sessions, routes.pushDevices, routes.liveActivities].some(
+      (base) => path.startsWith(`${base}/`) && /^[\w-]+$/.test(path.slice(base.length + 1)),
     )
   )
     return true;
   if (method === "GET" || method === "HEAD") return path.startsWith("/api/v0/");
-  return method === "POST" && /^\/api\/v0\/runs\/r_\w+\/actions$/.test(path);
+  return factoryWrite(method, path) !== undefined;
 }

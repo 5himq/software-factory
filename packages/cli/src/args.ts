@@ -11,6 +11,12 @@ import { parseChangeGroupArgs } from "./change-group.ts";
 import { CONNECT_USAGE, type ConnectArgs, parseConnect } from "./connect.ts";
 import { COORDINATOR_USAGE, type CoordinatorArgs, parseCoordinatorArgs } from "./coordinator.ts";
 import {
+  DAEMON_USAGE,
+  DAEMON_USAGE_LINE,
+  type DaemonArgs,
+  parseDaemonArgs,
+} from "./daemon-args.ts";
+import {
   DOCTOR_USAGE,
   DOCTOR_USAGE_LINE,
   type DoctorArgs,
@@ -152,6 +158,8 @@ export type Parsed =
   | ReturnType<typeof parseChangeGroupArgs>
   | { command: "replay"; args: ReplayArgs }
   | { command: "up"; args: UpArgs }
+  | { command: "daemon"; args: DaemonArgs }
+  | { command: "daemon-help" }
   | { command: "relay"; args: RelayArgs }
   | { command: "relay-help" }
   | { command: "runner"; args: RunnerArgs }
@@ -235,6 +243,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
     const up = parseUpArgs(args);
     if (up === "help") return { command: "help" };
     return up.ok ? { command: "up", args: up.args } : { command: "error", message: up.message };
+  }
+  if (command === "daemon") {
+    const daemon = parseDaemonArgs(args);
+    if (daemon === "help") return { command: "daemon-help" };
+    return daemon.ok
+      ? { command: "daemon", args: daemon.args }
+      : { command: "error", message: daemon.message };
   }
   if (command === "relay") {
     const relay = parseRelayArgs(args);
@@ -450,6 +465,7 @@ Usage:
   ${REPLAY_USAGE_LINE}
   ${SCHEMAS_USAGE_LINE}
   ${UP_USAGE_LINE}
+  ${DAEMON_USAGE_LINE}
   ${RELAY_USAGE_LINE}
   ${WORKER_USAGE_LINE}
   ${RUNNER_USAGE_LINE}
@@ -519,6 +535,7 @@ ${RUN_USAGE}
 ${REPLAY_USAGE}
 ${SCHEMAS_USAGE}
 ${UP_USAGE}
+${DAEMON_USAGE}
 ${RELAY_USAGE}
 ${WORKER_USAGE}
 ${RUNNER_USAGE}

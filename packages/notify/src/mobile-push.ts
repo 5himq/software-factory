@@ -1,4 +1,5 @@
 import {
+  type MobileLiveActivityRegistrationRequest,
   type MobilePushEnvironment,
   type OpaqueMobilePushPayload,
   parseOpaqueMobilePushPayload,
@@ -7,6 +8,20 @@ import type { DeliveryResult, Notifier } from "./contract.ts";
 import type { MobileDeviceToken, MobileDeviceTokenStore } from "./device-tokens.ts";
 
 export type MobilePushResult = DeliveryResult & { pruneToken?: boolean };
+export interface LiveActivityDriver {
+  send(
+    activity: Pick<MobileLiveActivityRegistrationRequest, "pushToken" | "environment">,
+    input: {
+      event: "update" | "end";
+      state: Record<string, unknown>;
+      /** Unix seconds. Defaults to the provider clock. */
+      timestamp?: number;
+      dismissalDate?: number;
+    },
+    signal?: AbortSignal,
+  ): Promise<MobilePushResult>;
+}
+
 export interface MobilePushDriver {
   send(
     device: MobileDeviceToken,

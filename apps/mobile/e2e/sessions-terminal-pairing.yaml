@@ -1,0 +1,49 @@
+appId: dev.agentrail.factory.staging
+name: Open Pair Desktop sheet and inspect session Chat and Terminal views
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Sessions"
+    timeout: 20000
+- tapOn: "Sessions"
+- assertVisible: "Hosted runs and paired desktops"
+- assertVisible: "Pair Desktop"
+- tapOn: "Pair Desktop"
+- assertVisible: "End-to-end encrypted, without an account"
+- assertVisible: "agentrail-pair://…"
+- assertVisible: "Local network only"
+- assertVisible: "Never send terminal traffic through the relay."
+- assertVisible:
+    text: "Check code"
+    enabled: false
+- tapOn: "Close"
+- assertVisible: "Hosted runs and paired desktops"
+- tapOn:
+    text: "^All.*"
+    below: "All hosts"
+- scrollUntilVisible:
+    element: "(?s).*(Maestro|Sandbox|Direct Local).*"
+    direction: DOWN
+- tapOn: "(?s).*(Maestro|Sandbox|Direct Local).*"
+- extendedWaitUntil:
+    visible: "Chat"
+    timeout: 15000
+- assertVisible: "Terminal"
+- assertVisible: "Notes"
+- tapOn: "Terminal"
+- assertVisible: "12 pt"
+- runFlow:
+    when:
+      visible: "Esc"
+    commands:
+      - assertVisible: "Tab"
+      - assertVisible: "Ctrl"
+      - assertVisible: "\\^C"
+      - assertVisible: "Enter"
+- runFlow:
+    when:
+      visible: "Take control"
+    commands:
+      - assertVisible: "Taking control pauses the agent so you can run commands in its sandbox."
+- tapOn: "Chat"
+- assertVisible: "Chat"

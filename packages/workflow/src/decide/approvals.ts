@@ -5,12 +5,13 @@ import type {
   ApprovalRequirements,
   ApprovalStage,
   Binding,
+  DiffLineComment,
   DirectoryAuthentication,
   Exclusion,
   Principal,
   RunActionRequest,
 } from "@agentrail/contracts";
-import { validateRef } from "@agentrail/contracts";
+import { parseDiffLineComments, validateRef } from "@agentrail/contracts";
 import { parseGlobs } from "@agentrail/gates";
 import { isTemplate, renderTemplate, UNKNOWN_CHANGE } from "../cel.ts";
 import type { ApprovalOpened, ApprovalState } from "../contract.ts";
@@ -532,6 +533,43 @@ const REFUSAL: Record<string, string> = {
   comment_required: "reason_required",
 };
 
+/** Inline diff comments converted to `approval.decided` line comments with file/range context. */
+function diffLineComments(
+  m: DecisionContext,
+  bindsTo: readonly Binding[],
+  given: readonly DiffLineComment[] | undefined,
+): LineComment[] {
+  if (!given?.length) return [];
+  const parsed = parseDiffLineComments(given);
+  if (parsed === undefined) {
+    refuse("invalid_decision", "Invalid inline diff comments.");
+    return [];
+  }
+  const activeHash = currentChange(m.s)?.hash;
+  for (const c of parsed) {
+    if (
+      c.artifactHash !== undefined &&
+      c.artifactHash !== activeHash &&
+      !bindsTo.some((b) => b.hash === c.artifactHash)
+    ) {
+      refuse(
+        "stale_binding",
+        "An inline diff comment references a change that is no longer current.",
+      );
+      return [];
+    }
+  }
+  return parsed.map((c) => {
+    const range = c.endLine === undefined ? `${c.line}` : `${c.line}-${c.endLine}`;
+    const side = c.side === "old" ? " (removed)" : "";
+    return {
+      text: c.body,
+      line: c.line,
+      quote: `File: ${c.path}:${range}${side}`.slice(0, 500),
+    };
+  });
+}
+
 /** Line comments as `approval.decided` carries them: trimmed, within the catalog's limits. */
 function lineComments(given: readonly LineComment[] | undefined): LineComment[] {
   const out: LineComment[] = [];
@@ -602,7 +640,10 @@ export function decideApproval(
     );
   const policy = m.config.approvals[approval.policy];
   const comment = action.comment?.trim() ?? "";
-  const comments = lineComments(action.comments);
+  const comments = lineComments([
+    ...(action.comments ?? []),
+    ...diffLineComments(m, approval.bindsTo, action.diffComments),
+  ]);
   // What the policy and the agent read: the comment, then each line comment.
   const said = feedbackText(comment, comments, via);
   if ((action.decision === "request_changes" || action.decision === "reject") && said === "")
@@ -679,6 +720,13 @@ export function decideApproval(
   if (!verdict.accepted) refuse(REFUSAL[verdict.code] ?? "not_eligible", verdict.message);
   const accepted = verdict as Extract<typeof verdict, { accepted: true }>;
   const group = accepted.state.decisions.at(-1)?.group;
+  const emittedComment =
+    comment !== ""
+      ? comment
+      : comments.length > 0 &&
+          (action.decision === "request_changes" || action.decision === "reject")
+        ? `See ${comments.length} inline comment${comments.length === 1 ? "" : "s"}.`
+        : "";
   emit(m, "approval.decided", {
     runId: m.s.runId,
     approvalId: approval.approvalId,
@@ -686,7 +734,7 @@ export function decideApproval(
     bindsTo: approval.bindsTo,
     ...(group === undefined ? {} : { group }),
     channel,
-    ...(comment === "" ? {} : { comment }),
+    ...(emittedComment === "" ? {} : { comment: emittedComment }),
     ...(comments.length === 0 ? {} : { comments }),
   });
   if (

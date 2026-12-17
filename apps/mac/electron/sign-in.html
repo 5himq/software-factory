@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'"
+    />
+    <title>Connect to a hosted factory</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <form id="sign-in" class="sheet">
+      <h1>Connect to a hosted factory</h1>
+      <label>Server <input id="origin" type="url" required autocomplete="url" /></label>
+      <label>Email <input id="email" type="email" required autocomplete="username" /></label>
+      <label>
+        Password <input id="password" type="password" required autocomplete="current-password" />
+      </label>
+      <p id="status" role="status"></p>
+      <div class="actions">
+        <button id="cancel" type="button">Cancel</button>
+        <button id="submit" type="submit" class="primary">Sign in</button>
+      </div>
+    </form>
+    <script src="sign-in.js"></script>
+  </body>
+</html>
