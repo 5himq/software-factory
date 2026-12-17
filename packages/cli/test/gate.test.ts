@@ -156,6 +156,25 @@ describe("factory gate run", () => {
     }
   }, 30_000);
 
+  it("runs gates in a remote-less repo whose folder name has a space", async () => {
+    const local = tempRepo(
+      { "package.json": '{"name":"demo","scripts":{"test":"exit 0"}}' },
+      "my repo ",
+    );
+    try {
+      local.init();
+      expect(run(["init", "--verify-only", "--no-editor"], { cwd: local.dir }).code).toBe(0);
+      const base = local.commit();
+      const io = runtime("", { cwd: local.dir, env: {} });
+      const parsed = parseGateArgs(["run", "--base", base, "--isolation", "local", "--json"]);
+      if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
+      await gateRun(parsed.args, io.rt);
+      expect(JSON.parse(io.text()).repo).toMatch(/^local\/my-repo-\w+$/);
+    } finally {
+      local.dispose();
+    }
+  }, 30_000);
+
   it("runs a gate on a container-only secondary runner with --isolation local, as baseline does", async () => {
     const local = tempRepo({ "package.json": '{"name":"demo","scripts":{"test":"exit 0"}}' });
     try {
