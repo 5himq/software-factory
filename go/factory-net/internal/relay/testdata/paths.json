@@ -1,5 +1,6 @@
 { "source": "Synthetic from ADR-0014 and the DATA_PLANE contract.",
   "cases": [
+    {"method":"POST","path":"/model/gemini/v1beta/models/example:streamGenerateContent?alt=sse","target":"/gemini/v1beta/models/example:streamGenerateContent?alt=sse"},
     {"method":"POST","path":"/model/anthropic/v1/messages?beta=1","target":"/anthropic/v1/messages?beta=1"},
     {"method":"POST","path":"/model/openai/v1/chat/completions","target":"/openai/v1/chat/completions"},
     {"method":"GET","path":"/model/openai/","target":"/openai/"},

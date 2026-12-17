@@ -202,20 +202,87 @@ function positiveInt(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.ceil(v) : undefined;
 }
 
-function requestedOutput(body: Record<string, unknown>, fallback: number): number {
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+// Examine the provider's resource-bearing fields, leaving arbitrary function arguments,
+// tool results and user-defined JSON schemas alone.
+function geminiRequestError(body: Record<string, unknown>, url: URL): string | undefined {
+  for (const [name, value] of url.searchParams) {
+    if (name !== "alt" || (value !== "sse" && value !== "json"))
+      return "unsupported Gemini query parameter";
+  }
+  for (const request of [
+    body,
+    object(body.generateContentRequest),
+    object(body.generate_content_request),
+  ]) {
+    if (!request) continue;
+    if ("cachedContent" in request || "cached_content" in request)
+      return "cached content is not available to this run";
+    // Only client-executed function tools keep their inputs inside this request.
+    if (
+      Array.isArray(request.tools) &&
+      request.tools.some((tool) =>
+        Object.keys(object(tool) ?? {}).some(
+          (name) => name !== "functionDeclarations" && name !== "function_declarations",
+        ),
+      )
+    )
+      return "provider-executed Gemini tools are not supported";
+    if ("generationConfig" in request && "generation_config" in request)
+      return "specify generation config only once";
+    for (const config of [object(request.generationConfig), object(request.generation_config)]) {
+      if (!config) continue;
+      if ("maxOutputTokens" in config && "max_output_tokens" in config)
+        return "specify the output limit only once";
+      for (const key of ["maxOutputTokens", "max_output_tokens"]) {
+        if (
+          key in config &&
+          !(typeof config[key] === "number" && Number.isSafeInteger(config[key]) && config[key] > 0)
+        )
+          return "the output limit must be a positive integer";
+      }
+      for (const key of ["candidateCount", "candidate_count"]) {
+        if (key in config && config[key] !== 1)
+          return "only single-candidate generation is supported";
+      }
+    }
+    const contents = Array.isArray(request.contents) ? request.contents : [request.contents];
+    for (const content of [...contents, request.systemInstruction, request.system_instruction]) {
+      const parts = object(content)?.parts;
+      if (!Array.isArray(parts)) continue;
+      for (const part of parts) {
+        const p = object(part);
+        if (!p) continue;
+        const nested = object(p.functionResponse ?? p.function_response)?.parts;
+        if (
+          [p, ...(Array.isArray(nested) ? nested : [])].some((v) => {
+            const item = object(v);
+            return item && ("fileData" in item || "file_data" in item);
+          })
+        )
+          return "referenced files are not available to this run";
+      }
+    }
+  }
+}
+
+function requestedOutput(
+  provider: Provider,
+  body: Record<string, unknown>,
+  fallback: number,
+): number {
+  if (provider === "gemini") {
+    const config = object(body.generationConfig ?? body.generation_config);
+    return positiveInt(config?.maxOutputTokens ?? config?.max_output_tokens) ?? fallback;
+  }
   for (const key of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
     const v = positiveInt(body[key]);
     if (v !== undefined) return v;
-  }
-  // Gemini nests its own cap, in either spelling its REST API accepts. Without this every
-  // Gemini request would reserve the whole default worst case however little it asked for.
-  for (const holder of [body.generationConfig, body.generation_config]) {
-    if (typeof holder !== "object" || holder === null) continue;
-    const config = holder as Record<string, unknown>;
-    for (const key of ["maxOutputTokens", "max_output_tokens"]) {
-      const v = positiveInt(config[key]);
-      if (v !== undefined) return v;
-    }
   }
   return fallback;
 }
@@ -391,6 +458,8 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
         if (typeof v !== "object" || v === null || Array.isArray(v))
           throw new Error("not an object");
         parsed = v as Record<string, unknown>;
+        // Forward exactly the object whose resource references and budget we validate.
+        if (provider === "gemini") bodyBytes = new TextEncoder().encode(JSON.stringify(parsed));
       } catch {
         record({ ...base, status: 400, outcome: "refused_body" });
         return jsonError(400, "invalid_request_error", "body must be a JSON object");
@@ -405,11 +474,18 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
           record({ ...base, model, status: 403, outcome: "refused_model" });
           return jsonError(403, "permission_error", "model not allowed for this run");
         }
+        if (provider === "gemini") {
+          const error = geminiRequestError(parsed, url);
+          if (error) {
+            record({ ...base, model, status: 400, outcome: "refused_body" });
+            return jsonError(400, "invalid_request_error", error);
+          }
+        }
         const reserved = opts.registry.reserve(
           runId,
           model,
           route.billable ? Math.ceil(raw.byteLength / bytesPerToken) : 0,
-          route.billable ? requestedOutput(parsed, defaultOut) : 0,
+          route.billable ? requestedOutput(provider, parsed, defaultOut) : 0,
           provider,
           found.lease?.id,
         );

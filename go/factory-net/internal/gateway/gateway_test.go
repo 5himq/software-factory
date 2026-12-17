@@ -14,7 +14,7 @@ import (
 func TestForwarding(t *testing.T) {
 	const authority = "host.docker.internal:1234"
 	const token = "test-token-gateway"
-	for _, key := range []string{"X-Api-Key", "Authorization", ""} {
+	for _, key := range []string{"X-Api-Key", "X-Goog-Api-Key", "Authorization", ""} {
 		r := route{Host: authority}
 		if key != "" {
 			r.Token = token
@@ -30,10 +30,10 @@ func TestForwarding(t *testing.T) {
 			if key == "X-Api-Key" {
 				wantKey = token
 			}
-			if key == "Authorization" {
+			if key == "Authorization" || key == "X-Goog-Api-Key" {
 				wantBearer = "Bearer " + token
 			}
-			if req.Header.Get("X-Api-Key") != wantKey || req.Header.Get("Authorization") != wantBearer {
+			if req.Header.Get("X-Goog-Api-Key") != "" || req.Header.Get("X-Api-Key") != wantKey || req.Header.Get("Authorization") != wantBearer {
 				t.Error("unexpected credential at upstream")
 			}
 			w.WriteHeader(http.StatusCreated)
@@ -42,7 +42,7 @@ func TestForwarding(t *testing.T) {
 		t.Cleanup(up.Close)
 		req := httptest.NewRequest("POST", "/api?x=1", strings.NewReader("request"))
 		req.Host = authority
-		if key == "X-Api-Key" {
+		if key == "X-Api-Key" || key == "X-Goog-Api-Key" {
 			req.Header.Set(key, placeholder)
 		}
 		if key == "Authorization" {
@@ -67,6 +67,7 @@ func TestRelayCredentialRoutes(t *testing.T) {
 		{"/git/gs:test/test-token-git/git-receive-pack", placeholder, "", "", "", http.StatusForbidden},
 		{"/git/gs:test/test-token-git/git-receive-pack", "", "Bearer " + placeholder, "", "", http.StatusForbidden},
 		{"/model/openai/v1/responses", "", "Bearer " + placeholder, "", "Bearer " + token, http.StatusOK},
+		{"/model/gemini/v1beta/models/test:generateContent", "", "Bearer " + placeholder, "", "Bearer " + token, http.StatusOK},
 		{"/model/anthropic/v1/messages", placeholder, "", token, "", http.StatusOK},
 		{"/model/openai/v1/responses", "", "", "", "", http.StatusForbidden},
 		{"/modelish/openai/v1/responses", placeholder, "", "", "", http.StatusForbidden},
@@ -117,6 +118,7 @@ func TestRefusalBeforeForwarding(t *testing.T) {
 		{"trace", "TRACE", "/", host, nil, false},
 		{"upgrade", "GET", "/", host, http.Header{"Upgrade": {"websocket"}}, false},
 		{"missing", "GET", "/", host, nil, true},
+		{"duplicate google key", "GET", "/", host, http.Header{"X-Goog-Api-Key": {placeholder, placeholder}}, true},
 		{"key", "GET", "/", host, http.Header{"X-Api-Key": {"test-token-other"}}, true},
 		{"bearer", "GET", "/", host, http.Header{"Authorization": {"Bearer test-token-other"}}, true},
 		{"duplicate", "GET", "/", host, http.Header{"X-Api-Key": {placeholder, placeholder}}, true},

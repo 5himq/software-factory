@@ -110,6 +110,34 @@ describe("gemini routing and credential swap", () => {
     expect(upstream.requests).toHaveLength(1);
   });
 
+  it("requires inline input and a single output candidate before dispatch", async () => {
+    const token = await registry.issue(grant());
+    for (const action of ["generateContent", "streamGenerateContent", "countTokens"]) {
+      for (const body of [
+        { cachedContent: "cachedContents/test" },
+        { generate_content_request: { cached_content: "cachedContents/test" } },
+        { contents: [{ parts: [{ fileData: { fileUri: "files/test" } }] }] },
+        { tools: [{ fileSearch: { fileSearchStoreNames: ["fileSearchStores/test"] } }] },
+        { generationConfig: { candidateCount: 2 } },
+        { generation_config: { candidate_count: 2 } },
+        { generationConfig: { maxOutputTokens: 2, max_output_tokens: 20 } },
+      ])
+        expect((await generate(token, MODEL, action, body)).status).toBe(400);
+    }
+    expect(
+      (await generate(token, MODEL, "generateContent?generationConfig.candidateCount=2")).status,
+    ).toBe(400);
+    expect(upstream.requests).toHaveLength(0);
+    expect(
+      (
+        await generate(token, MODEL, "generateContent", {
+          tools: [{ functionDeclarations: [{ name: "readFile" }] }],
+          generationConfig: { candidateCount: 1 },
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   it("allows only the documented paths", async () => {
     const token = await registry.issue(grant());
     expect((await generate(token, MODEL, "streamGenerateContent")).status).toBe(200);
