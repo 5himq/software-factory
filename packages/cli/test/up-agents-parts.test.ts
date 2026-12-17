@@ -111,6 +111,40 @@ describe("model proxy and run tokens", () => {
     }
   });
 
+  it("logs a namespaced model by name instead of refusing it as invalid", async () => {
+    const lines: string[] = [];
+    const proxy = await startModelProxy({
+      env: { OPENAI_API_KEY: "test-token-real-key" },
+      log: (line) => lines.push(line),
+      fetch: (async (_input: string | URL | Request, _init?: RequestInit) =>
+        Response.json({ usage: { prompt_tokens: 3, completion_tokens: 1 } })) as typeof fetch,
+    });
+    try {
+      const token = await proxy.registry.issue({
+        runId: "r_ns",
+        providers: ["openai"],
+        models: ["openai/Qwen/Qwen2.5-Coder-7B-Instruct"],
+        budget: { maxTokens: 100_000 },
+        expiresAt: Date.now() + 60_000,
+      });
+      const res = await fetch(`${proxy.url}/openai/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "Qwen/Qwen2.5-Coder-7B-Instruct",
+          max_tokens: 16,
+          messages: [],
+        }),
+      });
+      expect(res.status).toBe(200);
+      // The audit line has to name the model, or spend cannot be attributed to one.
+      expect(lines.at(-1)).toContain("Qwen/Qwen2.5-Coder-7B-Instruct");
+      expect(lines.at(-1)).not.toContain("[invalid]");
+    } finally {
+      await proxy.close();
+    }
+  });
+
   it("sets a dollar cap only when a price table covers the models", async () => {
     const issue = vi.fn();
     for (const prices of [

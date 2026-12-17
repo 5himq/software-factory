@@ -190,9 +190,12 @@ export function modelMatches(patterns: string[], model: string, provider?: Provi
       // Original proxy grants use bare IDs or trailing prefix wildcards.
       return pattern.endsWith("*") ? model.startsWith(pattern.slice(0, -1)) : pattern === model;
     }
-    if (pattern.slice(0, slash) !== provider || !/^[A-Za-z0-9][A-Za-z0-9.:_-]*$/.test(model))
+    if (
+      pattern.slice(0, slash) !== provider ||
+      !/^[A-Za-z0-9][A-Za-z0-9.:_-]*(?:\/[A-Za-z0-9][A-Za-z0-9.:_-]*)*$/.test(model)
+    )
       return false;
-    // ModelSelector permits '*' anywhere in the model segment. Match literal pieces in order.
+    // ModelSelector permits '*' anywhere in the model segments. Match literal pieces in order.
     const [first, ...parts] = pattern.slice(slash + 1).split("*");
     if (!parts.length) return model === first;
     const last = parts.pop() ?? "";

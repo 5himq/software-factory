@@ -59,7 +59,9 @@ export function isMetaProposal(p: unknown): p is Proposal {
         typeof edit.field === "string" &&
         /^stages\.[a-z][a-z0-9_-]*\.model$/.test(edit.field) &&
         typeof edit.value === "string" &&
-        /^[a-z0-9][a-z0-9_-]*\/[A-Za-z0-9][A-Za-z0-9.:_-]*$/.test(edit.value)
+        /^[a-z0-9][a-z0-9_-]*\/[A-Za-z0-9][A-Za-z0-9.:_-]*(?:\/[A-Za-z0-9][A-Za-z0-9.:_-]*)*$/.test(
+          edit.value,
+        )
       );
     default:
       return false;

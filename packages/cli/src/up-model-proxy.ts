@@ -628,10 +628,14 @@ export async function startModelProxy(options: ModelProxyOptions): Promise<Model
       options.onUsage?.(record);
       if (!options.log) return;
       // Never log arbitrary paths, request bodies, or credentials disguised as model names.
+      // A namespaced id carries its owner ("Qwen/Qwen2.5-Coder-7B-Instruct"), so '/' is allowed
+      // between segments that each start with a letter or digit. That still admits no '..', no
+      // leading or trailing separator and nothing that could read as a path.
       const model =
         record.model === null
           ? null
-          : /^[A-Za-z0-9._:-]{1,200}$/.test(record.model)
+          : record.model.length <= 200 &&
+              /^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/.test(record.model)
             ? guard.redact(record.model)
             : "[invalid]";
       options.log(
