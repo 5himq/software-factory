@@ -81,6 +81,7 @@ import {
   passGatesOf,
 } from "./fanout.ts";
 import type { ForgeObserver } from "./observe.ts";
+import { RESOLUTIONS, resolutionsOf } from "./resolutions.ts";
 import {
   dispatchRestrictedPublication,
   type RestrictedPublication,
@@ -761,7 +762,7 @@ export function createScheduler(options: SchedulerOptions) {
    * second evaluation under the same pass id. A failed pass's detailed feedback went with the
    * worker, so the agent is told which gates failed.
    */
-  function settlePass(v: RunView, pass: PassRecord) {
+  async function settlePass(v: RunView, pass: PassRecord) {
     const recorded = pass.outcome as NonNullable<PassRecord["outcome"]>;
     const config = engine.config(v.configDigest);
     const gates = [
@@ -775,7 +776,8 @@ export function createScheduler(options: SchedulerOptions) {
       if (p.artifactHash !== pass.artifactHash) continue;
       for (const [g, r] of Object.entries(p.results)) if (r.result === "waived") waived.add(g);
     }
-    const resMap = v.inconclusiveResolutions;
+    const views = (await core.projections(runStream(v.runId))) as Record<string, unknown>;
+    const resMap = resolutionsOf(views[RESOLUTIONS], v.runId);
     const byGate =
       resMap && Object.hasOwn(resMap, pass.artifactHash) ? resMap[pass.artifactHash] : undefined;
     const cleared = (
@@ -839,7 +841,7 @@ export function createScheduler(options: SchedulerOptions) {
     return true;
   }
 
-  function startPass(v: RunView, passId: string) {
+  async function startPass(v: RunView, passId: string) {
     const pass = v.passes[passId];
     if (pass?.outcome !== undefined) return settlePass(v, pass);
     const config = engine.config(v.configDigest);
@@ -1010,13 +1012,13 @@ export function createScheduler(options: SchedulerOptions) {
         // Each branch's gates run once it submitted; its attempts are claimed like any other.
         for (const b of v.fanout?.branches ?? []) {
           if (b.phase !== "gates" || b.passId === undefined || passes.has(b.passId)) continue;
-          if (startPass(v, b.passId)) did = true;
+          if (await startPass(v, b.passId)) did = true;
         }
         continue;
       }
       if (cur.kind === "gates") {
         if (passes.has(cur.passId)) continue;
-        if (startPass(v, cur.passId)) did = true;
+        if (await startPass(v, cur.passId)) did = true;
       } else if (cur.kind === "approval" && cur.approvalId === undefined) {
         if (await openApproval(v, cur.stage)) did = true;
       } else if (observeRun(v)) did = true;

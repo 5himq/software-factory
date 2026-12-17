@@ -9,17 +9,15 @@ import { type DecisionContext, refuse, stageDef, stages } from "./context.ts";
 import { block, status, wait } from "./status.ts";
 
 function resolvedPass(m: DecisionContext, hash: string, gate: string): boolean {
-  const map = m.s.inconclusiveResolutions;
+  const map = m.resolutions;
   if (!map || !Object.hasOwn(map, hash)) return false;
   const byGate = map[hash];
   return byGate !== undefined && Object.hasOwn(byGate, gate) && byGate[gate] === "pass";
 }
 
-/**
- * Whether every mandatory gate of `pass` has a recorded pass, valid pass resolution, or valid
- * waiver on its artifact.
- */
-export function mandatoryResultsCleared(m: DecisionContext, pass: PassRecord): boolean {
+/** The first mandatory gate of `pass` with no recorded pass, valid resolution, or valid waiver
+ * on its artifact, in the stage's order; undefined once every mandatory gate has cleared. */
+function firstUnclearedGate(m: DecisionContext, pass: PassRecord): string | undefined {
   const waived = waivedGates(m, pass.artifactHash);
   const order = [...new Set([...(pass.gates ?? []), ...gatesOf(m, pass.stage)])];
   const cleared = (gate: string, r: GateRecord | undefined, enforcement: string) => {
@@ -30,12 +28,26 @@ export function mandatoryResultsCleared(m: DecisionContext, pass: PassRecord): b
     return enforcement === "soft_mandatory" && waived.has(gate);
   };
   for (const g of order) {
-    if (!cleared(g, pass.results[g], enforcementOf(m, pass, g))) return false;
+    if (!cleared(g, pass.results[g], enforcementOf(m, pass, g))) return g;
   }
   for (const [g, r] of Object.entries(pass.results)) {
-    if (!cleared(g, r, r.enforcement)) return false;
+    if (!cleared(g, r, r.enforcement)) return g;
   }
-  return true;
+  return undefined;
+}
+
+/**
+ * Whether every mandatory gate of `pass` has a recorded pass, valid pass resolution, or valid
+ * waiver on its artifact.
+ */
+export function mandatoryResultsCleared(m: DecisionContext, pass: PassRecord): boolean {
+  return firstUnclearedGate(m, pass) === undefined;
+}
+
+/** The first mandatory gate of `pass` that hasn't cleared (P2-R1b 1), for a diagnostic: never an
+ * already-cleared inconclusive gate, even when a later mandatory gate is missing its result. */
+export function unclearedGate(m: DecisionContext, pass: PassRecord): string | undefined {
+  return firstUnclearedGate(m, pass);
 }
 
 /**
@@ -150,7 +162,12 @@ export function gatesOf(m: DecisionContext, stage: StageInstance): string[] {
 }
 
 export function enforcementOf(m: DecisionContext, pass: PassRecord, gate: string): string {
-  return pass.results[gate]?.enforcement ?? m.config.gates[gate]?.enforcement ?? "hard_mandatory";
+  return (
+    pass.results[gate]?.enforcement ??
+    pass.planEnforcement?.[gate] ??
+    m.config.gates[gate]?.enforcement ??
+    "hard_mandatory"
+  );
 }
 
 /** The first mandatory gate of a pass with one of `results`, in the stage's order. */
@@ -255,12 +272,8 @@ export function onPassFinished(
   const order = pass.gates ?? gatesOf(m, pass.stage);
   switch (cmd.outcome) {
     case "satisfied": {
-      if (mandatoryResultsCleared(m, pass)) return passSatisfied(m, pass);
-      const gate =
-        firstGate(m, pass, ["fail", "error", "inconclusive"]) ??
-        order.find((g) => mandatory(enforcementOf(m, pass, g)) && pass.results[g] === undefined) ??
-        order[0] ??
-        "gates";
+      const gate = unclearedGate(m, pass);
+      if (gate === undefined) return passSatisfied(m, pass);
       return block(
         m,
         "gate_error",

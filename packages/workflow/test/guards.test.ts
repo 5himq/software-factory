@@ -12,7 +12,10 @@ import {
   foldRun,
   type GatePassRunner,
   gitChangeOf,
+  type ResolutionsState,
   type RunView,
+  reduceResolutions,
+  resolutionsOf,
   runStream,
   SYSTEM,
   scriptedExecutor,
@@ -1579,18 +1582,32 @@ describe("gate pass settlement re-derives clearance (#114)", () => {
         e.type === "gate.inconclusive_resolved",
     );
     if (!laterFailTemplate) throw new Error("expected gate.inconclusive_resolved event");
+    // Before Pass 2 records its own raw `inconclusive` for diff_limits: folded after it, the fail
+    // resolution would raw-row-replace Pass 2's own recorded result, clearing it without ever
+    // exercising the latest-resolution-wins lookup this is meant to cover.
+    const pass2Start = logBeforeSettle.findIndex(
+      (e) => (e.payload as { passId?: string }).passId === cur.passId,
+    );
+    if (pass2Start < 0) throw new Error("expected pass 2 events");
     const laterFailEvents: FactoryEvent[] = [
-      ...logBeforeSettle,
+      ...logBeforeSettle.slice(0, pass2Start),
       {
         ...laterFailTemplate,
         id: `${laterFailTemplate.node}:${laterFailTemplate.seq + 100}`,
         seq: laterFailTemplate.seq + 100,
         payload: { ...laterFailTemplate.payload, resolution: "fail" },
       },
+      ...logBeforeSettle.slice(pass2Start),
     ];
     for (const events of [staleEvents, laterFailEvents]) {
       const view = events.reduce<RunView | null>(foldRun, null);
       if (!view) throw new Error("expected folded view");
+      if (events === laterFailEvents)
+        expect(view.passes[cur.passId]?.results.diff_limits?.result).toBe("inconclusive");
+      const resolutions = resolutionsOf(
+        events.reduce(reduceResolutions, {} as ResolutionsState),
+        runId,
+      );
       const decision = decideRun(
         { type: "gate_pass_finished", passId: cur.passId, outcome: "satisfied" },
         view,
@@ -1598,6 +1615,8 @@ describe("gate pass settlement re-derives clearance (#114)", () => {
         SYSTEM.verifier,
         t.clock.now,
         t.engine.deps,
+        undefined,
+        resolutions ? { resolutions } : {},
       );
       if (!("facts" in decision)) throw new Error("unexpected refusal");
       expect(decision.facts.find((f) => f.type === "run.status_changed")?.payload).toMatchObject({
@@ -1605,5 +1624,75 @@ describe("gate pass settlement re-derives clearance (#114)", () => {
         reason: "gate_error",
       });
     }
+  });
+
+  it("blocks on a gate the plan made mandatory for this pass, even past its statically advisory config", async () => {
+    const tRef: { t?: Awaited<ReturnType<typeof setup>> } = {};
+    const stopsBeforeAiReview: GatePassRunner = {
+      async run(req) {
+        const t = tRef.t;
+        if (!t) throw new Error("missing harness");
+        const artifact = req.change ?? req.artifact;
+        const base = { runId: req.runId, stage: req.stage, passId: req.passId };
+        const facts: { key: string; type: string; payload: unknown }[] = [
+          {
+            key: `${req.passId}:1`,
+            type: "gate.pass_started",
+            payload: {
+              ...base,
+              trigger: "submit",
+              artifactHash: artifact.hash,
+              ...(req.change && { baseSha: req.change.git.baseSha }),
+              gates: req.gates,
+              // This pass's plan raises ai_review to hard_mandatory, over its statically
+              // advisory config (dev.issue-to-pr.yaml): the verifier never gets to run it.
+              plan: req.gates.map((gate) => ({
+                gate,
+                kind: gate === "ai_review" ? "llm_judge" : "command",
+                enforcement: gate === "ai_review" ? "hard_mandatory" : "hard_mandatory",
+                tier: gate === "ai_review" ? "judge" : "static",
+              })),
+            },
+          },
+          ...req.gates
+            .filter((gate) => gate !== "ai_review")
+            .map((gate, idx) => ({
+              key: `${req.passId}:${idx + 2}`,
+              type: "gate.result_recorded",
+              payload: {
+                ...base,
+                gate,
+                kind: "command",
+                enforcement: "hard_mandatory",
+                result: "pass",
+                artifactHash: artifact.hash,
+                ...(req.change && { baseSha: req.change.git.baseSha }),
+                definitionDigest: `sha256:${"0".repeat(64)}`,
+                cached: false,
+                execution: 1,
+                evidence: [],
+              },
+            })),
+          // ai_review itself never records a result (the pass's judge tier never ran): outcome
+          // "satisfied" here mismatches its own plan, as `gate_pass_finished` must catch.
+          {
+            key: `${req.passId}:${req.gates.length + 1}`,
+            type: "gate.pass_completed",
+            payload: { ...base, artifactHash: artifact.hash, outcome: "satisfied" },
+          },
+        ];
+        await t.engine.recordGateEvents(req.runId, facts);
+        return { ok: true, value: { outcome: "satisfied" } };
+      },
+    };
+    const t = await setup({ scheduler: { gates: stopsBeforeAiReview } });
+    tRef.t = t;
+    const runId = await t.submit();
+    await t.drain();
+    expect((await t.view(runId)).current).toMatchObject({
+      kind: "blocked",
+      reason: "gate_error",
+      gate: "ai_review",
+    });
   });
 });

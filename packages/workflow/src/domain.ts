@@ -80,6 +80,7 @@ import {
   parseIntegrateTimer,
 } from "./fanout.ts";
 import { isPreflightJob, type PreflightJob, parsePreflightTimer } from "./preflight.ts";
+import { RESOLUTIONS, resolutionsOf, resolutionsProjection } from "./resolutions.ts";
 import {
   isMergedJob,
   isRecheckJob,
@@ -106,6 +107,7 @@ export type RunViews = {
   run: Json;
   active: Json;
   budget: Json;
+  resolutions: Json;
 };
 
 export const SYSTEM = {
@@ -242,6 +244,7 @@ export function runDomain(deps: DomainDeps): Domain<Json, RunViews> {
         },
       },
       [BUDGET_BOOK]: budgetBookProjection,
+      [RESOLUTIONS]: resolutionsProjection,
     },
     // A live `guide` goes only to attempts whose lease is live in core's table (P2-R1 M7): the
     // keys of the run's leased attempts, whose rows core reads in the deciding transaction.
@@ -265,6 +268,7 @@ export function runDomain(deps: DomainDeps): Domain<Json, RunViews> {
     decide(command, views, now, leases) {
       const read = views as Readonly<Record<string, unknown>>;
       const policy = deps.teamPolicy ? (deps.teamPolicy.view(read) ?? { version: 0 }) : undefined;
+      const resolutions = resolutionsOf(read[RESOLUTIONS], command.stream.slice(4));
       const projected = views.run as unknown as RunView | null;
       const pinned = projected && deps.configs.get(projected.configDigest);
       const input = command.body as unknown as RunCommand;
@@ -287,6 +291,7 @@ export function runDomain(deps: DomainDeps): Domain<Json, RunViews> {
         {
           ...(policy ? { teamPolicy: policy } : {}),
           book: bookIn(read),
+          ...(resolutions ? { resolutions } : {}),
           reviews:
             views.reviewQueue as unknown as import("./decide/review-previews.ts").ReviewRecord[],
           waitClock: clockFor(views.waitClocks, command.stream),

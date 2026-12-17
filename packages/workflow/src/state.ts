@@ -131,6 +131,12 @@ export type PassRecord = {
   trigger: string;
   /** Gates the verifier said it would run (gate.pass_started), when it recorded through us. */
   gates?: string[];
+  /**
+   * Each gate's enforcement as the pass planned it (`gate.pass_started`'s `plan`), by gate name:
+   * `enforcementOf`'s fallback once a gate has no recorded result, ahead of the workflow's own
+   * static config, since the plan is what the pass actually ran under.
+   */
+  planEnforcement?: Record<string, string>;
   results: Record<string, GateRecord>;
   outcome?: "satisfied" | "failed" | "error" | "inconclusive";
   stoppedAt?: string;
@@ -517,11 +523,6 @@ export type RunView = WaitJournal & {
   lastComment?: string;
   lastGuidance?: string;
   passes: Record<string, PassRecord>;
-  /**
-   * Latest `gate.inconclusive_resolved` verdict per artifact hash, then gate name, so a later pass
-   * over the same artifact retains the resolution when its raw result stays `inconclusive`.
-   */
-  inconclusiveResolutions?: Record<string, Record<string, "pass" | "fail">>;
   passCount: Record<string, number>;
   lastPassId?: string;
   gateRetries: Record<string, { used: number; last?: string }>;
@@ -1252,7 +1253,13 @@ export function reduceRun(
       break;
     case "gate.pass_started": {
       const pass = s.passes[e.payload.passId];
-      if (pass) pass.gates = [...e.payload.gates];
+      if (pass) {
+        pass.gates = [...e.payload.gates];
+        if (e.payload.plan)
+          pass.planEnforcement = Object.fromEntries(
+            e.payload.plan.map((g) => [g.gate, g.enforcement]),
+          );
+      }
       break;
     }
     case "gate.result_recorded": {
@@ -1286,17 +1293,6 @@ export function reduceRun(
     }
     case "gate.waived":
     case "gate.inconclusive_resolved": {
-      if (e.type === "gate.inconclusive_resolved") {
-        const byArtifact = s.inconclusiveResolutions ?? {};
-        s.inconclusiveResolutions = byArtifact;
-        const current = Object.hasOwn(byArtifact, e.payload.artifactHash)
-          ? byArtifact[e.payload.artifactHash]
-          : undefined;
-        byArtifact[e.payload.artifactHash] = {
-          ...current,
-          [e.payload.gate]: e.payload.resolution,
-        };
-      }
       const pass = Object.values(s.passes)
         .reverse()
         .find((p) => p.artifactHash === e.payload.artifactHash && same(p.stage, e.payload.stage));
