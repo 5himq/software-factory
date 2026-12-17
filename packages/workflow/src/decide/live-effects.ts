@@ -201,8 +201,9 @@ function rollback(m: DecisionContext, stage: StageInstance, gate: string) {
       `${gate} failed after the merge, and the revert pull request couldn't be opened.`,
       { stage, blocked: { gate, retriesUsed: 0 } },
     );
+  // An earlier revert is of a GitHub landing: it never undoes a later landing on another forge.
   const forge = foreignMerge(m.s);
-  if (!earlier && forge)
+  if (forge)
     return block(
       m,
       "gate_failed",

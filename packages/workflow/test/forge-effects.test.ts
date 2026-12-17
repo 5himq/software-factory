@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { foreignMerge } from "../src/decide/live-effects.ts";
 import {
   compileFactory,
+  decideRun,
   devIssueToPrTemplate,
   type Effector,
   type EffectScript,
@@ -11,6 +12,7 @@ import {
   mergeEffectOf,
   pullNumberFor,
   type RunView,
+  revertKeyOf,
   runDomain,
   scriptedEffectors,
 } from "../src/index.ts";
@@ -192,6 +194,52 @@ describe("a run on GitLab's effectors", () => {
     expect(view).toMatchObject({ status: "blocked", reason: "gate_failed" });
     expect(t.effectors.calls.some((c) => c.effect === "github.revert")).toBe(false);
   });
+
+  it("blocks a GitLab rollback even when the run reverted an earlier GitHub landing", async () => {
+    const t = await gitlabRun({
+      docs: [strictGitLab],
+      observer: { live: { post_merge_ci: ["pending"] } },
+      observerForge: "gitlab",
+    });
+    const id = await t.submit();
+    await t.drain();
+    await t.decide(id, "approve");
+    await t.drain();
+    const view = await t.view(id);
+    if (view.current.kind !== "live") throw new Error(`not live: ${view.current.kind}`);
+    // The run's one revert was already requested, for a GitHub landing before this one.
+    const key = revertKeyOf(id);
+    const earlier = {
+      key,
+      stage: { id: "revert", attempt: 1 },
+      effect: "github.revert",
+      kind: "outbox",
+      status: "succeeded",
+      result: { number: 9 },
+    };
+    const decision = decideRun(
+      {
+        type: "live_result",
+        passId: view.current.passId,
+        gate: "post_merge_ci",
+        result: "fail",
+        summary: "ci failed",
+      },
+      { ...view, effects: { ...view.effects, [key]: earlier } } as unknown as RunView,
+      `run:${id}`,
+      { kind: "system", component: "verifier" },
+      t.clock.now,
+      t.engine.deps,
+    );
+    if (!("facts" in decision)) throw new Error(decision.refusal.message);
+    expect(decision.facts.map((f) => f.payload)).toContainEqual(
+      expect.objectContaining({
+        to: "blocked",
+        reason: "gate_failed",
+        detail: expect.stringContaining("reverting a gitlab merge isn't supported yet"),
+      }),
+    );
+  });
   it("doesn't check a GitLab landing through GitHub's observer: its gates error, never pass", async () => {
     const t = await gitlabRun({ docs: [strictGitLab] });
     const id = await t.submit();
@@ -241,7 +289,10 @@ describe("a run on GitLab's effectors", () => {
     expect(t.observer.calls.filter((c) => c.kind === "pull").map((c) => c.subject)).toContain(
       "acme/app#100",
     );
-    expect((await t.view(id)).merged).toBeDefined();
+    const view = await t.view(id);
+    // The queue's verdict names the merge it landed, so its forge is never guessed from a SHA.
+    expect(view.merged?.effectKey).toBeDefined();
+    expect(view.effects[view.merged?.effectKey ?? ""]?.effect).toBe("gitlab.merge_merge_request");
   });
 
   it("wakes the runs waiting on it when a GitLab merge lands", async () => {
@@ -321,6 +372,33 @@ describe("the merge a run's merged state records", () => {
     expect(foreignMerge(gitlabThenGithub)).toBeUndefined();
   });
 
+  it("is the merge it names when two forges landed the same commit", () => {
+    const queued = (effect: string) => ({ effect, status: "succeeded", result: { number: 9 } });
+    const named = (effects: Record<string, unknown>, key: string) =>
+      ({
+        effects,
+        merged: { sha: sha("a"), headSha: sha("a"), at: "", effectKey: key },
+      }) as unknown as RunView;
+    const githubThenGitlab = named(
+      {
+        a: merge("github.merge_pull_request", sha("a")),
+        b: queued("gitlab.merge_merge_request"),
+      },
+      "b",
+    );
+    expect(mergeEffectOf(githubThenGitlab)?.effect).toBe("gitlab.merge_merge_request");
+    expect(foreignMerge(githubThenGitlab)).toBe("gitlab");
+    const gitlabThenGithub = named(
+      {
+        a: merge("gitlab.merge_merge_request", sha("a")),
+        b: queued("github.merge_pull_request"),
+      },
+      "b",
+    );
+    expect(mergeEffectOf(gitlabThenGithub)?.effect).toBe("github.merge_pull_request");
+    expect(foreignMerge(gitlabThenGithub)).toBeUndefined();
+  });
+
   it("reads a merge's pull request number on the merge's own forge", () => {
     const opened = (effect: string, number: number) => ({
       effect,
@@ -338,5 +416,63 @@ describe("the merge a run's merged state records", () => {
     expect(pullNumberFor(mixed, "github.merge_pull_request")).toBe(7);
     expect(pullNumberFor(mixed, "bitbucket.merge_pull_request")).toBeUndefined();
     expect(pullNumberFor(mixed, undefined)).toBeUndefined();
+  });
+});
+
+describe("a GitHub issue's updates on a run that used two forges", () => {
+  const url = "https://github.example/acme/app/pull/7";
+  const view = {
+    effects: {
+      a: {
+        key: "a",
+        effect: "github.open_pull_request",
+        status: "succeeded",
+        result: { number: 7, url },
+      },
+      b: {
+        key: "b",
+        effect: "gitlab.open_merge_request",
+        status: "succeeded",
+        result: { number: 100 },
+      },
+      c: {
+        key: "c",
+        effect: "gitlab.merge_merge_request",
+        status: "succeeded",
+        result: { number: 100, status: "merged", mergeSha: "c".repeat(40) },
+      },
+    },
+    merged: { sha: "c".repeat(40), headSha: "c".repeat(40), at: "", effectKey: "c" },
+  } as unknown as RunView;
+  const succeeded = (effect: string) =>
+    ({ type: "effect.succeeded", payload: { effect } }) as never;
+
+  it("never gives the GitHub pull request's link for the GitLab change", () => {
+    expect(issueStatus(view, succeeded("gitlab.open_merge_request"))).toBe(
+      "The change is ready for review.",
+    );
+    expect(issueStatus(view, succeeded("github.open_pull_request"))).toBe(
+      `The change is ready for review in [pull request #7](<${url}>).`,
+    );
+    expect(issueStatus(view, succeeded("gitlab.merge_merge_request"))).toBe(
+      "The change was merged.",
+    );
+    expect(
+      issueStatus(view, { type: "change.resolved", payload: { resolution: "merged" } } as never),
+    ).toBe("The change was merged.");
+  });
+
+  it("links a merge that landed on GitHub", () => {
+    const github = {
+      ...view,
+      merged: { ...view.merged, effectKey: undefined },
+      effects: {
+        a: view.effects.a,
+        c: { ...view.effects.c, effect: "github.merge_pull_request" },
+      },
+    } as unknown as RunView;
+    expect(issueStatus(github, succeeded("github.merge_pull_request"))).toBe(
+      `The change was merged in [pull request #7](<${url}>).`,
+    );
   });
 });

@@ -601,6 +601,8 @@ export type MergedChange = {
   /** The pull request. */
   number?: number;
   url?: string;
+  /** The merge effect that landed it, when known: the one `mergeEffectOf` names (#94). */
+  effectKey?: string;
 };
 
 /** The idempotency key of a run's revert: a person's `revert` and a rollback share it. */
@@ -902,14 +904,18 @@ export function reduceRun(
     case "change.resolved": {
       const p = e.payload;
       s.closedReviewHead = p.headSha;
-      if (p.resolution === "merged" && p.mergeSha !== undefined)
+      if (p.resolution === "merged" && p.mergeSha !== undefined) {
+        // The queue's verdict lands the merge the run is waiting on, whichever forge it is on.
+        const queued = s.current.kind === "effect" && s.current.queued ? s.current.key : undefined;
         s.merged = {
           sha: p.mergeSha,
           headSha: p.headSha,
           at: e.occurredAt,
           ...(p.artifactHash === undefined ? {} : { changeHash: p.artifactHash }),
           ...(p.url === undefined ? {} : { url: p.url }),
+          ...(queued === undefined ? {} : { effectKey: queued }),
         };
+      }
       break;
     }
     case "change.reverted":
@@ -1780,6 +1786,7 @@ function merge(s: RunView, fx: EffectRecord, at: string) {
     ...(fx.artifactHash === undefined ? {} : { changeHash: fx.artifactHash }),
     ...(number === undefined ? {} : { number }),
     ...(url === undefined ? {} : { url }),
+    effectKey: fx.key,
   };
 }
 
@@ -1878,13 +1885,16 @@ export function pullNumberFor(view: RunView, effect: string | undefined): number
 }
 
 /**
- * The merge effect that `merged` records: the one that landed `merged.sha`, else the latest
+ * The merge effect that `merged` records: the one it names, else the one that landed
+ * `merged.sha` (two forges can land the same commit, so the name comes first), else the latest
  * succeeded merge (a queued merge confirmed by the observer carries no landed commit). Its forge
  * is the forge the change landed on (#94).
  */
 export function mergeEffectOf(view: RunView): EffectRecord | undefined {
   const merged = view.merged;
   if (!merged) return undefined;
+  const named = merged.effectKey === undefined ? undefined : view.effects[merged.effectKey];
+  if (named && isForgeEffect(named.effect, "merge_change")) return named;
   const merges = Object.values(view.effects).filter(
     (fx) => isForgeEffect(fx.effect, "merge_change") && fx.status === "succeeded",
   );

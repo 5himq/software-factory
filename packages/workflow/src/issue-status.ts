@@ -1,6 +1,6 @@
 import type { FactoryEvent } from "@agentrail/contracts";
 import { DEFAULT_OBSERVED_FORGE, effectForge, isForgeEffect } from "./forge-effects.ts";
-import { latestPull, type RunView } from "./state.ts";
+import { latestPull, mergeEffectOf, type RunView } from "./state.ts";
 
 /** Public destinations come from the recorded pull request, never the local factory server. */
 function pullLink(view: RunView): string | undefined {
@@ -30,19 +30,18 @@ export function issueStatus(view: RunView, event: FactoryEvent): string | undefi
         .join("\n")}`;
     case "effect.succeeded": {
       if (isForgeEffect(event.payload.effect, "open_change")) {
+        // Another forge's change (#94): say so without its link, nor another change's GitHub one.
+        if (effectForge(event.payload.effect) !== DEFAULT_OBSERVED_FORGE)
+          return "The change is ready for review.";
         const link = pullLink(view);
-        if (link) return `The change is ready for review in ${link}.`;
-        // Another forge's change (#94): say so without publishing its project or link here.
-        return effectForge(event.payload.effect) === DEFAULT_OBSERVED_FORGE
-          ? undefined
-          : "The change is ready for review.";
+        return link ? `The change is ready for review in ${link}.` : undefined;
       }
       if (!isForgeEffect(event.payload.effect, "merge_change") || !view.merged) return undefined;
-      break;
+      return merged(view, effectForge(event.payload.effect));
     }
     case "change.resolved":
       if (event.payload.resolution !== "merged") return undefined;
-      break;
+      return merged(view, effectForge(mergeEffectOf(view)?.effect) ?? DEFAULT_OBSERVED_FORGE);
     case "change.reverted":
       return `The change from ${pullLink(view) ?? "this run"} was reverted.`;
     case "run.status_changed": {
@@ -74,6 +73,10 @@ export function issueStatus(view: RunView, event: FactoryEvent): string | undefi
     default:
       return undefined;
   }
-  const link = pullLink(view);
+}
+
+/** The merge's update, linked only when it landed on GitHub, the forge `pullLink` reads. */
+function merged(view: RunView, forge: string | undefined): string {
+  const link = forge === DEFAULT_OBSERVED_FORGE ? pullLink(view) : undefined;
   return `The change was merged${link ? ` in ${link}` : ""}.`;
 }
