@@ -151,6 +151,15 @@ describe("gitChangeSource", () => {
     expect(await reader.readFile("head", "README.md")).toBeNull();
     expect(await reader.readFile("head", "src")).toBeNull();
     await expect(reader.readFile("head", "../x")).rejects.toThrow(/path/);
+    // The first read of a changed file fetched them all (#263): with the object cache gone, the
+    // other changed files still read, and a file outside the change has to go back to git.
+    await rm(join(dir, "cache"), { recursive: true, force: true });
+    expect(text(await reader.readFile("head", "src/new.js"))).toContain("export");
+    expect(text(await reader.readFile("head", "docs/new.md"))).not.toBeNull();
+    expect((await reader.readFile("head", "logo.bin"))?.length).toBeGreaterThan(0);
+    expect(text(await reader.readFile("base", "docs/old.md"))).not.toBeNull();
+    expect(text(await reader.readFile("base", "README.md"))).not.toBeNull();
+    await expect(reader.readFile("head", "package.json")).rejects.toThrow();
     expect(await source.stats(f.git)).toEqual({
       // A rename names both its paths, for the risk rules and CODEOWNERS (PATH-01).
       paths: change.files.flatMap((file) =>
