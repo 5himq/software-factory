@@ -239,7 +239,8 @@ async function initialize(
       await sql`commit`.execute(db);
     }
     await migrate(db, postgres);
-    if (hostedCatalog)
+    // A read-only store runs no DDL: the index is the writer's to create.
+    if (hostedCatalog && !readOnly)
       await sql`CREATE INDEX IF NOT EXISTS sf_web_sessions ON sf_state
         (json_extract(value,'$.userId'),json_extract(value,'$.until'))
         WHERE bucket='checkpoint' AND key GLOB 'session/*'`.execute(db);

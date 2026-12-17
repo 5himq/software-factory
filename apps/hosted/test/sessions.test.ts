@@ -168,55 +168,31 @@ describe("web session list and revoke", () => {
     ).toBe(401);
   });
 
-  it("prefers the newest live login when the two cookie names disagree", async () => {
+  it("keeps a live host-marked login even when a newer bare cookie names another account", async () => {
     setEnv("TRUST_PROXY", "1");
     const secure = { origin: f.origin.replace("http:", "https:"), "x-forwarded-proto": "https" };
-    const first = f.client();
-    const second = f.client();
+    const victim = f.client();
+    const planted = f.client();
     const account = { name: "First", email: "first@example.test", password: "test-password" };
-    expect((await first.request("POST", "/api/hosted/auth/register", account, secure)).status).toBe(
-      201,
-    );
-    await second.register("second@example.test");
-    const prefixed = first.jar.get("__Host-sf_hosted_session");
-    const legacy = second.jar.get("sf_hosted_session");
+    expect(
+      (await victim.request("POST", "/api/hosted/auth/register", account, secure)).status,
+    ).toBe(201);
+    // A later sign-in whose nonce reaches the browser under the bare name only, as a sibling host
+    // setting a `Domain=` cookie can arrange. Only the prefix puts a cookie beyond that host's
+    // reach, so recency must not let the planted value take over the host-marked session.
+    await planted.register("second@example.test");
+    const prefixed = victim.jar.get("__Host-sf_hosted_session");
+    const legacy = planted.jar.get("sf_hosted_session");
     if (!prefixed || !legacy) throw Error("Missing test cookies");
     const mixed = { cookie: `sf_hosted_session=${legacy}; __Host-sf_hosted_session=${prefixed}` };
-    // The bare name was written last, by the sign-in an older server served. That server reads
-    // only the bare name, so this version has to resolve the same account or the two disagree
-    // about who is signed in for as long as the deployment serves both.
-    const response = await first.request("GET", "/api/hosted/session", undefined, mixed);
-    expect(await response.json()).toMatchObject({ user: { email: "second@example.test" } });
-    expect((await first.request("POST", "/api/hosted/auth/logout", {}, mixed)).status).toBe(200);
+    const response = await victim.request("GET", "/api/hosted/session", undefined, mixed);
+    expect(await response.json()).toMatchObject({ user: { email: account.email } });
+    // Logout still burns every credential the browser presented, both names alike.
+    expect((await victim.request("POST", "/api/hosted/auth/logout", {}, mixed)).status).toBe(200);
     for (const cookie of [`__Host-sf_hosted_session=${prefixed}`, `sf_hosted_session=${legacy}`])
       expect(
-        (await first.request("GET", "/api/hosted/sessions", undefined, { cookie })).status,
+        (await victim.request("GET", "/api/hosted/sessions", undefined, { cookie })).status,
       ).toBe(401);
-  });
-
-  it("prefers the prefixed login when it is the newer of the two", async () => {
-    setEnv("TRUST_PROXY", "1");
-    const secure = { origin: f.origin.replace("http:", "https:"), "x-forwarded-proto": "https" };
-    const older = f.client();
-    const newer = f.client();
-    await older.register("older@example.test");
-    const legacy = older.jar.get("sf_hosted_session");
-    expect(
-      (
-        await newer.request(
-          "POST",
-          "/api/hosted/auth/register",
-          { name: "Newer", email: "newer@example.test", password: "test-password" },
-          secure,
-        )
-      ).status,
-    ).toBe(201);
-    const prefixed = newer.jar.get("__Host-sf_hosted_session");
-    if (!prefixed || !legacy) throw Error("Missing test cookies");
-    // Recency decides, not the cookie name: here the prefixed sign-in is the later one.
-    const mixed = { cookie: `sf_hosted_session=${legacy}; __Host-sf_hosted_session=${prefixed}` };
-    const response = await older.request("GET", "/api/hosted/session", undefined, mixed);
-    expect(await response.json()).toMatchObject({ user: { email: "newer@example.test" } });
   });
 
   it("revokes the other presented credential when clearing the caller's own cookies", async () => {

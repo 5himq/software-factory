@@ -497,8 +497,12 @@ export async function createHostedApp(options: HostedOptions = {}) {
     // The bare copy of a host-marked nonce supports old servers during rollback.
     // On this version only a signed prefixed cookie may authenticate that nonce.
     const candidates = presented.filter((v) => v === prefixed || !v.startsWith("host-"));
-    // All versions update the bare workspace selection, including when clearing it.
-    const selected = guard.read(req, workspaceName);
+    // Every version writes the bare workspace selection, including when clearing it, so the bare
+    // value is the one a rolling deployment keeps current and it decides. The prefixed copy this
+    // version also emits is the fallback, so a browser that holds only that one keeps its
+    // selection. Membership is re-checked against the identified user either way, so a planted
+    // selection can only name a workspace that user already belongs to.
+    const selected = guard.read(req, workspaceName) ?? guard.read(req, workspaceName, true);
     const workspaceHeader = req.headers.get(MOBILE_WORKSPACE_HEADER);
     const who = (s: Catalog, tx: StoreTransaction) =>
       bearer
@@ -895,15 +899,19 @@ export async function createHostedApp(options: HostedOptions = {}) {
             addedReviewer = w.id;
           return result;
         }
-        // Preview and approve both test a pairing code against the cell-wide pending-device list,
-        // so they share one guessing budget per caller and per address. Preview stays read-only.
-        const pairingAttempt = <T>(attempt: () => T): T => {
+        if (p[2] === "runners" && p[3] === "device" && p[4] === "preview" && p.length === 5) {
+          if (method !== "GET") fail(405, "Unsupported method");
+          return previewRunnerDevice(s, role, new URL(req.url).searchParams.get("userCode"));
+        }
+        if (p[2] === "runners" && p[3] === "device" && p[4] === "approve" && p.length === 5) {
+          if (method !== "POST") fail(405, "Unsupported method");
+          if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
           const ipKey = `ip/${clientIp(req, peer)}`;
           const userKey = `user/${u.id}`;
           if (approveFailures.blocked(ipKey) || approveFailures.blocked(userKey))
             fail(429, "Too many attempts");
           try {
-            return attempt();
+            return approveRunnerDevice(s, w, role, b, u.id, directory);
           } catch (err) {
             if (err instanceof HttpError && (err.status === 400 || err.status === 404)) {
               approveFailures.fail(ipKey);
@@ -911,20 +919,6 @@ export async function createHostedApp(options: HostedOptions = {}) {
             }
             throw err;
           }
-        };
-        if (p[2] === "runners" && p[3] === "device" && p[4] === "preview" && p.length === 5) {
-          if (method !== "GET") fail(405, "Unsupported method");
-          // Checked here as well as in the preview so an ineligible role is told so rather than
-          // being handed the shared budget's 429.
-          if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
-          return pairingAttempt(() =>
-            previewRunnerDevice(s, role, new URL(req.url).searchParams.get("userCode")),
-          );
-        }
-        if (p[2] === "runners" && p[3] === "device" && p[4] === "approve" && p.length === 5) {
-          if (method !== "POST") fail(405, "Unsupported method");
-          if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
-          return pairingAttempt(() => approveRunnerDevice(s, w, role, b, u.id, directory));
         }
         if (p[2] === "runners")
           return manageRunners(w, role, p.slice(3), method, b, origin, u.id, directory);

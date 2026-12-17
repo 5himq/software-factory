@@ -39,14 +39,14 @@ export async function identify(
   selected: string | undefined,
   directory?: HostedDirectory,
 ): Promise<Identity & { sessionKey?: string }> {
-  // A browser served by a mixed-version deployment can hold two live credentials: this version
-  // writes both cookie names, an older one writes only the bare name and cannot see the prefixed
-  // one. Taking the first presented credential would let a stale issuance outrank a newer sign-in
-  // that the older version is already using. Both versions agree when the newest live issuance
-  // wins, because this version writes every nonce it issues to the bare name as well.
-  let chosen:
-    | { user: User; sessionKey: string; record: SessionRecord; issuedAt: number }
-    | undefined;
+  // The caller's order decides, and it presents the `__Host-` credential first. Recency must not:
+  // only a host-marked cookie is beyond a sibling or parent host's reach, so letting a newer
+  // unmarked bare cookie outrank a live prefixed one would let a subdomain that can set a
+  // `Domain=` cookie fix the session of whoever it targets — the very thing the prefix prevents.
+  // A mixed-version deployment still resolves: this version mirrors each nonce it issues to the
+  // bare name, so an older server's sign-in or logout revokes the prefixed nonce too, and the
+  // first live credential is then the newer bare one.
+  let chosen: { user: User; sessionKey: string; record: SessionRecord } | undefined;
   for (const token of tokens) {
     const sessionKey = digest(token);
     const record: SessionRecord | null = JSON.parse(
@@ -58,12 +58,12 @@ export async function identify(
         : undefined;
     if (!record || !user || (directory && !directory.eligible(user.id, record.generation)))
       continue;
-    const issuedAt = record.createdAt ?? record.until - sessionLifetime;
-    // Strictly newer wins, so the caller's own order breaks a tie.
-    if (!chosen || issuedAt > chosen.issuedAt) chosen = { user, sessionKey, record, issuedAt };
+    chosen = { user, sessionKey, record };
+    break;
   }
   if (!chosen) return {};
-  const { user, sessionKey, record, issuedAt } = chosen;
+  const { user, sessionKey, record } = chosen;
+  const issuedAt = record.createdAt ?? record.until - sessionLifetime;
   const seen = Date.now();
   if (seen - (record.lastSeenAt ?? issuedAt) >= 60_000)
     await tx.put(
