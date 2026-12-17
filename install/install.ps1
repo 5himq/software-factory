@@ -3,7 +3,12 @@
 # Works on Windows PowerShell 5.1 and PowerShell 7+.
 #
 #   irm https://get.agentrail.co/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -EnrollUrl <url> -Token <token> -InstallService
+#   $env:FACTORY_ENROLL_URL = '<url>'; $env:FACTORY_ENROLL_TOKEN = (Get-Content enroll.token -Raw).Trim()
+#   & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -InstallService
+#
+# Prefer the FACTORY_ENROLL_* environment variables over -Token: a single-use enrollment token
+# passed on argv lands in PowerShell history and the process list. -Token still works for
+# non-interactive automation.
 #
 # Downloads factory-<version>-windows-<arch>.zip, verifies it against SHA256SUMS and against the
 # build provenance GitHub attests for the release, unpacks it to %LOCALAPPDATA%\Agentrail\current
@@ -158,8 +163,17 @@ function Install-AgentrailFactory {
 
   if ($EnrollUrl) {
     Say "enrolling this machine as a runner with $EnrollUrl"
-    & $factory runner enroll --url $EnrollUrl --token $Token
-    if ($LASTEXITCODE -ne 0) { throw "factory-install: factory runner enroll exited with $LASTEXITCODE" }
+    # Hand the token to the child in the environment, never on its argv, so it stays out of the
+    # process list for the duration of the enroll call. Cleared afterward so it is not inherited
+    # by the service install or left in this session.
+    $previousEnrollToken = $env:FACTORY_ENROLL_TOKEN
+    $env:FACTORY_ENROLL_TOKEN = $Token
+    try {
+      & $factory runner enroll --url $EnrollUrl
+      if ($LASTEXITCODE -ne 0) { throw "factory-install: factory runner enroll exited with $LASTEXITCODE" }
+    } finally {
+      $env:FACTORY_ENROLL_TOKEN = $previousEnrollToken
+    }
   }
   if ($InstallService) {
     Say 'installing the runner service'
