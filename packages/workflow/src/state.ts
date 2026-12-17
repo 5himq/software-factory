@@ -1319,6 +1319,11 @@ export function reduceRun(
     }
     case "approval.requested": {
       const p = e.payload;
+      // The first request names the approval. The server's read model
+      // (`server/src/projection.ts`) and the approvals reducer (`approvals/src/reduce.ts`) both
+      // keep it, and the decide guard reads this fold, so replacing it reopened a decided
+      // approval and the same approval could be decided again.
+      if (s.approvals[p.approvalId]) break;
       // A dismissal retires votes, but already-receipted guidance still needs an answer.
       const guidance = dismissedPredecessor(s, p.stage)?.guidance;
       s.approvals[p.approvalId] = {
