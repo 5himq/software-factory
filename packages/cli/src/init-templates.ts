@@ -356,6 +356,15 @@ export interface RunnerStarter {
   setup: string | undefined;
 }
 
+/**
+ * Copies every node_modules tree under `dir` (the root's and each workspace's) into the checkout
+ * at the same paths. It does nothing when `dir` is missing, and never overwrites a file the
+ * checkout already has (GNU tar's --skip-old-files: the runner images are Debian).
+ */
+export function copyNodeModules(dir: string): string {
+  return `if [ -d ${dir} ]; then (cd ${dir} && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files; fi`;
+}
+
 /** The starter Dockerfile for a stack (action/runner/ in the software-factory repository). */
 export function runnerStarter(stack: Stack): RunnerStarter {
   switch (stack.kind) {
@@ -365,15 +374,13 @@ export function runnerStarter(stack: Stack): RunnerStarter {
             file: "action/runner/Dockerfile",
             label: "Bun",
             deps: "/opt/factory-ci",
-            setup:
-              "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf -; fi",
+            setup: copyNodeModules("/opt/factory-ci"),
           }
         : {
             file: "action/runner/Dockerfile.node",
             label: "Node",
             deps: "/opt/deps",
-            setup:
-              "if [ -d /opt/deps/node_modules ]; then cp -R /opt/deps/node_modules ./node_modules; fi",
+            setup: copyNodeModules("/opt/deps"),
           };
     case "python":
       return {

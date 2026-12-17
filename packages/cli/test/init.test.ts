@@ -4,6 +4,7 @@
  * configuration the verify pipeline can run, and (without `--verify-only`) that the agent
  * workflow compiles with the engine's `compile`.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { DEFAULT_AGENT_FILES, loadAgent } from "@agentrail/agent-stage";
@@ -13,8 +14,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseArgs } from "../src/args.ts";
 import type { BaselineResult } from "../src/baseline.ts";
 import { BASELINE_EXIT } from "../src/baseline-args.ts";
+import { detectStack } from "../src/detect.ts";
 import { loadFactoryConfig } from "../src/gate-config.ts";
 import { factoryName, githubSlug } from "../src/init.ts";
+import { runnerStarter } from "../src/init-templates.ts";
 import { run, runAsync } from "../src/main.ts";
 import {
   BUN_NO_DEPS_REPO,
@@ -396,7 +399,9 @@ describe("factory init", () => {
     const URL =
       /https:\/\/raw\.githubusercontent\.com\/agentrail-co\/software-factory\/v\d+\.\d+\.\d+\/action\/runner\//;
     const NODE_SETUP =
-      '- "if [ -d /opt/deps/node_modules ]; then cp -R /opt/deps/node_modules ./node_modules; fi"';
+      '- "if [ -d /opt/deps ]; then (cd /opt/deps && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files; fi"';
+    const BUN_SETUP =
+      '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files; fi"';
     const cases: Array<{
       name: string;
       files: Files;
@@ -409,7 +414,7 @@ describe("factory init", () => {
         name: "bun",
         files: BUN_REPO,
         starter: "action/runner/Dockerfile",
-        setup: '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci',
+        setup: BUN_SETUP,
         says: ["`bun install --frozen-lockfile`; nothing to edit"],
       },
       {
@@ -422,7 +427,7 @@ describe("factory init", () => {
           "bun.lockb": "",
         },
         starter: "action/runner/Dockerfile",
-        setup: '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci',
+        setup: BUN_SETUP,
         says: [
           "copies only bun.lock, which this repository doesn't have: first run `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` and commit bun.lock",
         ],
@@ -435,7 +440,7 @@ describe("factory init", () => {
           "bun.lockb": "",
         },
         starter: "action/runner/Dockerfile",
-        setup: '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci',
+        setup: BUN_SETUP,
         says: [
           "copies only bun.lock, which this repository doesn't have: first run `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` and commit bun.lock",
         ],
@@ -446,7 +451,11 @@ describe("factory init", () => {
         files: NPM_REPO,
         starter: "action/runner/Dockerfile.node",
         setup: NODE_SETUP,
-        says: ["run `npm ci`", "a .dockerignore with .git and node_modules"],
+        says: [
+          "run `npm ci`; in a workspace repository, also copy each workspace's package.json, at the same paths",
+          "a .dockerignore with .git and node_modules",
+        ],
+        lacks: ["pnpm-workspace.yaml"],
       },
       {
         name: "pnpm",
@@ -459,7 +468,11 @@ describe("factory init", () => {
         },
         starter: "action/runner/Dockerfile.node",
         setup: NODE_SETUP,
-        says: ["`RUN npm install -g pnpm` first", "`pnpm install --frozen-lockfile`"],
+        says: [
+          "`RUN npm install -g pnpm` first",
+          "`pnpm install --frozen-lockfile`",
+          "also copy each workspace's package.json and pnpm-workspace.yaml, at the same paths",
+        ],
       },
       {
         name: "yarn",
@@ -604,7 +617,7 @@ describe("factory init", () => {
     expect(runner).toContain("devcontainer build --workspace-folder . --image-name");
     // The checkout has no node_modules, so a devcontainer image needs the setup step too.
     expect(runner).toContain(
-      '- "if [ -d /opt/deps/node_modules ]; then cp -R /opt/deps/node_modules ./node_modules; fi"',
+      '- "if [ -d /opt/deps ]; then (cd /opt/deps && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files; fi"',
     );
     expect(out.stdout).toContain("Warning: the verifier can't build a devcontainer.");
     expect(out.stdout).toContain(
@@ -623,7 +636,7 @@ describe("factory init", () => {
     const b = init(bun, "--verify-only");
     expect(b.code).toBe(0);
     expect(read(bun, ".factory/runners/default.yaml")).toContain(
-      '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci',
+      '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files; fi"',
     );
     expect(b.stdout).toContain("in the devcontainer's Dockerfile, into /opt/factory-ci");
 
@@ -732,6 +745,46 @@ spec: { kind: command, run: "{{ runner.verify_commands.test_python }}", timeout:
     expect(runner).not.toContain("(`pip install -e .`)");
     expect(out.stdout).toContain("Never `pip install -e .`");
     expect(out.stdout).not.toContain("with `pip install -e .`");
+  });
+
+  it("runs the generated setup line: copies every workspace's node_modules, overwrites nothing", () => {
+    // --skip-old-files is GNU tar's; the runner images are Debian. bsdtar (macOS) lacks it.
+    const tarVersion = execFileSync("tar", ["--version"], { encoding: "utf8" });
+    if (!tarVersion.includes("GNU tar")) return;
+    for (const [pm, files] of [
+      ["npm", NPM_REPO],
+      ["bun", BUN_REPO],
+    ] as const) {
+      const image = repoOf({
+        "node_modules/left-pad/index.js": "image root\n",
+        "packages/api/node_modules/zod/index.js": "image api\n",
+        "packages/web/node_modules/react/index.js": "image web\n",
+        "node_modules/.keep": "image keep\n",
+      });
+      const checkout = repoOf({
+        "package.json": "{}\n",
+        "packages/api/package.json": "{}\n",
+        // A committed file the image also has: the checkout's copy stays.
+        "node_modules/.keep": "committed\n",
+      });
+      const setup = runnerStarter(detectStack(repoOf(files).dir)).setup;
+      if (!setup) throw new Error(`${pm}: no setup line`);
+      const deps = pm === "bun" ? "/opt/factory-ci" : "/opt/deps";
+      expect(setup).toContain(`if [ -d ${deps} ]`);
+      execFileSync("/bin/sh", ["-c", setup.replaceAll(deps, image.dir)], { cwd: checkout.dir });
+      expect(read(checkout, "node_modules/left-pad/index.js"), pm).toBe("image root\n");
+      expect(read(checkout, "packages/api/node_modules/zod/index.js"), pm).toBe("image api\n");
+      expect(read(checkout, "packages/web/node_modules/react/index.js"), pm).toBe("image web\n");
+      expect(read(checkout, "node_modules/.keep"), pm).toBe("committed\n");
+      expect(read(checkout, "packages/api/package.json"), pm).toBe("{}\n");
+
+      // Without the image's folder it does nothing, and succeeds.
+      const bare = repoOf({ "package.json": "{}\n" });
+      execFileSync("/bin/sh", ["-c", setup.replaceAll(deps, join(image.dir, "missing"))], {
+        cwd: bare.dir,
+      });
+      expect(existsSync(join(bare.dir, "node_modules"))).toBe(false);
+    }
   });
 
   it("keeps `factory baseline --isolation local` passing after init: setup is a no-op without the image", async () => {

@@ -134,9 +134,10 @@ function starterEdit(stack: Stack): string {
       : stack.packageManager === "yarn"
         ? yarnTool(stack)
         : "";
+  const workspaces = `; in a workspace repository, also copy each workspace's package.json${stack.packageManager === "pnpm" ? " and pnpm-workspace.yaml" : ""}, at the same paths`;
   return note
-    ? `Uncomment its install lines${tool}: ${note}`
-    : `Uncomment its install lines so they copy package.json and your lockfile and run \`${install}\`${tool}`;
+    ? `Uncomment its install lines${tool}: ${note}${workspaces}`
+    : `Uncomment its install lines so they copy package.json and your lockfile and run \`${install}\`${tool}${workspaces}`;
 }
 
 /** For a stack with no starter Dockerfile: what to put in one. */
@@ -179,7 +180,7 @@ function imageStep(
             : ".git";
     step = `Build the runner image ${image.tag} from the ${starter.label} starter, ${starter.file} in the software-factory repository (it isn't in yours):${CMD}curl -fsSL -o .factory/runner.Dockerfile ${starterUrl(starter.file)}${TEXT}${starterEdit(stack)}. Add a .dockerignore with ${ignore}, then from the repository root:${CMD}${build}`;
     if (starter.setup)
-      step += `${TEXT}The runner's setup step copies the image's node_modules into each checkout when the image has them.`;
+      step += `${TEXT}The runner's setup step copies the image's node_modules trees (the root's and each workspace's) into each checkout when the image has them, without overwriting committed files.`;
   } else
     step = `Build the runner image ${image.tag}. ${writtenDockerfile(stack)} Then from the repository root:${CMD}${build}`;
   if (!image.placeholder)

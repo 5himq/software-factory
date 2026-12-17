@@ -34,8 +34,11 @@ it names the starter Dockerfile in this repository (`action/runner/Dockerfile.no
 `.python`, `.go`, `.rust`; Bun uses `action/runner/Dockerfile`), the `curl` command that fetches it at the
 CLI's release tag into `.factory/runner.Dockerfile`, what to edit in it, and the exact
 `docker build` command; JVM and Ruby get written steps, as there is no starter. Node
-runners get a `setup` step that copies the image's `node_modules` into each checkout, and
-does nothing when the image has none, so `factory baseline --isolation local` still works.
+runners get a `setup` step that copies every `node_modules` tree the image holds (the
+root's and each workspace's, from `/opt/deps`, or `/opt/factory-ci` for Bun) into each
+checkout without overwriting committed files, and does nothing when the image has none, so
+`factory baseline --isolation local` still works. In a workspace repository, the
+Dockerfile must also copy each workspace's `package.json` (and `pnpm-workspace.yaml`).
 A stack found beside the one used (a Python service in a Node repository) gets no gates;
 init says how to add them. A devcontainer can't be used until you build an image from it:
 init prints the `devcontainer build` command (which doesn't run `postCreateCommand`).
