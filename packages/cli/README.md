@@ -74,7 +74,8 @@ is not included. Gates that need a change (`fail_to_pass`, the diff checks), a f
 (`required_checks`) or a model (`llm_judge`) are listed with the reason and not run; when the
 workflow has `fail_to_pass`, it also says whether that gate supports the detected test runner.
 A gate that doesn't pass prints the end of its logs; `--evidence-dir` keeps every log by
-content hash. `--isolation local` runs the commands on this machine instead of the sandbox.
+content hash. `--isolation local` runs the commands on this machine instead of the sandbox. It
+isn't available on Windows: use Docker isolation there, or run inside WSL.
 Exit codes: 0 every command gate passed, 1 one already fails, 2 usage or `.factory/` problems,
 3 a gate couldn't run (Docker, the image, a timeout).
 
