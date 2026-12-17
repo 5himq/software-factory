@@ -138,7 +138,6 @@ describe("workflowModelGrant with an unpinned Gemini stage", () => {
 describe("keySwapForwarder with x-goog-api-key", () => {
   it("accepts the placeholder key on x-goog-api-key and rewrites it to the run token", async () => {
     const seen: { url: string; headers: Record<string, string> } = { url: "", headers: {} };
-    const upstreamUrl = "http://127.0.0.1:0";
     // Build a tiny proxy in place of the model proxy that records what reaches it.
     const { serveProxy } = await import("@agentrail/model-proxy");
     const upstream = await serveProxy(
@@ -175,7 +174,6 @@ describe("keySwapForwarder with x-goog-api-key", () => {
     } finally {
       await upstream.close();
     }
-    void upstreamUrl;
   });
 
   it("still refuses any value other than the placeholder on x-goog-api-key", async () => {
