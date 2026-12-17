@@ -51,7 +51,7 @@ async function syntheticRelease(target: Target, out: string): Promise<string> {
     join(stage, name, `bin/factory${exe}`),
     // Logs each invocation's argv; for `runner enroll` it also records the enrollment token it
     // received in the environment, so a test can prove the token travels by env and not on argv.
-    `#!/bin/sh\nif [ "$1" = --version ]; then echo ${VERSION}; else echo "$*" >> "$FACTORY_TEST_LOG"; [ "$1 $2" = "runner enroll" ] && echo "env FACTORY_ENROLL_TOKEN=\${FACTORY_ENROLL_TOKEN:-}" >> "$FACTORY_TEST_LOG"; fi\n`,
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo ${VERSION}; else echo "$*" >> "$FACTORY_TEST_LOG"; if [ "$1 $2" = "runner enroll" ]; then echo "env FACTORY_ENROLL_TOKEN=\${FACTORY_ENROLL_TOKEN:-}" >> "$FACTORY_TEST_LOG"; fi; fi\n`,
   );
   writeFileSync(join(stage, name, `bin/factory-net${exe}`), "#!/bin/sh\necho factory-net\n");
   writeFileSync(join(stage, name, "share/factory/web/index.html"), "<!doctype html>\n");

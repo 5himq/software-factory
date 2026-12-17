@@ -64,8 +64,14 @@ The token is read from a file into the environment before the installer runs, so
 ```powershell
 $env:FACTORY_ENROLL_URL = 'https://factory.example.com'
 $env:FACTORY_ENROLL_TOKEN = (Get-Content enroll.token -Raw).Trim()
-& ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -InstallService
+try {
+  & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -InstallService
+} finally {
+  Remove-Item Env:\FACTORY_ENROLL_TOKEN -ErrorAction SilentlyContinue
+}
 ```
+
+The `finally` clears the token from the session even if the download or install fails before enrollment, so a later process started from the same session can't inherit a still-usable token. (The POSIX example above already scopes the token to the installer process, so it never enters the calling shell.)
 
 Enrollment tokens are single use and short lived, but argv is visible in shell history and in `/proc/<pid>/cmdline` while the installer runs. Prefer `FACTORY_ENROLL_TOKEN` (kept in a file the shell reads, not pasted inline); `-Token <value>` and `--enroll <url> <token>` remain available for scripted non-interactive installs.
 
