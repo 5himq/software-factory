@@ -108,7 +108,9 @@ function starterEdit(stack: Stack): string {
   const note = missingInstallNote(stack);
   const install = stack.commands.install;
   if (stack.kind === "go")
-    return "Uncomment its two lines that copy go.mod and go.sum and run `go mod download`";
+    return stack.lockfile === "go.sum"
+      ? "Uncomment its two lines that copy go.mod and go.sum and run `go mod download`"
+      : "Uncomment its two lines, copying only go.mod (`COPY go.mod ./`: there is no go.sum), and run `go mod download`";
   if (stack.kind === "python") {
     const tool =
       stack.packageManager && stack.packageManager !== "pip"
@@ -119,7 +121,9 @@ function starterEdit(stack: Stack): string {
   if (stack.packageManager === "bun")
     return note
       ? `It installs every package.json and bun.lock with \`bun install --frozen-lockfile\`, so it needs the lockfile: ${note}`
-      : "It installs every package.json and bun.lock with `bun install --frozen-lockfile`; nothing to edit";
+      : stack.lockfile === "bun.lockb"
+        ? "It installs every package.json and bun.lock with `bun install --frozen-lockfile`, and copies only bun.lock, which this repository doesn't have: first run `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` and commit bun.lock"
+        : "It installs every package.json and bun.lock with `bun install --frozen-lockfile`; nothing to edit";
   const tool =
     stack.packageManager === "pnpm"
       ? " (the starter has npm only: add `RUN npm install -g pnpm` first)"
@@ -193,13 +197,19 @@ const OTHER_TEST: Record<StackKind, string> = {
 function otherStackStep(stack: Stack, kind: StackKind, verifyOnly: boolean): string {
   const name = `tests_${kind}`;
   const command = `test_${kind}`;
+  // The runner has a verify_commands map only when init found a command to put in it.
+  const { build, test, lint, typecheck } = stack.commands;
+  const commandLine =
+    build || test || lint || typecheck
+      ? `add \`${command}: "${OTHER_TEST[kind]}"\` (or the command you use) under verify_commands in .factory/runners/default.yaml`
+      : `add \`verify_commands: { ${command}: "${OTHER_TEST[kind]}" }\` (or the command you use) under spec in .factory/runners/default.yaml`;
   const gate = stack.commands.test
     ? `copy .factory/gates/tests.yaml to .factory/gates/${name}.yaml, and in the copy set \`metadata: { name: ${name} }\` and \`run: "{{ runner.verify_commands.${command} }}"\` (validate fails if the name stays \`tests\`)`
-    : `create .factory/gates/${name}.yaml: \`kind: Gate\`, \`metadata: { name: ${name} }\` and \`spec: { kind: command, run: "{{ runner.verify_commands.${command} }}", timeout: 30m, enforcement: hard_mandatory }\``;
+    : `create .factory/gates/${name}.yaml: \`apiVersion: factory/v1beta1\`, \`kind: Gate\`, \`metadata: { name: ${name} }\` and \`spec: { kind: command, run: "{{ runner.verify_commands.${command} }}", timeout: 30m, enforcement: hard_mandatory }\``;
   const workflows = verifyOnly
     ? ".factory/workflows/verify.pull-request.yaml"
     : ".factory/workflows/verify.pull-request.yaml and the implement stage in .factory/workflows/dev.issue-to-pr.yaml";
-  return `Also found ${kind}, not used: init wrote gates only for ${stack.kind}. To gate ${kind} too:${CMD}- add \`${command}: "${OTHER_TEST[kind]}"\` (or the command you use) under verify_commands in .factory/runners/default.yaml;${CMD}- ${gate};${CMD}- add ${name} to the gate list in ${workflows};${CMD}- install ${kind}'s toolchain and dependencies in the runner image.`;
+  return `Also found ${kind}, not used: init wrote gates only for ${stack.kind}. To gate ${kind} too:${CMD}- ${commandLine};${CMD}- ${gate};${CMD}- add ${name} to the gate list in ${workflows};${CMD}- install ${kind}'s toolchain and dependencies in the runner image.`;
 }
 
 function nextSteps(

@@ -383,6 +383,35 @@ describe("factory init", () => {
         says: ["`bun install --frozen-lockfile`; nothing to edit"],
       },
       {
+        name: "bun with only bun.lockb, declared",
+        files: {
+          "package.json": JSON.stringify({
+            packageManager: "bun@1.4.5",
+            scripts: { test: "bun test" },
+          }),
+          "bun.lockb": "",
+        },
+        starter: "action/runner/Dockerfile",
+        setup: '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci',
+        says: [
+          "copies only bun.lock, which this repository doesn't have: first run `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` and commit bun.lock",
+        ],
+        lacks: ["nothing to edit"],
+      },
+      {
+        name: "bun with only bun.lockb, not declared",
+        files: {
+          "package.json": JSON.stringify({ scripts: { test: "bun test" } }),
+          "bun.lockb": "",
+        },
+        starter: "action/runner/Dockerfile",
+        setup: '- "if [ -d /opt/factory-ci ]; then (cd /opt/factory-ci',
+        says: [
+          "copies only bun.lock, which this repository doesn't have: first run `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` and commit bun.lock",
+        ],
+        lacks: ["nothing to edit"],
+      },
+      {
         name: "npm",
         files: NPM_REPO,
         starter: "action/runner/Dockerfile.node",
@@ -465,10 +494,21 @@ describe("factory init", () => {
         says: ["`pip install -r requirements.txt`", "(it is python:3.13-slim now"],
       },
       {
-        name: "go",
+        name: "go without go.sum",
         files: GO_REPO,
         starter: "action/runner/Dockerfile.go",
-        says: ["copy go.mod and go.sum and run `go mod download`", "a .dockerignore with .git,"],
+        says: [
+          "copying only go.mod (`COPY go.mod ./`: there is no go.sum), and run `go mod download`",
+          "a .dockerignore with .git,",
+        ],
+        lacks: ["copy go.mod and go.sum"],
+      },
+      {
+        name: "go with go.sum",
+        files: { ...GO_REPO, "go.sum": "" },
+        starter: "action/runner/Dockerfile.go",
+        says: ["copy go.mod and go.sum and run `go mod download`"],
+        lacks: ["there is no go.sum"],
       },
       {
         name: "maven",
@@ -580,6 +620,49 @@ describe("factory init", () => {
         repo,
         ".factory/workflows/verify.pull-request.yaml",
       ).replace("        - tests\n", "        - tests\n        - tests_python\n"),
+    });
+    const checked = await runAsync(["validate", "--json"], { cwd: repo.dir });
+    const report = JSON.parse(checked.stdout);
+    expect(report.problems).toEqual([]);
+    expect(report.ok).toBe(true);
+    const loaded = loadFactoryConfig(join(repo.dir, ".factory"));
+    if (!loaded.ok || !loaded.config) throw new Error("the configuration did not load");
+    const plan = await resolveVerifyPlan(loaded.config, "verify.pull-request");
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.plan.gates.map((g) => g.name)).toContain("tests_python");
+  });
+
+  it("says how to create a second stack's gate when the first has no test script, and following it validates", async () => {
+    const repo = repoOf({
+      "package.json": JSON.stringify({ name: "web" }),
+      "requirements.txt": "pytest==8.3.3\n",
+    });
+    const out = init(repo, "--verify-only");
+    expect(out.code).toBe(0);
+    expect(out.stdout).toContain(
+      'add `verify_commands: { test_python: "python -m pytest" }` (or the command you use) under spec in .factory/runners/default.yaml',
+    );
+    expect(out.stdout).toContain(
+      'create .factory/gates/tests_python.yaml: `apiVersion: factory/v1beta1`, `kind: Gate`, `metadata: { name: tests_python }` and `spec: { kind: command, run: "{{ runner.verify_commands.test_python }}", timeout: 30m, enforcement: hard_mandatory }`',
+    );
+
+    // Follow the printed steps.
+    const runner = read(repo, ".factory/runners/default.yaml");
+    expect(runner).not.toMatch(/^ {2}verify_commands:/m);
+    repo.write({
+      ".factory/runners/default.yaml": runner.replace(
+        "  lifetime:",
+        '  verify_commands: { test_python: "python -m pytest" }\n  lifetime:',
+      ),
+      ".factory/gates/tests_python.yaml": `apiVersion: factory/v1beta1
+kind: Gate
+metadata: { name: tests_python }
+spec: { kind: command, run: "{{ runner.verify_commands.test_python }}", timeout: 30m, enforcement: hard_mandatory }
+`,
+      ".factory/workflows/verify.pull-request.yaml": read(
+        repo,
+        ".factory/workflows/verify.pull-request.yaml",
+      ).replace("        - secret_scan\n", "        - secret_scan\n        - tests_python\n"),
     });
     const checked = await runAsync(["validate", "--json"], { cwd: repo.dir });
     const report = JSON.parse(checked.stdout);

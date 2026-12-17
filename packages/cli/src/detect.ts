@@ -37,6 +37,8 @@ export interface Stack {
   evidence: string[];
   /** Other stacks found at the top of the repository, which were not used. */
   alsoFound: StackKind[];
+  /** The lockfile found at the top: bun.lock, bun.lockb, package-lock.json, go.sum and so on. */
+  lockfile?: string;
 }
 
 const isFile = (path: string) => {
@@ -126,6 +128,14 @@ function detectNode(dir: string, evidence: string[]): Omit<Stack, "devcontainer"
   const build = script(["build"]);
   if (build) commands.build = run(build);
 
+  const lockfile = [
+    "bun.lock",
+    "bun.lockb",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+  ].find((file) => existsSync(join(dir, file)));
   const hasBunLockfile = existsSync(join(dir, "bun.lock")) || existsSync(join(dir, "bun.lockb"));
   const hasPnpmLockfile = existsSync(join(dir, "pnpm-lock.yaml"));
   const hasYarnLockfile = existsSync(join(dir, "yarn.lock"));
@@ -159,7 +169,14 @@ function detectNode(dir: string, evidence: string[]): Omit<Stack, "devcontainer"
     "vitest" in deps ||
     "jest" in deps ||
     pm === "bun";
-  return { kind: "node", packageManager: pm, commands, failToPass, evidence };
+  return {
+    kind: "node",
+    packageManager: pm,
+    commands,
+    failToPass,
+    evidence,
+    ...(lockfile && { lockfile }),
+  };
 }
 
 function detectPython(dir: string, evidence: string[]): Omit<Stack, "devcontainer" | "alsoFound"> {
@@ -249,6 +266,7 @@ function detectGo(dir: string, evidence: string[]): Omit<Stack, "devcontainer" |
     },
     failToPass: true,
     evidence,
+    ...(existsSync(join(dir, "go.sum")) && { lockfile: "go.sum" }),
   };
 }
 
