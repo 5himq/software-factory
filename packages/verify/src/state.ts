@@ -70,7 +70,7 @@ const sameStage = (a: StageInstance | undefined, b: StageInstance) =>
   a !== undefined && a.id === b.id && a.attempt === b.attempt;
 
 /**
- * A pass id: `<runId>.p<attempt>.<key>-<nonce>`. The key (12 hex) names what the pass ran on,
+ * A pass id: `<runId>.p<attempt>.<key>-<nonce>`. The key (32 hex, 128 bits) names what the pass ran on,
  * the workflow plan and the change's mutable inputs (GATE-01), so a later verification can tell
  * whether the pass still answers for the change. The nonce keeps two processes that verify the
  * same PR at once from sharing a pass id (VER-07).
@@ -79,9 +79,16 @@ export function passIdFor(runId: string, attempt: number, key: string, nonce: st
   return `${runId}.p${attempt}.${key}-${nonce}`;
 }
 
-const PASS_ID = /^r_[A-Za-z0-9]+\.p[0-9]+\.([a-f0-9]{12})-[a-z0-9]+$/;
+/** Hex digits of the pass key. Ids written before 128-bit keys carry 12 (48 bits). */
+export const PASS_KEY_HEX = 32;
 
-/** The key a pass id carries, or undefined (ids from before keys, `<runId>.p<n>`). */
+const PASS_ID = /^r_[A-Za-z0-9]+\.p[0-9]+\.([a-f0-9]{32}|[a-f0-9]{12})-[a-z0-9]+$/;
+
+/**
+ * The key a pass id carries, or undefined (ids from before keys, `<runId>.p<n>`). A 12-hex key
+ * from before 128-bit keys is returned as written, so it never equals a current key and a pass
+ * it names is verified again instead of reused.
+ */
 export function passKeyOf(passId: string): string | undefined {
   return PASS_ID.exec(passId)?.[1];
 }
