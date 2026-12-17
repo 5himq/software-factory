@@ -62,7 +62,10 @@ export function security() {
     throw Error("Invalid public origin");
   const sign = (name: string, value: string) =>
     createHmac("sha256", secret).update(`${name}=${value}`).digest("base64url");
+  const secureCookie = (origin: string) =>
+    origin.startsWith("https:") || e.NODE_ENV === "production";
   return {
+    secureCookie,
     origin(req: Request, externalCallback = false) {
       const url = new URL(req.url),
         host = req.headers.get("host") ?? url.host;
@@ -95,6 +98,7 @@ export function security() {
         if (!cookie) continue;
         const [value, sig, ...extra] = cookie.split(".");
         if (!value || !sig || extra.length) continue;
+        if (name === sessionName && read === name && value.startsWith("host-")) continue;
         const expected = Buffer.from(sign(name, value)),
           received = Buffer.from(sig);
         if (expected.length === received.length && timingSafeEqual(expected, received)) {
@@ -109,13 +113,12 @@ export function security() {
       return new URL(req.url).protocol === "https:";
     },
     cookie(name: string, value: string, origin: string): string[] {
-      const secure = origin.startsWith("https:") || e.NODE_ENV === "production";
+      const secure = secureCookie(origin);
       const emit = secure ? `${cookiePrefix}${name}` : name;
       const body = `=${value ? `${value}.${sign(name, value)}` : ""}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 604800 : 0}${secure ? "; Secure" : ""}`;
-      // Logout must clear whichever form the browser is still holding, so both are emitted
-      // when the value is empty. Writing a value only emits the active form: the reader prefers
-      // it, and the other one would be rewritten by the next legitimate read anyway.
-      if (value) return [`${emit}${body}`];
+      // Old servers must be able to revoke the same nonce during a rolling deployment.
+      // New readers only accept a host-marked session nonce from the prefixed cookie.
+      if (value) return secure ? [`${emit}${body}`, `${name}${body}`] : [`${name}${body}`];
       const legacy = `=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure ? "; Secure" : ""}`;
       return secure
         ? [`${cookiePrefix}${name}${legacy}`, `${name}${legacy}`]

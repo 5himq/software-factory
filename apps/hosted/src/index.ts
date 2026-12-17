@@ -347,7 +347,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
   async function route(req: Request, path: string, peer?: TransportPeer) {
     const authHeader = req.headers.get("authorization");
     const exchange = credentialExchange(req.method, path);
-    const hostedCookie = /(?:^|[;,])\s*sf_hosted_[^=;,\s]*\s*=/.test(
+    const hostedCookie = /(?:^|[;,])\s*(?:__Host-)?sf_hosted_[^=;,\s]*\s*=/.test(
       req.headers.get("cookie") ?? "",
     );
     const widget = authHeader?.slice(7).startsWith(widgetPrefix);
@@ -819,6 +819,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
           loginThrottle,
           clientIp(req, peer),
           req.headers.get("user-agent") ?? undefined,
+          guard.secureCookie(origin),
         );
       const u = whoAmI.user;
       if (!u) fail(401, "Sign in first");

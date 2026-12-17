@@ -22,7 +22,7 @@ import {
   sessionName,
   workspaceName,
 } from "./security.ts";
-import { forgetSession, recordSession } from "./sessions.ts";
+import { cleanUserAgent, makeSessionRoom, sessionLifetime } from "./sessions.ts";
 import { digest } from "./storage.ts";
 export type Identity = { user?: User; activeId?: string };
 export type Session = (state: Catalog, identity: Identity) => unknown;
@@ -41,6 +41,13 @@ export async function identify(
       ? state.users.find((u) => u.id === record.userId)
       : undefined;
   if (!user || (directory && !directory.eligible(user.id, record.generation))) return {};
+  const seen = Date.now();
+  if (seen - (record.lastSeenAt ?? record.until - sessionLifetime) >= 60_000)
+    await tx.put(
+      "checkpoint",
+      `session/${digest(token)}`,
+      JSON.stringify({ ...record, lastSeenAt: seen }),
+    );
   return {
     user,
     ...(selected &&
@@ -61,16 +68,10 @@ export async function auth(
   throttle?: MobileLoginThrottle,
   ip?: string,
   userAgent?: string,
+  secureSession = false,
 ) {
   if (route === "logout") {
-    if (token) {
-      // Read the record before overwriting it, so we know which user's index entry to prune.
-      const record = JSON.parse(
-        (await tx.get("checkpoint", `session/${digest(token)}`)) ?? "null",
-      ) as { userId?: string } | null;
-      await tx.put("checkpoint", `session/${digest(token)}`, "null");
-      if (record?.userId) await forgetSession(tx, record.userId, token);
-    }
+    if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
     cookie(sessionName, "");
     cookie(workspaceName, "");
     return Response.json({ ok: true });
@@ -105,13 +106,12 @@ export async function auth(
   // Rotate the session: a login/register burns the presented session record
   // instead of leaving a possibly fixed or stolen token valid alongside the
   // fresh one (same revocation as logout).
-  if (token) {
-    await tx.put("checkpoint", `session/${digest(token)}`, "null");
-    await forgetSession(tx, user.id, token);
-  }
-  const nonce = id(),
+  if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
+  const nonce = secureSession ? `host-${id()}` : id(),
     active = state.workspaces.find((w) => w.members.some((m) => m.userId === user.id)),
-    until = Date.now() + 604800000;
+    createdAt = Date.now(),
+    until = createdAt + sessionLifetime;
+  await makeSessionRoom(tx, user.id, createdAt);
   await tx.put(
     "checkpoint",
     `session/${digest(nonce)}`,
@@ -119,9 +119,12 @@ export async function auth(
       userId: user.id,
       generation: directory?.capture(user.id),
       until,
+      createdAt,
+      lastSeenAt: createdAt,
+      ip,
+      userAgent: cleanUserAgent(userAgent),
     }),
   );
-  await recordSession(tx, user.id, nonce, until, { now: Date.now(), ip, userAgent });
   cookie(sessionName, nonce);
   cookie(workspaceName, active?.id ?? "");
   return Response.json(

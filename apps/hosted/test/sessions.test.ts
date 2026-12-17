@@ -8,6 +8,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as guardModule from "../src/security.ts";
+import { sessionLifetime } from "../src/sessions.ts";
+import { digest, openStorage } from "../src/storage.ts";
 import { type Fixture, fixture } from "./fixture.ts";
 
 let f: Fixture;
@@ -42,8 +44,12 @@ describe("__Host- cookie prefix on the emitter and reader", () => {
 
   it("writes an __Host- prefixed cookie over https with Secure, Path=/ and no Domain", () => {
     const guard = makeGuard();
-    const cookies = guard.cookie("sf_hosted_session", "abc123", "https://hosted.test.invalid");
-    expect(cookies).toHaveLength(1);
+    const cookies = guard.cookie("sf_hosted_session", "host-abc123", "https://hosted.test.invalid");
+    expect(cookies).toHaveLength(2);
+    const rollbackCookie = cookies[1]!.split(";")[0]!;
+    expect(rollbackCookie.startsWith("sf_hosted_session=host-abc123.")).toBe(true);
+    const req = new Request("https://hosted.test.invalid", { headers: { cookie: rollbackCookie } });
+    expect(guard.read(req, "sf_hosted_session")).toBeUndefined();
     const line = cookies[0] as string;
     expect(line.startsWith("__Host-sf_hosted_session=")).toBe(true);
     expect(line).toMatch(/; Secure/);
@@ -108,6 +114,7 @@ describe("__Host- cookie prefix on the emitter and reader", () => {
 
 describe("web session list and revoke", () => {
   beforeEach(async () => {
+    setEnv("HOSTED_SESSION_SECRET", "test-token-session-fixture");
     f = await fixture();
   });
 
@@ -122,6 +129,85 @@ describe("web session list and revoke", () => {
     expect(only?.current).toBe(true);
     expect(only?.id).toMatch(/^[a-f0-9]{32}$/);
     expect(only?.createdAt).toBeGreaterThan(0);
+  });
+
+  it("lists legacy records, updates activity and invalidates the oldest token at capacity", async () => {
+    const first = f.client();
+    const { user } = await first.json<{ user: { id: string } }>(
+      "POST",
+      "/api/hosted/auth/register",
+      { name: "Owner", email: "owner@example.test", password: "test-password" },
+      201,
+    );
+    const signed = first.jar.get("sf_hosted_session");
+    if (!signed) throw Error("Missing session cookie");
+    const firstKey = digest(signed.slice(0, signed.indexOf(".")));
+    const createdAt = Date.now() - 600_000;
+    await f.stop();
+    const storage = await openStorage(f.dir);
+    try {
+      await storage.catalog.transaction(async (tx) => {
+        for (let i = 0; i < 32; i++) {
+          const key = i === 0 ? firstKey : digest(`test-token-legacy-${i}`);
+          await tx.put(
+            "checkpoint",
+            `session/${key}`,
+            JSON.stringify({
+              userId: user.id,
+              until: createdAt + i + sessionLifetime,
+            }),
+          );
+        }
+      });
+    } finally {
+      await storage.catalog.close();
+      await storage.close();
+    }
+    const restarted = await fixture({ dataDir: f.dir });
+    try {
+      const legacyClient = restarted.client();
+      legacyClient.jar.set("sf_hosted_session", signed);
+      type Listing = {
+        sessions: { id: string; createdAt: number; lastSeenAt: number; current: boolean }[];
+      };
+      const before = await legacyClient.json<Listing>("GET", "/api/hosted/sessions");
+      expect(before.sessions).toHaveLength(32);
+      const current = before.sessions.find((entry) => entry.current);
+      expect(current?.createdAt).toBe(createdAt);
+      expect(current?.lastSeenAt).toBeGreaterThan(createdAt);
+      const second = restarted.client();
+      await second.json("POST", "/api/hosted/auth/login", {
+        email: "owner@example.test",
+        password: "test-password",
+      });
+      expect((await legacyClient.request("GET", "/api/hosted/sessions")).status).toBe(401);
+      const after = await second.json<Listing>("GET", "/api/hosted/sessions");
+      expect(after.sessions).toHaveLength(32);
+      const legacy = after.sessions.find((entry) => !entry.current)!;
+      expect((await second.request("DELETE", `/api/hosted/sessions/${legacy.id}`)).status).toBe(
+        204,
+      );
+      expect((await second.json<Listing>("GET", "/api/hosted/sessions")).sessions).toHaveLength(31);
+    } finally {
+      await restarted.close();
+    }
+  });
+
+  it("removes the previous account's session when switching users", async () => {
+    const first = f.client();
+    await first.register();
+    const otherDevice = f.client();
+    await otherDevice.json("POST", "/api/hosted/auth/login", {
+      email: "owner@example.test",
+      password: "test-password",
+    });
+    await first.register("other@example.test");
+    const list = await otherDevice.json<{ sessions: { current: boolean }[] }>(
+      "GET",
+      "/api/hosted/sessions",
+    );
+    expect(list.sessions).toHaveLength(1);
+    expect(list.sessions[0]?.current).toBe(true);
   });
 
   it("revoking another session invalidates its token, keeping the caller's own alive", async () => {
