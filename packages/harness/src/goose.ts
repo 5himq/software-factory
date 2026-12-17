@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { HarnessCapabilities } from "./capabilities.ts";
 import { MODEL_PROXY_PLACEHOLDER_KEY, type SessionSpec } from "./driver.ts";
 import { createGooseMapper } from "./mappers/goose.ts";
@@ -172,6 +173,8 @@ export function gooseProtocol(): ExecProtocol {
         ...(prior ? { prior } : {}),
       });
     },
+    // `--resume` restores the extensions saved in the session and ignores EXTENSIONS.
+    resumeKey: (spec) => createHash("sha256").update(extensions(spec)).digest("hex"),
     stateFiles: () => [],
   };
 }

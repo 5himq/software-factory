@@ -49,7 +49,7 @@ Warning: direct use skips the factory's plugin check, and plugin hooks run outsi
 
 ## Tool permissions
 
-The policy becomes goose's own per-extension tool list, so a tool that isn't allowed is never offered to the model.
+The policy becomes goose's own per-extension tool list, so a tool that isn't allowed is never offered to the model. The exception is goose's own `load_skill`, which it offers under every policy.
 
 | Rule | goose tools |
 | --- | --- |
@@ -67,5 +67,5 @@ Enforcement is per tool. A rule with an argument, such as `Write(./docs/**)`, is
 - **Read-only stages:** goose reads text files through `shell`. Without `Bash`, it can list files but not read them, so use goose for `workspace_write` stages. A stage that must write an output file is refused unless goose has `Write` or `Bash` without a pattern.
 - **Plugins:** goose runs plugins from `.agents/plugins/` in the checkout, its config root and `HOME`, including their hooks and MCP servers, outside the tool policy. The factory refuses to start a goose turn while any of those directories exists; direct driver use doesn't get that check (see the warning above).
 - **Cost limit:** goose has no cost flag, so a stage's cost limit is checked between turns, not during one. The model proxy's run limits still apply to every request.
-- **Skills:** the factory writes profile skills to `~/.agents/skills`, where goose looks for them. Whether goose offers them to the model in this mode is not confirmed.
-- **Resume:** follow-up turns continue the session. A new attempt in another sandbox starts a fresh one, because goose keeps sessions in a local SQLite database.
+- **Skills:** the factory writes profile skills to `~/.agents/skills`, where goose looks for them. goose offers its `load_skill` tool in this mode; loading a profile skill with it is not confirmed.
+- **Resume:** follow-up turns continue the session. A new attempt in another sandbox starts a fresh one, because goose keeps sessions in a local SQLite database. A resumed goose session keeps the tools it started with, so `driver.resume` returns `resume_mismatch` when the tool policy or MCP servers have changed; start a new session instead.

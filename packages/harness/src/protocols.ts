@@ -49,6 +49,8 @@ export interface ExecProtocol {
     spec: SessionSpec,
     prior?: { usage: Usage; cost: Cost; sessionId?: string | undefined },
   ): ProtocolMapper;
+  /** Settings the native session keeps on resume. A bundle resumes only under the same value. */
+  resumeKey?(spec: SessionSpec): string;
   /** Files holding the native session, relative to the config dir. */
   stateFiles(sessionId: string, spec: SessionSpec): readonly string[];
 }

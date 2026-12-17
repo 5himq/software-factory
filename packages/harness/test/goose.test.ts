@@ -549,6 +549,49 @@ describe("goose through the exec driver", () => {
   });
 });
 
+describe("goose resume keeps the session's tools", () => {
+  // goose --resume restores the extensions saved in the session, whatever EXTENSIONS says now.
+  const driver = createExecDriver({
+    protocol: gooseProtocol(),
+    runner: {
+      spawn: async () => ({
+        ok: true,
+        process: {
+          stdout: (async function* () {
+            yield new TextEncoder().encode(`${complete()}\n`);
+          })(),
+          stderr: (async function* () {})(),
+          exit: Promise.resolve({ code: 0, signal: null }),
+          kill() {},
+        },
+      }),
+    },
+  });
+  const shell = spec({ permissions: pol("allowlist", ["Bash", "Read"]) });
+  const tree = spec({ permissions: pol("allowlist", ["Read"]) });
+  const withMcp = { ...tree.permissions, allowTools: ["Read", "mcp__gh__*"] };
+  const env = { EXTENSIONS: JSON.stringify({ gh: { type: "streamable_http", uri: "http://g" } }) };
+  it.each([
+    ["shell dropped", shell, tree, false],
+    ["shell added", tree, shell, false],
+    ["MCP server dropped", spec({ permissions: withMcp, env }), spec({ ...tree, env }), false],
+    ["same tools", shell, shell, true],
+  ])("%s", async (_, before, after, resumes) => {
+    const started = await driver.start(before);
+    if (!started.ok) throw new Error(started.error.message);
+    const turn = started.value.sendTurn({ prompt: "go" });
+    if (!turn.ok) throw new Error(turn.error.message);
+    await turn.value.result;
+    const bundle = started.value.exportSession();
+    if (!bundle.ok) throw new Error(bundle.error.message);
+    const resumed = await driver.resume(bundle.value, after);
+    expect(resumed.ok).toBe(resumes);
+    if (!resumed.ok) expect(resumed.error.code).toBe("resume_mismatch");
+    const { resumeKey: _key, ...old } = bundle.value;
+    expect((await driver.resume(old, before)).ok).toBe(false);
+  });
+});
+
 describe("goose mapper never throws", () => {
   const keys = [
     "type",

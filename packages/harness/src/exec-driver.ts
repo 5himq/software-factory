@@ -134,6 +134,13 @@ export function createExecDriver(options: ExecDriverOptions): HarnessDriver {
         return err(harnessError("resume_mismatch", "bundle has no session id"));
       const invalid = validate(spec);
       if (invalid) return err(invalid);
+      if (protocol.resumeKey && bundle.resumeKey !== protocol.resumeKey(spec))
+        return err(
+          harnessError(
+            "resume_mismatch",
+            `${protocol.harness} keeps the tools a session started with; start a new session to change them`,
+          ),
+        );
       return ok(
         createExecSession(options, spec, {
           sessionId: bundle.sessionId,
@@ -456,6 +463,7 @@ function createExecSession(
         runId: spec.runId,
         stageId: spec.stageId,
         sessionId,
+        ...(protocol.resumeKey ? { resumeKey: protocol.resumeKey(spec) } : {}),
         turns: completedTurns,
         cwd: spec.cwd,
         stateFiles: protocol.stateFiles(sessionId, spec),
