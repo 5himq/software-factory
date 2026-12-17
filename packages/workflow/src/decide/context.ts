@@ -166,6 +166,7 @@ export function runScope(
   return scopeOf({
     workItem: view.workItem,
     params: { ...(config.definition.spec.params ?? {}), ...view.params },
+    ...(config.paramShape === undefined ? {} : { paramShape: config.paramShape }),
     ...(view.risk ? { risk: view.risk.tier } : {}),
     run: { id: view.runId, status: view.status, ...(view.reason ? { reason: view.reason } : {}) },
     change: change ?? changeStatsOf(view, deps),

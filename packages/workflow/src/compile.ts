@@ -32,6 +32,7 @@
  * `spec.profiles` names the profiles its stages may be given; a stage or agent naming another
  * doesn't compile.
  */
+import { type CelShape, fromValue } from "@agentrail/cel";
 import {
   type AgentStage,
   type ApprovalPolicySpec,
@@ -78,10 +79,20 @@ import { globsMayOverlap } from "./partition-overlap.ts";
 import { type ParamTypes, paramProblem, paramTypes, TASKS_TYPE, taskSource } from "./spawn.ts";
 import { compileSpawnInputs, type SpawnInput, scopedSpawnStage } from "./spawn-inputs.ts";
 import { builtinTemplates } from "./templates.ts";
+import { integersAsBigint } from "./typed-yaml.ts";
 import { waitScope } from "./wait.ts";
 
 /** One parsed YAML document of a `.factory/` directory. */
-export type FactoryDocument = { file: string; data: unknown };
+export type FactoryDocument = {
+  file: string;
+  data: unknown;
+  /**
+   * The same document with integers written as integers as `bigint` (`typedYaml`), when the
+   * reader has it. A workflow's `params` take their CEL types from it (`3` an `int`, `3.0` a
+   * `double`), as `factory validate` types them. Without it, every number is a `double`.
+   */
+  typed?: unknown;
+};
 
 export type CompileError = {
   file: string;
@@ -145,6 +156,13 @@ export type RunConfig = {
    * params are checked whole before any child is created. Absent without a spawn stage.
    */
   spawns?: Record<string, { workflow: string; params: ParamTypes; inputs?: SpawnInput[] }>;
+  /**
+   * The CEL type of `params` as the workflow's YAML writes the defaults (`3` an `int`, `3.0` a
+   * `double`), which JSON can't tell apart. A run types its params with it, as `factory validate`
+   * did. Absent when the values alone give the same types (no integer defaults), and in
+   * configurations compiled before it existed: their params are typed from their values.
+   */
+  paramShape?: CelShape;
 };
 
 export type CompiledWorkflow = RunConfig & { configDigest: string };
@@ -283,7 +301,8 @@ export async function compileFactory(
     BenchmarkSuite: "BenchmarkSuite",
     Factory: "Factory",
   } as const;
-  for (const { file, data } of documents) {
+  for (const document of documents) {
+    const { file, data } = document;
     const kind = kindOf(data);
     if (kind === undefined || !(kind in schemaKinds)) {
       err(file, ["kind"], "unknown-kind", `unknown document kind ${JSON.stringify(kind)}`);
@@ -297,7 +316,14 @@ export async function compileFactory(
     }
     const name = nameOf(data) as string;
     const spec = (data as { spec: unknown }).spec;
-    if (kind === "WorkflowTemplate") workflows.push({ file, name, data, builtin: false });
+    if (kind === "WorkflowTemplate")
+      workflows.push({
+        file,
+        name,
+        data,
+        ...(document.typed === undefined ? {} : { typed: document.typed }),
+        builtin: false,
+      });
     else if (kind === "Gate") gates.set(name, { file, spec: spec as GateSpec });
     else if (kind === "ApprovalPolicy")
       approvals.set(name, { file, spec: spec as ApprovalPolicySpec });
@@ -334,6 +360,7 @@ export async function compileFactory(
           file: `builtin:${t.metadata.name}@${version}`,
           name: t.metadata.name,
           data: t,
+          typed: integersAsBigint(t),
           builtin: true,
         });
     }
@@ -417,7 +444,9 @@ export async function compileFactory(
     const entryOptions: CompileOptions = mayLeaveOut
       ? { ...options, onFloor: (r) => held.push(r) }
       : options;
+    const typedParams = effective.get(entry)?.typed.params;
     const result = await compileOne(entry, definition, {
+      paramShape: fromValue(isRec(typedParams) ? typedParams : {}),
       workflows: defined,
       gates,
       approvals,
@@ -578,6 +607,11 @@ function checkSpawnCycles(
 }
 
 type Context = {
+  /**
+   * The CEL type of this workflow's `params`, from its typed document with `extends:` applied
+   * (`3` an `int`, `3.0` a `double`). From the plain data, where the reader gave no typed twin.
+   */
+  paramShape: CelShape;
   /** Every valid workflow of the factory: what a spawn stage's `template` may name. */
   workflows: readonly Defined[];
   gates: Map<string, { file: string; spec: GateSpec }>;
@@ -1083,6 +1117,7 @@ async function compileOne(
   const scope = scopeOf({
     workItem: SAMPLE_WORK,
     params: spec.params ?? {},
+    paramShape: ctx.paramShape,
     artifacts: allArtifacts,
   });
   for (const [i, rule] of (spec.risk?.classify ?? []).entries()) {
@@ -1321,6 +1356,9 @@ async function compileOne(
     ...(ctx.retention && { retention: ctx.retention }),
     ...floored,
     ...(Object.keys(spawns).length === 0 ? {} : { spawns }),
+    ...(canonical(ctx.paramShape) === canonical(fromValue(effectiveDefinition.spec.params ?? {}))
+      ? {}
+      : { paramShape: ctx.paramShape }),
   };
   return { ...config, configDigest: configDigestOf(config) };
 }
