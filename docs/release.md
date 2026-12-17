@@ -39,7 +39,7 @@ These are separate publishing steps. The GitHub release alone does not enable th
 
 `get.agentrail.co` serves [install/install.sh](../install/install.sh) at `/` and [install/install.ps1](../install/install.ps1) at `/install.ps1`, from a reviewed snapshot of the installers and schemas. [deploy/agentrail-get](../deploy/agentrail-get/README.md) has the Vercel config, which also serves the JSON Schemas at `schemas.agentrail.co`.
 
-`install.sh` is POSIX `sh`. It detects the OS, architecture (an x64 shell under Rosetta gets the arm64 build) and, on Linux, musl versus glibc. It downloads the archive and `SHA256SUMS` with `curl` or `wget`, verifies the archive with `sha256sum`, `shasum -a 256` or `openssl`, and stops before touching the install directories if the checksum does not match. It unpacks to `$FACTORY_PREFIX_DIR/versions/<archive directory>`, points `$FACTORY_PREFIX_DIR/current` at it and links `factory` and `factory-net` into `$FACTORY_INSTALL_DIR`, then prints the `PATH` line to add if that directory is not on `PATH`.
+`install.sh` is POSIX `sh`. It detects the OS, architecture (an x64 shell under Rosetta gets the arm64 build) and, on Linux, musl versus glibc. It downloads the archive and `SHA256SUMS` with `curl` or `wget`, verifies the archive with `sha256sum`, `shasum -a 256` or `openssl`, then verifies the build provenance GitHub attests for the release with `gh attestation verify`. Both checks have to pass before it touches the install directories: `SHA256SUMS` comes from the same origin as the archive, so on its own it catches a corrupted download but not a substituted one. Without `gh` it stops and asks for it, unless you pass `--allow-unverified`. It unpacks to `$FACTORY_PREFIX_DIR/versions/<archive directory>`, points `$FACTORY_PREFIX_DIR/current` at it and links `factory` and `factory-net` into `$FACTORY_INSTALL_DIR`, then prints the `PATH` line to add if that directory is not on `PATH`.
 
 | Setting | Default |
 | --- | --- |
@@ -49,12 +49,13 @@ These are separate publishing steps. The GitHub release alone does not enable th
 | `FACTORY_PREFIX_DIR` | `$HOME/.local/share/agentrail` |
 | `--enroll <url> <token>`, or `FACTORY_ENROLL_URL` and `FACTORY_ENROLL_TOKEN` | After installing, run `factory runner enroll --url <url> --token <token>` |
 | `--service` | After installing (and enrolling), run `factory runner service install` |
+| `--allow-unverified` | Install without the provenance check when `gh` is not installed |
 
 ```sh
 curl -fsSL https://get.agentrail.co | sh -s -- --enroll https://factory.example.com sfe_... --service
 ```
 
-`install.ps1` runs on Windows PowerShell 5.1 and PowerShell 7. It detects x64 or arm64, verifies `factory-<version>-windows-<arch>.zip` with `Get-FileHash -Algorithm SHA256`, extracts it to `%LOCALAPPDATA%\Agentrail\current` and adds `current\bin` to the user `PATH` if it is missing. It takes `-Version`, `-ReleaseBaseUrl`, `-EnrollUrl`, `-Token` and `-InstallService` (or the `FACTORY_*` variables above, plus `FACTORY_PREFIX_DIR`). To pass parameters through `irm`, build a script block:
+`install.ps1` runs on Windows PowerShell 5.1 and PowerShell 7. It detects x64 or arm64, verifies `factory-<version>-windows-<arch>.zip` with `Get-FileHash -Algorithm SHA256` and its build provenance with `gh attestation verify`, extracts it to `%LOCALAPPDATA%\Agentrail\current` and adds `current\bin` to the user `PATH` if it is missing. It takes `-Version`, `-ReleaseBaseUrl`, `-EnrollUrl`, `-Token`, `-InstallService` and `-AllowUnverified` (or the `FACTORY_*` variables above, plus `FACTORY_PREFIX_DIR`). To pass parameters through `irm`, build a script block:
 
 ```powershell
 & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -EnrollUrl https://factory.example.com -Token sfe_... -InstallService
