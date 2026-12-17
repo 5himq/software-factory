@@ -21,8 +21,7 @@ import {
   verifyJournal,
 } from "@agentrail/core";
 import type { EventStore, StoreTransaction } from "@agentrail/store";
-import type { Candidate, StandbyReadiness } from "@agentrail/sync";
-import { listOrphans } from "@agentrail/sync";
+import { type Candidate, listOrphans, type StandbyReadiness, syncPath } from "@agentrail/sync";
 import { rebuildAcceptedHeads } from "@agentrail/workflow";
 
 export type OperatorInventory = {
@@ -96,12 +95,7 @@ export async function updateInventory(
       await f.close();
     }
     await rename(tmp, path);
-    const dir = await open(dirname(path), "r");
-    try {
-      await dir.sync();
-    } finally {
-      await dir.close();
-    }
+    await syncPath(dirname(path));
     return i;
   } finally {
     await rm(tmp, { force: true });
