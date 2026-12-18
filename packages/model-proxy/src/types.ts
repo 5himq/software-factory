@@ -1,4 +1,4 @@
-export type Provider = "anthropic" | "openai";
+export type Provider = "anthropic" | "openai" | "gemini";
 
 /** Limits for one run. Tokens count input, cache and output tokens together. */
 export interface Budget {

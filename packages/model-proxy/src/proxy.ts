@@ -50,6 +50,11 @@ interface Route {
   needsModel: boolean;
   /** The provider charges for a successful answer on this path. */
   billable: boolean;
+  /**
+   * Gemini names the model in the path rather than the body, so `pattern`'s first capture group
+   * holds it. The other providers carry it in the body's `model`.
+   */
+  modelInPath?: boolean;
 }
 
 /** Only these upstream paths are reachable. Everything else (files, admin, batches) is refused. */
@@ -79,6 +84,35 @@ const ROUTES: Record<Provider, Route[]> = {
       billable: false,
     },
   ],
+  gemini: [
+    {
+      method: "POST",
+      pattern: /^\/v1beta\/models\/([A-Za-z0-9][A-Za-z0-9._-]*):generateContent$/,
+      needsModel: true,
+      billable: true,
+      modelInPath: true,
+    },
+    {
+      method: "POST",
+      pattern: /^\/v1beta\/models\/([A-Za-z0-9][A-Za-z0-9._-]*):streamGenerateContent$/,
+      needsModel: true,
+      billable: true,
+      modelInPath: true,
+    },
+    {
+      method: "POST",
+      pattern: /^\/v1beta\/models\/([A-Za-z0-9][A-Za-z0-9._-]*):countTokens$/,
+      needsModel: true,
+      billable: false,
+      modelInPath: true,
+    },
+    {
+      method: "GET",
+      pattern: /^\/v1beta\/models(\/[A-Za-z0-9._-]+)?$/,
+      needsModel: false,
+      billable: false,
+    },
+  ],
 };
 
 const SAFE_PATH = /^\/[A-Za-z0-9._~\-/:]*$/;
@@ -96,6 +130,7 @@ const STRIP_REQUEST_HEADERS = new Set([
   "content-length",
   "authorization",
   "x-api-key",
+  "x-goog-api-key",
   "cookie",
   "accept-encoding",
   "forwarded",
@@ -122,12 +157,19 @@ function jsonError(status: number, type: string, message: string): Response {
   });
 }
 
-/** Anthropic clients send `x-api-key`; OpenAI clients send a bearer token. Either is accepted on both. */
+/**
+ * Anthropic clients send `x-api-key`; OpenAI clients send a bearer token; Gemini CLI and the
+ * `@google/genai` SDK send `x-goog-api-key`. Each provider prefers its own, and accepts the
+ * others. The key is never taken from the query string, so a run token cannot end up in a URL.
+ */
 function clientToken(headers: Headers, provider: Provider): string | undefined {
   const key = headers.get("x-api-key") ?? undefined;
+  const goog = headers.get("x-goog-api-key") ?? undefined;
   const auth = headers.get("authorization");
   const bearer = auth ? /^Bearer\s+(\S+)$/i.exec(auth)?.[1] : undefined;
-  return provider === "anthropic" ? (key ?? bearer) : (bearer ?? key);
+  if (provider === "anthropic") return key ?? goog ?? bearer;
+  if (provider === "gemini") return goog ?? bearer ?? key;
+  return bearer ?? goog ?? key;
 }
 
 async function readBounded(req: Request, max: number): Promise<Uint8Array | "too_large"> {
@@ -156,10 +198,95 @@ async function readBounded(req: Request, max: number): Promise<Uint8Array | "too
   return out;
 }
 
-function requestedOutput(body: Record<string, unknown>, fallback: number): number {
+function positiveInt(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.ceil(v) : undefined;
+}
+
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+// Examine the provider's resource-bearing fields, leaving arbitrary function arguments,
+// tool results and user-defined JSON schemas alone.
+function geminiRequestError(body: Record<string, unknown>, url: URL): string | undefined {
+  for (const [name, value] of url.searchParams) {
+    if (name !== "alt" || (value !== "sse" && value !== "json"))
+      return "unsupported Gemini query parameter";
+  }
+  for (const request of [
+    body,
+    object(body.generateContentRequest),
+    object(body.generate_content_request),
+  ]) {
+    if (!request) continue;
+    if ("cachedContent" in request || "cached_content" in request)
+      return "cached content is not available to this run";
+    // Only client-executed function tools keep their inputs inside this request.
+    if (
+      Array.isArray(request.tools) &&
+      request.tools.some((tool) =>
+        Object.keys(object(tool) ?? {}).some(
+          (name) => name !== "functionDeclarations" && name !== "function_declarations",
+        ),
+      )
+    )
+      return "provider-executed Gemini tools are not supported";
+    if ("generationConfig" in request && "generation_config" in request)
+      return "specify generation config only once";
+    for (const config of [object(request.generationConfig), object(request.generation_config)]) {
+      if (!config) continue;
+      if ("maxOutputTokens" in config && "max_output_tokens" in config)
+        return "specify the output limit only once";
+      for (const key of ["maxOutputTokens", "max_output_tokens"]) {
+        if (
+          key in config &&
+          !(typeof config[key] === "number" && Number.isSafeInteger(config[key]) && config[key] > 0)
+        )
+          return "the output limit must be a positive integer";
+      }
+      for (const key of ["candidateCount", "candidate_count"]) {
+        if (key in config && config[key] !== 1)
+          return "only single-candidate generation is supported";
+      }
+    }
+    const contents = Array.isArray(request.contents) ? request.contents : [request.contents];
+    for (const content of [...contents, request.systemInstruction, request.system_instruction]) {
+      const parts = object(content)?.parts;
+      if (!Array.isArray(parts)) continue;
+      for (const part of parts) {
+        const p = object(part);
+        if (!p) continue;
+        // Both spellings reach Gemini, so a part carrying each one would hide a file reference
+        // behind whichever this check skipped. Rejected together, as the other keys here are.
+        if ("functionResponse" in p && "function_response" in p)
+          return "specify the function response only once";
+        const nested = object(p.functionResponse)?.parts ?? object(p.function_response)?.parts;
+        if (
+          [p, ...(Array.isArray(nested) ? nested : [])].some((v) => {
+            const item = object(v);
+            return item && ("fileData" in item || "file_data" in item);
+          })
+        )
+          return "referenced files are not available to this run";
+      }
+    }
+  }
+}
+
+function requestedOutput(
+  provider: Provider,
+  body: Record<string, unknown>,
+  fallback: number,
+): number {
+  if (provider === "gemini") {
+    const config = object(body.generationConfig ?? body.generation_config);
+    return positiveInt(config?.maxOutputTokens ?? config?.max_output_tokens) ?? fallback;
+  }
   for (const key of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
-    const v = body[key];
-    if (typeof v === "number" && Number.isFinite(v) && v > 0) return Math.ceil(v);
+    const v = positiveInt(body[key]);
+    if (v !== undefined) return v;
   }
   return fallback;
 }
@@ -253,7 +380,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
       });
     };
 
-    const seg = /^\/(anthropic|openai)(\/.*)?$/.exec(url.pathname);
+    const seg = /^\/(anthropic|openai|gemini)(\/.*)?$/.exec(url.pathname);
     if (!seg) {
       const key = clientToken(req.headers, "anthropic");
       const owner = key ? await opts.registry.lookup(key) : undefined;
@@ -335,21 +462,34 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
         if (typeof v !== "object" || v === null || Array.isArray(v))
           throw new Error("not an object");
         parsed = v as Record<string, unknown>;
+        // Forward exactly the object whose resource references and budget we validate.
+        if (provider === "gemini") bodyBytes = new TextEncoder().encode(JSON.stringify(parsed));
       } catch {
         record({ ...base, status: 400, outcome: "refused_body" });
         return jsonError(400, "invalid_request_error", "body must be a JSON object");
       }
       if (route.needsModel) {
-        model = typeof parsed.model === "string" ? parsed.model : null;
+        model = route.modelInPath
+          ? (route.pattern.exec(subPath)?.[1] ?? null)
+          : typeof parsed.model === "string"
+            ? parsed.model
+            : null;
         if (!model || !modelMatches(grant.models, model, provider)) {
           record({ ...base, model, status: 403, outcome: "refused_model" });
           return jsonError(403, "permission_error", "model not allowed for this run");
         }
+        if (provider === "gemini") {
+          const error = geminiRequestError(parsed, url);
+          if (error) {
+            record({ ...base, model, status: 400, outcome: "refused_body" });
+            return jsonError(400, "invalid_request_error", error);
+          }
+        }
         const reserved = opts.registry.reserve(
           runId,
           model,
-          Math.ceil(raw.byteLength / bytesPerToken),
-          requestedOutput(parsed, defaultOut),
+          route.billable ? Math.ceil(raw.byteLength / bytesPerToken) : 0,
+          route.billable ? requestedOutput(provider, parsed, defaultOut) : 0,
           provider,
           found.lease?.id,
         );
@@ -377,6 +517,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
     }
     headers.set("accept-encoding", "identity");
     if (provider === "anthropic") headers.set("x-api-key", upstream.apiKey);
+    else if (provider === "gemini") headers.set("x-goog-api-key", upstream.apiKey);
     else headers.set("authorization", `Bearer ${upstream.apiKey}`);
 
     const abort = new AbortController();

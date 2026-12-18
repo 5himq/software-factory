@@ -54,9 +54,11 @@ export function harnessModel(selector: string | undefined): string | undefined {
 /** Where a harness's model API lives on the model proxy (packages/model-proxy routes). */
 export function modelBaseUrl(harness: HarnessKind, proxyUrl: string, selector?: string): string {
   const base = proxyUrl.replace(/(^|[^/])\/+$/, "$1");
-  return harnessModelProvider(harness, selector) === "openai"
-    ? `${base}/openai/v1`
-    : `${base}/anthropic`;
+  const provider = harnessModelProvider(harness, selector);
+  if (provider === "openai") return `${base}/openai/v1`;
+  // Gemini CLI appends `/v1beta/models/<model>:<action>` itself.
+  if (provider === "gemini") return `${base}/gemini`;
+  return `${base}/anthropic`;
 }
 
 export function createAgentStageExecutor(deps: AgentStageDeps): AgentStageExecutor {
