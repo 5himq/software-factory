@@ -65,6 +65,20 @@ describe("JSON Schema to CEL", () => {
     );
     expect(fromJsonSchema({ $ref: "#/nowhere" })).toBe("dyn");
   });
+
+  it("ignores malformed percent-encoding and prototype keys in $ref pointers", () => {
+    const schemas = [
+      {
+        id: "https://x.test/a.schema.json",
+        schema: { $defs: { ok: { type: "string" } }, items: [{ type: "integer" }] },
+      },
+    ];
+    const opts = { base: "https://x.test/a.schema.json", schemas };
+    expect(fromJsonSchema({ $ref: "#/$defs/%ZZ" }, opts)).toBe("dyn");
+    expect(fromJsonSchema({ $ref: "#/$defs/toString" }, opts)).toBe("dyn");
+    expect(fromJsonSchema({ $ref: "#/items/length" }, opts)).toBe("dyn");
+    expect(fromJsonSchema({ $ref: "#/items/0" }, opts)).toBe("int");
+  });
 });
 
 describe("values to CEL", () => {
@@ -94,6 +108,29 @@ describe("values to CEL", () => {
     const b = fromValue({ verify_commands: { test: "t" }, cpu: 2.5 });
     expect(intersect(a, b)).toEqual({ verify_commands: { test: "string" }, cpu: "dyn" });
     expect(unify("int", "double")).toBe("double");
+  });
+
+  it("does not collide with Object.prototype keys in fromValue, unify, or intersect", () => {
+    const protoKey = "__proto__";
+    const withProto = fromValue(JSON.parse('{"__proto__":"s","toString":"t","ok":1}')) as Record<
+      string,
+      unknown
+    >;
+    expect(Object.hasOwn(withProto, protoKey)).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(withProto, protoKey)?.value).toBe("string");
+    expect(withProto.toString).toBe("string");
+    expect(withProto.ok).toBe("double");
+
+    const protoKeys = fromValue({ toString: "a", constructor: 1n });
+    expect(unify({}, protoKeys)).toEqual(
+      Object.fromEntries([
+        ["toString", "string"],
+        ["constructor", "int"],
+      ]),
+    );
+    expect(intersect(fromValue({ toString: "a", keep: true }), { keep: "bool" })).toEqual({
+      keep: "bool",
+    });
   });
 });
 

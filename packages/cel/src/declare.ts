@@ -47,9 +47,22 @@ function pointerGet(root: unknown, fragment: string): unknown {
   if (fragment === "" || fragment === "/") return root;
   let node = root;
   for (const raw of fragment.replace(/^\//, "").split("/")) {
-    const key = decodeURIComponent(raw).replaceAll("~1", "/").replaceAll("~0", "~");
-    if (!isObject(node) && !Array.isArray(node)) return undefined;
-    node = (node as Record<string, unknown>)[key];
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      return undefined;
+    }
+    const key = decoded.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (Array.isArray(node)) {
+      if (!/^(?:0|[1-9][0-9]*)$/.test(key)) return undefined;
+      node = node[Number(key)];
+    } else if (isObject(node)) {
+      if (!Object.hasOwn(node, key)) return undefined;
+      node = node[key];
+    } else {
+      return undefined;
+    }
   }
   return node;
 }
@@ -210,7 +223,7 @@ export function fromValue(value: unknown): CelShape {
   if (typeof value === "number") return "double";
   if (Array.isArray(value)) return [value.length === 0 ? "dyn" : unifyAll(value.map(fromValue))];
   if (isObject(value)) {
-    const fields: Record<string, CelShape> = {};
+    const fields: Record<string, CelShape> = Object.create(null);
     for (const [k, v] of Object.entries(value)) fields[k] = fromValue(v);
     return fields;
   }
@@ -224,8 +237,11 @@ export function unify(a: CelShape, b: CelShape): CelShape {
   if (isListShape(a) && isListShape(b)) return [unify(a[0], b[0])];
   if (isMapShape(a) && isMapShape(b)) return ["map", unify(a[1], b[1])];
   if (isRecordShape(a) && isRecordShape(b)) {
-    const out: Record<string, CelShape> = { ...a };
-    for (const [k, v] of Object.entries(b)) out[k] = k in out ? unify(out[k] as CelShape, v) : v;
+    const out: Record<string, CelShape> = Object.create(null);
+    for (const [k, v] of Object.entries(a)) out[k] = v;
+    for (const [k, v] of Object.entries(b)) {
+      out[k] = Object.hasOwn(out, k) ? unify(out[k] as CelShape, v) : v;
+    }
     return out;
   }
   return "dyn";
@@ -246,10 +262,12 @@ export function intersect(a: CelShape, b: CelShape): CelShape {
   if (isListShape(a) && isListShape(b)) return [intersect(a[0], b[0])];
   if (isMapShape(a) && isMapShape(b)) return ["map", intersect(a[1], b[1])];
   if (isRecordShape(a) && isRecordShape(b)) {
-    const out: Record<string, CelShape> = {};
+    const out: Record<string, CelShape> = Object.create(null);
     for (const [k, v] of Object.entries(a)) {
-      const other = b[k];
-      if (other !== undefined) out[k] = intersect(v, other);
+      if (Object.hasOwn(b, k)) {
+        const other = b[k];
+        if (other !== undefined) out[k] = intersect(v, other);
+      }
     }
     return out;
   }
@@ -288,7 +306,7 @@ export function toVariables(shapes: { readonly [name: string]: CelShape }): {
   variables: CelVariables;
   open: string[];
 } {
-  const variables: Record<string, CelDeclaration> = {};
+  const variables: Record<string, CelDeclaration> = Object.create(null);
   const open: string[] = [];
   for (const [name, shape] of Object.entries(shapes)) {
     const d = toDeclaration(shape, name);
