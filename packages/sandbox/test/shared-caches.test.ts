@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -55,6 +56,60 @@ describe("CoW shared_caches materialization", () => {
     expect(results[2]?.strategyUsed).toBe("skipped");
     expect(results[3]?.strategyUsed).toBe("skipped");
     expect(results[3]?.reason).toContain("unsafe");
+  });
+});
+
+// Imported next to its tests rather than in the block at the top of the file.
+const { dirSizeBytes } = await import("../src/shared-caches.ts");
+
+describe("dirSizeBytes", () => {
+  it("sums file sizes and bounds traversal by entries, directories included", () => {
+    const root = mkdtempSync(join(tmpdir(), "sf-dirsize-test-"));
+    temps.push(root);
+    mkdirSync(join(root, "aaaa-file"), { recursive: true });
+    writeFileSync(join(root, "aaaa-file", "data.bin"), Buffer.alloc(100));
+    for (let i = 0; i < 50; i++) {
+      mkdirSync(join(root, `b${String(i).padStart(2, "0")}`), { recursive: true });
+    }
+    expect(dirSizeBytes(root)).toBe(100);
+    // The bound counts every visited entry: with maxEntries=10 the walk must
+    // stop inside the empty directories instead of scanning all of them to
+    // reach the file. Counting files only would walk the whole tree.
+    expect(dirSizeBytes(root, 10)).toBe(0);
+    expect(dirSizeBytes(join(root, "missing"))).toBe(0);
+  });
+
+  it("counts entries whose lstat fails toward the traversal bound", () => {
+    // Root reads through permissions, and Windows ignores POSIX modes, so
+    // the failing-lstat setup below only holds for an ordinary Unix user.
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    const root = mkdtempSync(join(tmpdir(), "sf-dirsize-locked-"));
+    temps.push(root);
+    const locked: string[] = [];
+    try {
+      // 40 subtrees, each with one 100-byte file and a read-only (0444)
+      // directory holding 20 children: readdirSync on it succeeds, but
+      // lstatSync on each child throws EACCES (no execute permission).
+      for (let i = 0; i < 40; i++) {
+        const sub = join(root, `sub${String(i).padStart(2, "0")}`);
+        mkdirSync(join(sub, "a-file"), { recursive: true });
+        writeFileSync(join(sub, "a-file", "data.bin"), Buffer.alloc(100));
+        const dir = join(sub, "z-locked");
+        mkdirSync(dir);
+        for (let j = 0; j < 20; j++) writeFileSync(join(dir, `child${j}`), "");
+        chmodSync(dir, 0o444);
+        locked.push(dir);
+      }
+      expect(dirSizeBytes(root)).toBe(4000);
+      // Every lstat attempt must consume budget. Counting only successful
+      // lstats, the 800 failing children are free and the bounded walk
+      // still reaches every file (4000). Counting failures, a 200-entry
+      // budget is spent after a few subtrees, whatever order readdir
+      // returns entries in, so only a fraction of the files is reached.
+      expect(dirSizeBytes(root, 200)).toBeLessThanOrEqual(1000);
+    } finally {
+      for (const dir of locked) chmodSync(dir, 0o755);
+    }
   });
 });
 
