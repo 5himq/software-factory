@@ -43,21 +43,18 @@ const isOpenRecordShape = (s: CelShape): s is readonly ["record", CelVariables, 
 
 const same = (a: CelShape, b: CelShape) => JSON.stringify(a) === JSON.stringify(b);
 
-function pointerGet(root: unknown, fragment: string): unknown {
-  let pointer: string;
-  try {
-    pointer = decodeURIComponent(fragment);
-  } catch {
-    return undefined;
-  }
+function pointerGet(root: unknown, pointer: string): unknown {
   if (pointer === "") return root;
   if (!pointer.startsWith("/")) return undefined;
   let node = root;
   for (const raw of pointer.slice(1).split("/")) {
+    if (/~(?![01])/.test(raw)) return undefined;
     const key = raw.replaceAll("~1", "/").replaceAll("~0", "~");
     if (Array.isArray(node)) {
       if (!/^(?:0|[1-9][0-9]*)$/.test(key)) return undefined;
-      node = node[Number(key)];
+      const index = Number(key);
+      if (index >= node.length || !Object.hasOwn(node, index)) return undefined;
+      node = node[index];
     } else if (isObject(node)) {
       if (!Object.hasOwn(node, key)) return undefined;
       node = node[key];
@@ -83,10 +80,14 @@ function resolveRef(
   const id = `${url.origin}${url.pathname}`;
   const doc = docs.find((d) => d.id === id);
   if (!doc) return undefined;
-  const node = pointerGet(doc.schema, url.hash.replace(/^#/, ""));
-  return node === undefined
-    ? undefined
-    : { node, base: id, key: `${id}#${url.hash.replace(/^#/, "")}` };
+  let pointer: string;
+  try {
+    pointer = decodeURIComponent(url.hash.replace(/^#/, ""));
+  } catch {
+    return undefined;
+  }
+  const node = pointerGet(doc.schema, pointer);
+  return node === undefined ? undefined : { node, base: id, key: `${id}#${pointer}` };
 }
 
 function scalarOf(value: unknown): CelShape {

@@ -96,6 +96,33 @@ describe("JSON Schema to CEL", () => {
     expect(
       fromJsonSchema({ $ref: "#/" }, { base: "https://x.test/empty-key.schema.json", schemas }),
     ).toBe("string");
+    expect(fromJsonSchema({ $ref: "#/$defs/a~2b" }, opts)).toBe("dyn");
+    expect(fromJsonSchema({ $ref: "#/$defs/trailing~" }, opts)).toBe("dyn");
+    expect(fromJsonSchema({ $ref: "#/items/9007199254740993" }, opts)).toBe("dyn");
+
+    // Sparse array holes and equivalent percent-encoded recursion targets.
+    const sparse: unknown[] = [];
+    sparse[1] = { type: "string" };
+    const encodedRec = [
+      {
+        id: "https://x.test/rec.schema.json",
+        schema: {
+          sparse,
+          $defs: {
+            Node: {
+              type: "object",
+              properties: { next: { $ref: "#/%24defs/Node" } },
+            },
+          },
+        },
+      },
+    ];
+    const recOpts = { base: "https://x.test/rec.schema.json", schemas: encodedRec };
+    expect(fromJsonSchema({ $ref: "#/sparse/0" }, recOpts)).toBe("dyn");
+    expect(fromJsonSchema({ $ref: "#/sparse/1" }, recOpts)).toBe("string");
+    expect(fromJsonSchema({ $ref: "#/$defs/Node" }, recOpts)).toEqual({
+      next: { next: "dyn" },
+    });
   });
 });
 
