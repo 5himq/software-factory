@@ -94,7 +94,8 @@ function splitEntries(line: string): string[] {
   }
   parts.push(line.slice(start));
   const plain = line.split(",");
-  const kept = parts.every((part) => plain.includes(part) || entryOf(part, true) !== undefined);
+  // A part without a comma is one of the plain pieces, so only grouped parts need entryOf.
+  const kept = parts.every((part) => !part.includes(",") || entryOf(part, true) !== undefined);
   return depth === 0 && kept ? parts : plain;
 }
 
