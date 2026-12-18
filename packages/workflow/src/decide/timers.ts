@@ -1,8 +1,9 @@
 import { parseIntegrateTimer } from "../fanout.ts";
 import { parsePreflightTimer } from "../preflight.ts";
 import { parseConflictTimer } from "../reservations.ts";
+import { durationMs } from "../simple.ts";
 import { parseSpawnTimer } from "../spawn.ts";
-import { isReviewResponse } from "../state.ts";
+import { type ApprovalRecord, isReviewResponse, type TimerRecord } from "../state.ts";
 import { ownerOf } from "./access.ts";
 import { escalationTargets } from "./approvals.ts";
 import { stageCompleted } from "./artifacts.ts";
@@ -26,8 +27,31 @@ import {
   startIteration,
   stopLoopForBudget,
 } from "./loop.ts";
-import { status, WAITING } from "./status.ts";
+import { setTimer, status, WAITING } from "./status.ts";
 import { waitTimerFired } from "./wait.ts";
+
+/**
+ * Sets the approval's next reminder once the last one listed when it opened has fired. A policy
+ * lists its first reminders up front (`@agentrail/approvals` at most 100 before expiry, and only
+ * the first without one), so the engine re-arms the ladder: a reminder every `remind_every` while
+ * the approval stays open, before its expiry. The next one keeps the ladder's beat from the fired
+ * reminder's due time; a reminder that fired late doesn't make up the ones it missed.
+ */
+function nextReminder(m: DecisionContext, a: ApprovalRecord, fired: TimerRecord) {
+  const every = durationMs(m.config.approvals[a.policy]?.timeout?.remind_every);
+  if (every === undefined) return;
+  const timers = Object.values(m.s.timers).filter((x) => x.approvalId === a.approvalId);
+  if (timers.some((x) => x.open && x.purpose === "approval_reminder")) return;
+  let due = Date.parse(fired.fireAt) + every;
+  if (Number.isNaN(due)) return;
+  if (due <= m.now) due += every * (Math.floor((m.now - due) / every) + 1);
+  if (a.expiresAt !== undefined && due >= Date.parse(a.expiresAt)) return;
+  // After the approval's own timers (`<approvalId>:<purpose>:<n>`, numbered from 1).
+  setTimer(m, `${a.approvalId}:approval_reminder:${timers.length + 1}`, "approval_reminder", due, {
+    approvalId: a.approvalId,
+    stage: fired.stage ?? a.stage,
+  });
+}
 
 export function timerFired(m: DecisionContext, cmd: Extract<RunCommand, { type: "timer_fired" }>) {
   const t = m.s.timers[cmd.timerId];
@@ -109,9 +133,10 @@ export function timerFired(m: DecisionContext, cmd: Extract<RunCommand, { type: 
     if (a?.status !== "open") return;
     const eligible = a.quorum.flatMap((q) => q.eligible ?? []);
     const to = eligible.length > 0 ? eligible : [ownerOf(m)];
-    if (t.purpose === "approval_reminder")
+    if (t.purpose === "approval_reminder") {
       emit(m, "approval.reminder_sent", { runId: m.s.runId, approvalId: a.approvalId, to });
-    else if (t.purpose === "approval_escalation")
+      nextReminder(m, a, t);
+    } else if (t.purpose === "approval_escalation")
       emit(m, "approval.escalated", {
         runId: m.s.runId,
         approvalId: a.approvalId,
