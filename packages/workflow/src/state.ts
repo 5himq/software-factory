@@ -1645,6 +1645,8 @@ export function reduceRun(
     case "preview.opened": {
       const p = e.payload;
       if (s.previews?.some((x) => x.previewId === p.previewId)) break;
+      // Its worker reported it failed: an opening the failure overtook opens nothing.
+      if (s.failedPreviews?.[p.leaseId]?.includes(p.previewId)) break;
       s.previews = [
         ...(s.previews ?? []),
         {
