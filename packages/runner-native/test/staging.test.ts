@@ -144,6 +144,40 @@ describe("portable staging", () => {
       await expect(readTar(archive())).rejects.toThrow();
     }
   });
+
+  it("splits long USTAR paths across an earlier directory boundary when parent exceeds 155 bytes", async () => {
+    const deepNested = `${"a".repeat(80)}/${"b".repeat(80)}/${"c".repeat(10)}`;
+    const maxUstar = `${"p".repeat(155)}/${"n".repeat(100)}`;
+    const utf8Path = `${"\u00e9".repeat(50)}/${"\u00e9".repeat(40)}/file.txt`;
+
+    const members = await readTar(
+      packTar([
+        { path: deepNested, kind: "file", data: bytes },
+        { path: maxUstar, kind: "file", data: bytes },
+        { path: utf8Path, kind: "file", data: bytes },
+      ]),
+    );
+    expect(members.map(({ path }) => path)).toEqual([deepNested, maxUstar, utf8Path]);
+
+    const { files } = memoryTree();
+    await files.putTar(".", packTar([{ path: deepNested, kind: "file", data: bytes }]));
+    const roundTripped = await readTar(files.getTar("."));
+    expect(roundTripped.find((m) => m.kind === "file")?.path).toBe(deepNested);
+  });
+
+  it("rejects paths that cannot fit USTAR prefix and name byte limits", async () => {
+    const unsplittable = `${"a".repeat(80)}/${"b".repeat(80)}/${"c".repeat(30)}`;
+    const tooLong = `${"a".repeat(156)}/${"b".repeat(100)}`;
+    const singleLongSegment = "a".repeat(101);
+    for (const path of [unsplittable, tooLong, singleLongSegment]) {
+      const collect = async () => {
+        for await (const _chunk of packTar([{ path, kind: "file", data: bytes }])) {
+          // drain
+        }
+      };
+      await expect(collect()).rejects.toThrow();
+    }
+  });
 });
 
 describe("guest environment", () => {
