@@ -22,6 +22,17 @@ export interface InitInput {
   repo: string | undefined;
   verifyOnly: boolean;
   agentrailJob?: string;
+  /** What `factory import-symphony` takes from a WORKFLOW.md instead of the defaults below. */
+  imported?: ImportedSettings;
+}
+
+export interface ImportedSettings {
+  /** The label that starts a run. */
+  label?: string;
+  maxConcurrentRuns?: number;
+  harness: string;
+  /** The harness's command, which the runner image must hold. */
+  cli: string;
 }
 
 export interface TemplateFile {
@@ -58,6 +69,11 @@ export function gateNames(stack: Stack): string[] {
 const AGENT_BOTS = ["claude[bot]", "copilot-swe-agent[bot]", "chatgpt-codex-connector[bot]"];
 
 function factoryYaml(input: InitInput): string {
+  const label = input.imported?.label ?? "factory";
+  const concurrent = input.imported?.maxConcurrentRuns ?? 2;
+  const writtenBy = input.imported
+    ? "factory import-symphony"
+    : `factory init${input.verifyOnly ? " --verify-only" : ""}`;
   const verifySource = `      # Verify-only mode: the factory's gates on pull requests that an agent or a person opened.
       # A pull request matches on any listed label or any author; bot pull requests are the
       # point, so this source admits bots.
@@ -68,14 +84,14 @@ ${input.repo ? `          repos: [${q(input.repo)}]\n` : ""}          labels: ["
           authors: [${AGENT_BOTS.map(q).join(", ")}]
         admission: { ignore_bots: false }
         workflow: verify.pull-request`;
-  const issueSource = `      # An issue labelled \`factory\` becomes a run of dev.issue-to-pr (workflows/dev.issue-to-pr.yaml).
+  const issueSource = `      # An issue ${input.imported ? "with this label" : "labelled `factory`"} becomes a run of dev.issue-to-pr (workflows/dev.issue-to-pr.yaml).
       # The person who adds the label must have write access to the repository or more; bots are
       # ignored. An issue that isn't admitted gets a comment saying why, and every event is
       # recorded with why it matched or didn't.
       - id: issues
         type: github.issue_labeled
         filter:
-${input.repo ? `          repos: [${q(input.repo)}]\n` : ""}          label: factory
+${input.repo ? `          repos: [${q(input.repo)}]\n` : ""}          label: ${input.imported ? q(label) : label}
         admission: { requester_roles: [write], ignore_bots: true, on_rejected: notify_requester }
         workflow: dev.issue-to-pr
 `;
@@ -88,16 +104,16 @@ ${input.repo ? `          repos: [${q(input.repo)}]\n` : ""}          label: fac
   defaults:
     runner: default
     permissions: read_only
-    harness: claude-code
+    harness: ${input.imported?.harness ?? "claude-code"}
 
   # Across all runs: a daily spending cap enforced at run admission; per-run limits are in
   # workflows/dev.issue-to-pr.yaml.
   budgets:
     daily: { max_cost_usd: 50 }
-    max_concurrent_runs: 2
+    max_concurrent_runs: ${concurrent}
 `;
   return `# The factory for ${input.name}: which events start work, where it runs, and the defaults.
-# Written by \`factory init${input.verifyOnly ? " --verify-only" : ""}\`. Edit it, then run \`factory validate\` and \`factory plan\`.
+# Written by \`${writtenBy}\`. Edit it, then run \`factory validate\` and \`factory plan\`.
 apiVersion: factory/v1beta1
 kind: Factory
 metadata:
@@ -111,7 +127,7 @@ ${input.verifyOnly ? "" : issueSource}${verifySource}
   pools:
     local:
       providers: [{ type: docker, isolation: container }]
-      max_concurrent_runs: 2
+      max_concurrent_runs: ${concurrent}
 
   # First match wins. Exactly one entry is the default.
   routing:
@@ -397,7 +413,7 @@ ${commands.join("\n")}`
 # action/runner/Dockerfile in the software-factory repository is a worked example.`
     : `# The sandbox has no network and no credentials. So the image must already hold the toolchain,
 # ${installed} and Python 3.12+, which the sandbox's
-# process wrapper needs, and, because the agents run in it too, git and the \`claude\` CLI at a
+# process wrapper needs, and, because the agents run in it too, git and the \`${input.imported?.cli ?? "claude"}\` CLI at a
 # pinned version. Build it from the base branch, outside the sandbox. In the software-factory
 # repository, action/runner/Dockerfile.agent is a worked example for agents, and
 # action/runner/Dockerfile one for the gates alone.`;

@@ -44,7 +44,7 @@ export function factoryName(dir: string): string {
   return name === "" ? "factory" : name;
 }
 
-function gitRemote(dir: string): string | undefined {
+export function gitRemote(dir: string): string | undefined {
   try {
     return execFileSync("git", ["-C", dir, "config", "--get", "remote.origin.url"], {
       encoding: "utf8",
