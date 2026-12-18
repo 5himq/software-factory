@@ -245,6 +245,23 @@ describe("scopeFromText", () => {
     });
   });
 
+  it("keeps a {a,b} glob on the Scope: line as one entry, in backticks or not", () => {
+    expect(scopeFromText("Scope: src/{api,web}/**, `docs/{a,b}.md`")).toEqual({
+      paths: ["src/{api,web}/**", "docs/{a,b}.md"],
+    });
+    // A brace inside a [...] class is literal, and a class never spans a "/", as in the glob matcher.
+    expect(scopeFromText("Scope: src/{[}],api}/**")).toEqual({ paths: ["src/{[}],api}/**"] });
+    expect(scopeFromText("Scope: app/[lang/**,lib/[x]/**")).toEqual({
+      paths: ["app/[lang/**", "lib/[x]/**"],
+    });
+    // A backtick inside an entry doesn't hide a comma.
+    expect(scopeFromText("Scope: a`b,c`d/**, lib/**")).toEqual({ paths: ["c`d/**", "lib/**"] });
+    // An unclosed brace or a space inside a group still splits at commas, as it did before,
+    // so a malformed glob never reads as no scope.
+    expect(scopeFromText("Scope: src/{api, docs/**")).toEqual({ paths: ["src/{api", "docs/**"] });
+    expect(scopeFromText("Scope: src/{api, web}/**")).toEqual({ paths: ["src/{api", "web}/**"] });
+  });
+
   it("reads a list under a Scope heading or label", () => {
     const body = [
       "## Problem",

@@ -69,6 +69,36 @@ function entryOf(raw: string, needsPathShape: boolean): string | undefined {
 }
 
 /**
+ * Splits the `Scope:` line on commas outside `{...}`: `src/{api,web}/**` is one entry, in
+ * backticks or not. Escapes and `[...]` classes follow the glob matcher (glob.ts): a brace
+ * inside them is literal, and a class never spans a `/`. When grouping yields an entry the plain comma split wouldn't, and `entryOf`
+ * drops it (an unclosed `{`, a space inside a group), the line splits on every comma as
+ * before: grouping must never turn a declared scope into no scope.
+ */
+function splitEntries(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "\\") i++;
+    else if (c === "[") {
+      const close = line.indexOf("]", i + 2);
+      if (close !== -1 && !line.slice(i, close).includes("/")) i = close;
+    } else if (c === "{") depth++;
+    else if (c === "}" && depth > 0) depth--;
+    else if (c === "," && depth === 0) {
+      parts.push(line.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(line.slice(start));
+  const plain = line.split(",");
+  const kept = parts.every((part) => plain.includes(part) || entryOf(part, true) !== undefined);
+  return depth === 0 && kept ? parts : plain;
+}
+
+/**
  * Reads a declared scope out of a work item's text. Two forms count:
  *
  * ```
@@ -92,7 +122,7 @@ export function scopeFromText(text: string): DeclaredScope | null {
     if (!label) continue;
     const inline = (label[1] ?? "").trim();
     if (inline !== "") {
-      for (const part of inline.split(",")) {
+      for (const part of splitEntries(inline)) {
         const entry = entryOf(part, true);
         if (entry !== undefined) paths.push(entry);
       }
