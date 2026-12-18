@@ -13,6 +13,7 @@
 # A change must not be able to switch off its own scan:
 # - The rules come from the image, not the checkout. Build it from the base branch.
 # - `--disable-nosem` ignores `nosemgrep` comments.
+# - `--max-target-bytes 0` scans files over 1 MB, which Semgrep otherwise skips without failing.
 # - Every `.semgrepignore` is removed from the verifier's throwaway checkout, and an empty one at
 #   the top replaces Semgrep's default list, which skips paths such as tests/. To leave paths
 #   out, add `--exclude` options below.
@@ -28,6 +29,6 @@ spec:
   run: >-
     find . -name .semgrepignore -delete && touch .semgrepignore &&
     semgrep scan --config /opt/semgrep/rules --metrics=off --disable-version-check
-    --disable-nosem --error --strict .
+    --disable-nosem --max-target-bytes 0 --error --strict .
   timeout: 10m
   enforcement: hard_mandatory
