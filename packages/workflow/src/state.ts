@@ -1495,7 +1495,16 @@ export function reduceRun(
     }
     case "timer.set": {
       const p = e.payload;
+      // `open` is the only record of whether a deadline still stands: the coordinator schedules the
+      // timers it sees open, and `timerFired` acts on whatever the log has. A timer that already
+      // fired or was canceled stays closed. Every timer id carries its attempt or a counter
+      // (`:queue:<attempt>`, `:approval:<n>`, `:admit:<seq>`), so a set of a closed id is never a
+      // deliberate re-arm.
+      // The sequence advances even for a closed id: ids minted later come from it, so a replay that
+      // undercounted it could mint one that an earlier timer already recorded.
       s.timerSeq++;
+      const known = s.timers[p.timerId];
+      if (known && !known.open) break;
       s.timers[p.timerId] = {
         timerId: p.timerId,
         purpose: p.purpose,
