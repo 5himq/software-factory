@@ -9,6 +9,7 @@ import type { AgentStageRequest, CompiledWorkflow, RunView } from "@agentrail/wo
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startUp, type UpRuntime } from "../src/up.ts";
 import { agentLoader, workerId } from "../src/up-agents.ts";
+import { every } from "../src/up-agents-runtime.ts";
 import { parseUpArgs, UP_USAGE, UP_USAGE_LINE } from "../src/up-args.ts";
 import { laneExecutor } from "../src/up-executor.ts";
 import { startModelProxy } from "../src/up-model-proxy.ts";
@@ -1032,4 +1033,72 @@ it("refuses a model forwarder target outside loopback", async () => {
       lane.close(),
     ),
   ).rejects.toThrow(/loopback/);
+});
+
+describe("every: the coordinator's loops", () => {
+  const MS = 2;
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("holds one timer handle however long it runs, and cancelling clears it", async () => {
+    const real = globalThis.setTimeout;
+    const handles: unknown[] = [];
+    let twentieth = () => {};
+    const scheduled = new Promise<void>((resolve) => {
+      twentieth = resolve;
+    });
+    const set = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      const handle = real(run, ms);
+      if (ms === MS && handles.push(handle) === 20) twentieth();
+      return handle;
+    }) as never);
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      let runs = 0;
+      const cancel = every(
+        MS,
+        async () => void runs++,
+        () => {},
+      );
+      await scheduled;
+      cancel();
+      const cleared = clear.mock.calls.map(([handle]) => handle).filter((h) => handles.includes(h));
+      expect(cleared).toEqual([handles[19]]);
+      await wait(MS * 10);
+      expect(runs).toBe(20);
+      expect(handles).toHaveLength(20);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
+  });
+
+  it("reports a failed run and goes on, and schedules nothing once cancelled mid-run", async () => {
+    const warned: string[] = [];
+    let runs = 0;
+    let release = () => {};
+    let started = () => {};
+    const second = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const cancel = every(
+      MS,
+      async () => {
+        if (++runs === 1) throw new Error("poll failed");
+        started();
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+      (message) => warned.push(message),
+    );
+    await second;
+    expect(warned).toEqual(["poll failed"]);
+    cancel();
+    release();
+    await wait(MS * 10);
+    expect(runs).toBe(2);
+  });
 });
