@@ -390,7 +390,7 @@ describe.skipIf(!pwsh)("install.ps1", () => {
         ...env,
         PATH,
       });
-    return { sums, out, served, prefixDir, install, current: join(prefixDir, "current") };
+    return { sums, out, served, prefixDir, install, env, current: join(prefixDir, "current") };
   }
 
   it("installs the verified Windows archive and fails closed on a bad checksum", async () => {
