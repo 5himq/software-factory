@@ -13,12 +13,12 @@ factory-gates:
     GIT_DEPTH: "0"
     FACTORY_VERSION: "0.2.1"
     FACTORY_SHA256: "07b644b05a04bbd8e8f58147e7097b478eaad889b42d1a29e2cff7735c1dabc2"
-    DOCKER_HOST: tcp://docker:2376
+    # DinD writes its TLS certificates here. The job reaches the daemon through a docker context
+    # (below), not DOCKER_HOST: factory starts docker with only PATH and HOME set.
     DOCKER_TLS_CERTDIR: /certs
-    DOCKER_CERT_PATH: /certs/client
-    DOCKER_TLS_VERIFY: "1"
     GATE_BASE: $CI_MERGE_REQUEST_DIFF_BASE_SHA
   script:
+    - rm -f factory-gate-report.json factory-gate.log
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl ca-certificates docker-cli >/dev/null
     - |
       f="factory-$FACTORY_VERSION-linux-x64"
@@ -36,9 +36,21 @@ factory-gates:
       }
     # Judge with the merge base's gates, never the MR's edited copy.
     - rm -rf .factory && git checkout "$GATE_BASE" -- .factory
+    # factory runs docker with only PATH and HOME, so DOCKER_HOST and the TLS variables never reach
+    # it. Store the DinD endpoint as the current docker context in $HOME/.docker instead.
+    - unset DOCKER_HOST DOCKER_CERT_PATH DOCKER_TLS_VERIFY DOCKER_CONTEXT DOCKER_CONFIG
     - |
-      timeout 60 sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done' || {
-        echo "factory gates: the Docker daemon was not ready after 60s" >&2
+      timeout 60 sh -c 'until [ -s /certs/client/ca.pem ] && [ -s /certs/client/cert.pem ] && [ -s /certs/client/key.pem ]; do sleep 1; done' || {
+        echo "factory gates: the DinD TLS certificates were not in /certs/client after 60s" >&2
+        exit 3
+      }
+    - docker context rm --force factory-dind >/dev/null 2>&1 || true
+    - docker context create factory-dind --docker "host=tcp://docker:2376,ca=/certs/client/ca.pem,cert=/certs/client/cert.pem,key=/certs/client/key.pem" >/dev/null
+    - docker context use factory-dind >/dev/null
+    # Check readiness with the same environment factory gives docker: only PATH and HOME.
+    - |
+      timeout 60 env -i PATH="$PATH" HOME="$HOME" sh -c 'until docker info >/dev/null 2>&1; do sleep 2; done' || {
+        echo "factory gates: the Docker daemon was not ready through the factory-dind context after 60s" >&2
         exit 3
       }
     # Optional: build the runner image (its tag must match the runner's environment.image) with the
