@@ -145,4 +145,98 @@ describe("listGatewayTools", () => {
     expect(result.ok).toBe(true);
     expect(pages).toBe(50);
   });
+
+  it("cancels oversized response streams without buffering the full body", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(256 * 1024);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const g = gateway(
+      () => new Response(stream, { headers: { "content-type": "application/json" } }),
+    );
+    const result = await listGatewayTools({ url: URL_, token: TOKEN, fetch: g.fetch });
+    expect(result).toEqual({ ok: false, error: { code: "bad_response" } });
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThanOrEqual(6);
+  });
+
+  it("reports aborted when the signal fires mid-body and skips teardown DELETE", async () => {
+    const controller = new AbortController();
+    let deleteCalled = false;
+    let streamCancelled = false;
+    const result = await listGatewayTools({
+      url: URL_,
+      token: TOKEN,
+      signal: controller.signal,
+      async fetch(_url, init) {
+        if (init.method === "DELETE") {
+          deleteCalled = true;
+          return new Response(null, { status: 204 });
+        }
+        const body = JSON.parse(String(init.body)) as { id?: number; method?: string };
+        if (body.method === "initialize") {
+          return json(
+            { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } },
+            { "mcp-session-id": "s-abort" },
+          );
+        }
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        const stalled = new ReadableStream<Uint8Array>(
+          {
+            pull() {
+              queueMicrotask(() => controller.abort());
+            },
+            cancel() {
+              streamCancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(stalled, { headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    expect(result).toEqual({ ok: false, error: { code: "aborted" } });
+    expect(streamCancelled).toBe(true);
+    expect(deleteCalled).toBe(false);
+  });
+
+  it("passes an abort signal to session teardown DELETE", async () => {
+    let deleteSignal: AbortSignal | undefined;
+    const controller = new AbortController();
+    const result = await listGatewayTools({
+      url: URL_,
+      token: TOKEN,
+      signal: controller.signal,
+      async fetch(_url, init) {
+        if (init.method === "DELETE") {
+          deleteSignal = init.signal ?? undefined;
+          return new Promise<Response>((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+              once: true,
+            });
+            queueMicrotask(() => controller.abort());
+          });
+        }
+        const body = JSON.parse(String(init.body)) as { id?: number; method?: string };
+        if (body.method === "initialize") {
+          return json(
+            { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18" } },
+            { "mcp-session-id": "s-teardown" },
+          );
+        }
+        if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+        return json({ jsonrpc: "2.0", id: body.id, result: { tools: [] } });
+      },
+    });
+    expect(result).toEqual({ ok: true, protocolVersion: "2025-06-18", tools: [] });
+    expect(deleteSignal?.aborted).toBe(true);
+  });
 });
