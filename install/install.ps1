@@ -5,9 +5,11 @@
 #   irm https://get.agentrail.co/install.ps1 | iex
 #   & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -EnrollUrl <url> -Token <token> -InstallService
 #
-# Downloads factory-<version>-windows-<arch>.zip, verifies it against SHA256SUMS, unpacks it to
-# %LOCALAPPDATA%\Agentrail\current and adds its bin directory to the user PATH. Nothing is
-# installed unless the checksum matches. Each parameter can also come from the environment:
+# Downloads factory-<version>-windows-<arch>.zip, verifies it against SHA256SUMS and against the
+# build provenance GitHub attests for the release, unpacks it to %LOCALAPPDATA%\Agentrail\current
+# and adds its bin directory to the user PATH. Nothing is installed unless both checks pass:
+# SHA256SUMS comes from the same origin as the archive, so on its own it cannot tell a corrupted
+# download from a substituted one. Each parameter can also come from the environment:
 # FACTORY_VERSION, FACTORY_RELEASE_BASE_URL, FACTORY_PREFIX_DIR, FACTORY_ENROLL_URL and
 # FACTORY_ENROLL_TOKEN.
 param(
@@ -16,7 +18,8 @@ param(
   [string]$PrefixDir = $(if ($env:FACTORY_PREFIX_DIR) { $env:FACTORY_PREFIX_DIR } else { Join-Path $env:LOCALAPPDATA 'Agentrail' }),
   [string]$EnrollUrl = $env:FACTORY_ENROLL_URL,
   [string]$Token = $env:FACTORY_ENROLL_TOKEN,
-  [switch]$InstallService
+  [switch]$InstallService,
+  [switch]$AllowUnverified
 )
 
 function Install-AgentrailFactory {
@@ -27,7 +30,8 @@ function Install-AgentrailFactory {
     [string]$PrefixDir,
     [string]$EnrollUrl,
     [string]$Token,
-    [bool]$InstallService
+    [bool]$InstallService,
+    [bool]$AllowUnverified
   )
   # Errors throw instead of calling exit, so `irm | iex` never closes the caller's window.
   $ErrorActionPreference = 'Stop'
@@ -96,6 +100,24 @@ function Install-AgentrailFactory {
     if ($expected -ne $actual) { throw "factory-install: checksum mismatch for $archive (expected $expected, got $actual)" }
     Say 'checksum verified'
 
+    # The release archives are attested by the release workflow. gh checks that attestation against
+    # this repository, so a substituted archive fails here even when its checksum matches a
+    # substituted SHA256SUMS.
+    if (Get-Command gh -ErrorAction SilentlyContinue) {
+      # The source ref and signer workflow pin the attestation to this release's tag and to the
+      # workflow that builds it, so a compromised mirror cannot substitute an older attested
+      # archive for the version being installed.
+      & gh attestation verify $zip --repo $repository `
+        --source-ref "refs/tags/v$Version" `
+        --signer-workflow "$repository/.github/workflows/release.yml" | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "factory-install: could not verify the build provenance of $archive against $repository (run gh auth login if gh is not signed in)" }
+      Say 'provenance verified'
+    } elseif ($AllowUnverified) {
+      Say 'warning: gh is not installed, so the release provenance was not verified'
+    } else {
+      throw 'factory-install: gh is required to verify the release provenance: install it from https://cli.github.com, or pass -AllowUnverified to install without that check'
+    }
+
     $unpack = Join-Path $tmp 'unpack'
     Expand-Archive -LiteralPath $zip -DestinationPath $unpack -Force
     $extracted = Join-Path $unpack $name
@@ -147,4 +169,5 @@ function Install-AgentrailFactory {
 }
 
 Install-AgentrailFactory -Version $Version -ReleaseBaseUrl $ReleaseBaseUrl -PrefixDir $PrefixDir `
-  -EnrollUrl $EnrollUrl -Token $Token -InstallService $InstallService.IsPresent
+  -EnrollUrl $EnrollUrl -Token $Token -InstallService $InstallService.IsPresent `
+  -AllowUnverified $AllowUnverified.IsPresent

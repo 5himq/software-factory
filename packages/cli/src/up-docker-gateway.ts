@@ -154,6 +154,7 @@ export function dockerGatewaySandboxes(options: DockerGatewayOptions = {}): Agen
             image: DEFAULT_AGENT_IMAGE,
             containerNamePrefix: "agentrail-agent",
             gatewayImage,
+            previewGatewayImage,
             resolveSecret: resolve,
             ...(mcpGateway ? { mcpGateway } : {}),
           }))

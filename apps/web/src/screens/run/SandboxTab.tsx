@@ -8,8 +8,9 @@ import { LimitsView } from "../../components/agent/LimitsView.tsx";
 import { LiveSession } from "../../components/agent/LiveSession.tsx";
 import { Previews } from "../../components/agent/Previews.tsx";
 import { Section } from "../../components/bits.tsx";
-import { useCaps, useNow, usePreviews, useViewer } from "../../data/react.tsx";
+import { useCaps, useFactory, useNode, useNow, usePreviews, useViewer } from "../../data/react.tsx";
 import { clock, minutes, money, relative } from "../../lib/format.ts";
+import { isReplica, may } from "../../model/access.ts";
 import { spendAgainst } from "../../model/estimate.ts";
 import { limitRows } from "../../model/limits.ts";
 import { runningAttempts } from "../../model/session.ts";
@@ -36,8 +37,11 @@ function AgentSandbox({ run }: { run: RunDetail }) {
   const sb = run.sandbox as
     | (NonNullable<RunDetail["sandbox"]> & { commandControl?: true; control?: ConsoleHold })
     | undefined;
+  const { client } = useFactory();
   const viewer = useViewer();
+  const node = useNode();
   const steerer = useCaps(run.requesterId).actions.has("guide");
+  const canRequestPreview = !isReplica(node) && may(viewer, "read");
   const change = run.artifactViews?.findLast((a) => a.type === "git/change" && !a.supersededBy);
 
   const attempts = run.stageRuns ?? [];
@@ -48,7 +52,8 @@ function AgentSandbox({ run }: { run: RunDetail }) {
   return (
     <div className="sf-stack">
       <LiveSession run={run} />
-      {change?.git &&
+      {client.source !== "fixtures" &&
+        change?.git &&
         (run.state === "awaiting_approval" ||
           run.state === "approved" ||
           (run.artifact?.pr?.headSha === change.git.headSha &&
@@ -60,6 +65,7 @@ function AgentSandbox({ run }: { run: RunDetail }) {
             target={{ artifactHash: change.hash, headSha: change.git.headSha }}
             actor={viewer.id}
             steerer={steerer}
+            canRequest={canRequestPreview}
           />
         )}
       {viewer.mode === "team" && steerer && running && sb?.commandControl && (

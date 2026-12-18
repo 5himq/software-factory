@@ -2,6 +2,50 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.4.0 — 2026-12-17
+
+This release introduces the local `factory daemon` (`@agentrail/daemon`), desktop `/workspace` IDE and macOS Electron shell, mobile v2 parity with iOS widgets and Live Activities, end-to-end encrypted QR desktop pairing, Rust stack detection in `factory init`, and a batch of security and reliability fixes across verification, installers, forges, hosted mode, and the workflow engine.
+
+### Added
+
+- Add `factory daemon` (`@agentrail/daemon`) with a persistent PTY multiplexer, git worktree manager, Session Vault search, and single-use QR pairing host (#193).
+- Add X25519/AES-256-GCM end-to-end encrypted pairing and ciphertext-only relay broker in `@agentrail/relay` (#193).
+- Add the `/workspace` desktop IDE route in the web app with split-pane layout, worktree sidebar, hybrid terminal/chat pane, code/diff pane with inline diff comments, multi-agent compare, Browser Preview and Design Mode, Fleet Launcher, Session Vault search, and Skills/Hooks/Plugin Studio (#193).
+- Accept, validate, and persist inline `diffComments` on `decide` and `guide` actions across the server, workflow, and SDK (#193).
+- Add the macOS Electron desktop shell (multi-window manager, menu-bar popover, Keychain store, daemon/updater controllers) and macOS Notification Center WidgetKit target (#193).
+- Overhaul the mobile app with a 5-tab Apple HIG navigation shell, unified Live Sessions with QR pairing and ANSI terminal, multi-tab Run Detail with inline diff/plan comments, Insights/Budgets/Benchmarks/Workflows/Runners views, iOS WidgetKit widgets and Dynamic Island Live Activities (with APNs push driver and hosted widget/Live Activity APIs), and in-app Delete Account (#193).
+- Add `@agentrail/design-tokens` with shared palette, typography, and layout tokens plus Swift/CSS generators (#193).
+- Detect Rust (Cargo) stacks in `factory init` (#213).
+- Support multi-segment model IDs in `@agentrail/model-proxy` (#191).
+- Show a static landing page to logged-out visitors in the web app (#203).
+
+### Changed
+
+- Price namespaced models in `@agentrail/model-proxy` by their resolved route rather than guessing (#193).
+- Pin dependency ranges, align Go toolchain versions, and add a non-root `USER` to starter verifier images (#229).
+
+### Fixed
+
+- Allow direct execution on every runner in `factory gate run --isolation local` (#186).
+- Resolve script paths with `fileURLToPath` instead of `URL.pathname` for Windows and encoded path safety (#162).
+- Return `inconclusive` from intent scope gates when the scope comes from the PR body (#158).
+- Fence hosted sink calls with the currently resolved generation (#218).
+- Attach the workflow scheduler's stop listener once rather than once per idle poll (#219).
+- Clamp execution gate timeouts to the maximum value a timer can hold (#220).
+- Protect dirty git worktrees from automatic stale pruning (#193).
+- Look up pending hosted device logins by user-code hash (#241), map expired device codes on the web device preview route, and omit the request body on device preview GET (#217).
+- Handle unavailable review previews gracefully, expose Config Studio in web navigation, and forward `previewGatewayImage` from `factory up` (#278).
+
+### Security
+
+- Verify release provenance attestations before installing (#223).
+- Carry a full 128-bit verification pass key instead of 48 bits (#150).
+- Keep the runner device code out of the approval URL to prevent device-approval phishing (#217).
+- Verify Bitbucket source-branch restrictions before merging (#167).
+- Harden hosted mobile SSO binding, constant-time digest comparisons, device user-codes, and approval throttling (#165).
+- Key solo-mode GitHub review identities by numeric user ID instead of mutable login (#164).
+- Harden hosted Live Activities and authorization, daemon state locks and caches, Electron transport/lifecycle, web Design Mode, and mobile ANSI/privacy redaction (#193).
+
 ## 0.3.0 — 2026-12-16
 
 All proprietary affectUI Pro UI restrictions are gone: the repository now ships under OSI-approved open-source licenses (Apache-2.0, with MIT and permissive third-party notices in `THIRD_PARTY.md`). This release also adds `factory doctor`, broadens stack detection in `factory init`, and closes a set of security findings in merging, gates, the GitHub Action and hosted mode.

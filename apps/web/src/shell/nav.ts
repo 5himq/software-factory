@@ -48,7 +48,7 @@ const NAV: NavItem[] = [
   { to: "/workspace", label: "Workspace", needs: "agents", orDesktop: true },
   { to: "/work-items", label: "Work items", needs: "workItems" },
   { to: "/workflows", label: "Workflows", needs: "workflows" },
-  { to: "/config", label: "Config Studio", needs: "workflows" },
+  { to: "/config", label: "Config Studio", needs: "ledger" },
   { to: "/benchmarks", label: "Benchmarks", needs: "ledger" },
   { to: "/review", label: "Review queue", count: "review", needs: "catalog" },
   { to: "/insights", label: "Insights", needs: "ledger" },
