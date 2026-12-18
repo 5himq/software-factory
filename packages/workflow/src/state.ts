@@ -1410,7 +1410,11 @@ export function reduceRun(
     }
     case "approval.expired": {
       const a = s.approvals[e.payload.approvalId];
-      if (a) a.status = "expired";
+      // An expiry only closes an approval that is still waiting: the timer can fire after the
+      // decision (its cancel is a separate event, and a late expiry can arrive after it), and a
+      // satisfied approval must not become expired. The approvals reducer guards this the same way.
+      if (a?.status !== "open") break;
+      a.status = "expired";
       break;
     }
     case "approval.escalated": {
