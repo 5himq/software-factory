@@ -120,12 +120,44 @@ function convertPrompt(body: string, bodyLine: number, warnings: SymphonyWarning
   return converted.trim();
 }
 
-/** The model in a Codex command: `-m x`, `--model x`, `--model=x`, or `--config 'model="x"'`. */
+/** Splits a command line into arguments: quotes and backslashes, but no expansion. */
+function shellWords(command: string): string[] {
+  const words: string[] = [];
+  let word: string | undefined;
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i] as string;
+    if (c === "\\" && quote !== "'" && i + 1 < command.length) word = (word ?? "") + command[++i];
+    else if (quote !== "") {
+      if (c === quote) quote = "";
+      else word = (word ?? "") + c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      word ??= "";
+    } else if (/\s/.test(c)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else word = (word ?? "") + c;
+  }
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
+/** The model in a Codex command: `-m x`, `--model x`, or `-c`/`--config` with the key `model`. */
 function codexModel(command: string): string | undefined {
-  const name =
-    /(?:^|\s)(?:--model[=\s]|-m\s)\s*["']?([A-Za-z0-9][A-Za-z0-9.:_-]*)/.exec(command)?.[1] ??
-    /(?:^|[\s"'])model=\\?["']?([A-Za-z0-9][A-Za-z0-9.:_-]*)/.exec(command)?.[1];
-  return name === undefined ? undefined : `openai/${name}`;
+  const words = shellWords(command);
+  let model: string | undefined;
+  for (let i = 0; i < words.length; i++) {
+    const [, flag, inline] = /^(--[a-z-]+)=(.*)$/s.exec(words[i] as string) ?? [];
+    const name = flag ?? words[i];
+    if (!["-m", "--model", "-c", "--config"].includes(name as string)) continue;
+    const value = inline ?? words[++i] ?? "";
+    if (name === "-m" || name === "--model") model = value;
+    else model = /^\s*model\s*=\s*["']?([^"']*)["']?\s*$/.exec(value)?.[1] ?? model;
+  }
+  return model !== undefined && /^[A-Za-z0-9][A-Za-z0-9.:_-]*$/.test(model)
+    ? `openai/${model}`
+    : undefined;
 }
 
 export function parseSymphony(text: string): SymphonyParsed {

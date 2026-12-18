@@ -29,12 +29,14 @@ function defaultAgent(content: string, from: SymphonyImport): string {
 }
 
 /** The imported prompt as the implement agent. Symphony has one agent, and it writes the code. */
-function implementAgent(prompt: string, from: SymphonyImport): string {
+function implementAgent(prompt: string, from: SymphonyImport, template: string): string {
+  // Without an imported limit, keep the default agent's.
+  const maxTurns = from.maxTurns ?? /^max_turns: (\d+)$/m.exec(template)?.[1];
   return `---
 name: implement
 description: Implements a work item. Imported from a Symphony WORKFLOW.md.
 permissions: workspace_write
-${from.model ? `model: ${JSON.stringify(from.model)}\n` : ""}${from.maxTurns ? `max_turns: ${from.maxTurns}\n` : ""}---
+${from.model ? `model: ${JSON.stringify(from.model)}\n` : ""}${maxTurns ? `max_turns: ${maxTurns}\n` : ""}---
 
 ${prompt}
 
@@ -73,10 +75,21 @@ function symphonyFiles(root: string, from: SymphonyImport, rt: InitRuntime): Tem
         ? file.content
         : prompt === undefined
           ? defaultAgent(file.content, from)
-          : implementAgent(prompt, from),
+          : implementAgent(prompt, from, file.content),
       file.path,
     ),
   }));
+}
+
+/** Every file with what writing it would do. Reads only. */
+function plan(root: string, factoryDir: string, from: SymphonyImport, rt: InitRuntime) {
+  return symphonyFiles(root, from, rt).map((file) => {
+    const abs = join(factoryDir, file.path);
+    const current = existsSync(abs) ? readFileSync(abs, "utf8") : undefined;
+    const action =
+      current === undefined ? "created" : current === file.content ? "unchanged" : "updated";
+    return { ...file, abs, action } as const;
+  });
 }
 
 export async function importSymphony(args: ImportSymphonyArgs, rt: InitRuntime): Promise<number> {
@@ -99,26 +112,33 @@ export async function importSymphony(args: ImportSymphonyArgs, rt: InitRuntime):
     return fail(`not a directory: ${args.out ?? "."}`);
   const factoryDir = join(root, ".factory");
 
-  const planned = symphonyFiles(root, parsed.value, rt).map((file) => {
-    const path = join(factoryDir, file.path);
-    const current = existsSync(path) ? readFileSync(path, "utf8") : undefined;
-    const action =
-      current === undefined ? "created" : current === file.content ? "unchanged" : "updated";
-    return { ...file, abs: path, action } as const;
-  });
-  const conflicts = planned.filter((file) => file.action === "updated");
-  if (conflicts.length > 0 && !args.force)
-    return fail(
-      `nothing was written: ${conflicts.map((file) => `.factory/${file.path}`).join(", ")} already ${conflicts.length === 1 ? "exists" : "exist"} with other content (--force overwrites)`,
-    );
+  let planned: ReturnType<typeof plan>;
+  try {
+    planned = plan(root, factoryDir, parsed.value, rt);
+    const conflicts = [
+      ...planned.filter((file) => file.action === "updated").map((file) => `.factory/${file.path}`),
+      ...writeSchemas(factoryDir, ".factory", { overwrite: false, write: false })
+        .filter((file) => file.action === "stale")
+        .map((file) => file.path),
+    ];
+    if (conflicts.length > 0 && !args.force)
+      return fail(
+        `nothing was written: ${conflicts.join(", ")} already ${conflicts.length === 1 ? "exists" : "exist"} with other content (--force overwrites)`,
+      );
 
-  if (!args.dryRun) {
-    for (const file of planned) {
-      if (file.action === "unchanged") continue;
-      mkdirSync(dirname(file.abs), { recursive: true });
-      writeFileSync(file.abs, file.content);
+    if (!args.dryRun) {
+      for (const file of planned) {
+        if (file.action === "unchanged") continue;
+        mkdirSync(dirname(file.abs), { recursive: true });
+        writeFileSync(file.abs, file.content);
+      }
+      writeSchemas(factoryDir, ".factory", { overwrite: args.force, write: true });
     }
-    writeSchemas(factoryDir, ".factory", { overwrite: args.force, write: true });
+  } catch (error) {
+    // Such as a directory where a file belongs, or no permission. Anything else is a bug.
+    const { code, path } = error as NodeJS.ErrnoException;
+    if (code === undefined) throw error;
+    return fail(`can't read or write ${path ?? factoryDir} (${code})`);
   }
 
   rt.out(

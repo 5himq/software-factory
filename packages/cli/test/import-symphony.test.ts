@@ -156,6 +156,22 @@ describe("factory import-symphony", () => {
     expect((await imported(repo)).stdout).toContain("unchanged .factory/factory.yaml");
   });
 
+  it("writes nothing when a schema copy differs, or when a path can't be read", async () => {
+    const stale = repoWith(fixture("github"));
+    stale.write({ ".factory/.schemas/factory.schema.json": "{}\n" });
+    const refused = await imported(stale);
+    expect(refused.code).toBe(2);
+    expect(refused.stderr).toContain(".factory/.schemas/factory.schema.json already exists");
+    expect(existsSync(join(stale.dir, ".factory/factory.yaml"))).toBe(false);
+
+    const blocked = repoWith(fixture("github"));
+    blocked.write({ ".factory/factory.yaml/inside": "x\n" });
+    const failed = await imported(blocked);
+    expect(failed.code).toBe(2);
+    expect(failed.stderr).toContain("EISDIR");
+    expect(existsSync(join(blocked.dir, ".factory/agents"))).toBe(false);
+  });
+
   it("exits 2 for a missing or malformed file", async () => {
     const missing = repoWith("x");
     missing.remove("WORKFLOW.md");
@@ -191,6 +207,20 @@ describe("parseSymphony", () => {
     expect(model("codex --model=gpt-5.5 app-server")).toBe("openai/gpt-5.5");
     expect(model("codex --config 'model=\"gpt-5.5\"' app-server")).toBe("openai/gpt-5.5");
     expect(model("codex --config model_reasoning_effort=high app-server")).toBeUndefined();
+    expect(model("codex -c model=gpt-5.5 app-server")).toBe("openai/gpt-5.5");
+    // Only a real argument counts, not text inside another one.
+    expect(
+      model("codex --config 'developer_instructions=\"model=not-a-model\"' app-server"),
+    ).toBeUndefined();
+    expect(model("codex --config 'notes=\"use --model x\"' app-server")).toBeUndefined();
+  });
+
+  it("keeps the default turn limit when the file sets none", async () => {
+    const repo = repoWith("Go.\n");
+    expect((await imported(repo)).code).toBe(0);
+    const agent = await loadAgent(join(repo.dir, ".factory"), "implement");
+    if (!agent.ok) throw new Error(agent.error.message);
+    expect(agent.value.meta.max_turns).toBe(150);
   });
 
   it("keeps only the first label, and no label that could break the YAML it is written to", () => {
