@@ -8,16 +8,22 @@ import { assertVersion } from "../../scripts/release/sha256sums.ts";
 /** The token both installers carry for the release they are pinned to. */
 export const PLACEHOLDER = "__FACTORY_PINNED_VERSION__";
 
-/** A release tag — `v1.2.3` or `v1.2.3-rc1` — and nothing looser (no `v1.2.3.4`, no `nightly`). */
-const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+/**
+ * A final release tag — `v1.2.3`, with no prerelease suffix. The auto-pin considers only these:
+ * the public one-line installer should never default to a prerelease, and git's version ordering
+ * of a prerelease relative to its final release (`v1.10.0-rc1` vs `v1.10.0`) is configuration
+ * dependent, so excluding prereleases also keeps "newest" unambiguous. An operator who wants a
+ * prerelease names it explicitly in FACTORY_PIN_VERSION.
+ */
+const FINAL_RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
 
 /**
  * The release version to pin the staged installers to, without a leading `v`, or undefined to
  * leave them on `latest`. An explicit FACTORY_PIN_VERSION is the operator's word: a malformed one
- * is their error and throws. Otherwise `listTags` supplies the reachable tags newest-version
- * first; the first that is release-shaped is the pin, so a non-release or malformed tag is skipped
- * rather than aborting staging, and when none qualifies the pin is left unset so a checkout
- * without release tags still stages.
+ * is their error and throws, and it may name a prerelease. Otherwise `listTags` supplies the
+ * reachable tags newest-version first; the first final release is the pin, so a prerelease,
+ * non-release, or malformed tag is skipped rather than aborting staging, and when none qualifies
+ * the pin is left unset so a checkout without release tags still stages.
  */
 export function resolvePin(
   explicit: string | undefined,
@@ -31,7 +37,7 @@ export function resolvePin(
   } catch {
     return undefined;
   }
-  const release = tags.map((tag) => tag.trim()).find((tag) => RELEASE_TAG.test(tag));
+  const release = tags.map((tag) => tag.trim()).find((tag) => FINAL_RELEASE_TAG.test(tag));
   return release ? assertVersion(release.replace(/^v/, "")) : undefined;
 }
 

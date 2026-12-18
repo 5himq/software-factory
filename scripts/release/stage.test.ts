@@ -24,6 +24,16 @@ describe("stage.ts release pin", () => {
     expect(resolvePin(undefined, () => ["nightly", "latest"])).toBeUndefined();
   });
 
+  it("auto-pins the final release, never a prerelease that git may order first", () => {
+    // git's -v:refname can list v1.10.0-rc1 before v1.10.0; the final release must win.
+    expect(resolvePin(undefined, () => ["v1.10.0-rc1", "v1.10.0"])).toBe("1.10.0");
+    expect(resolvePin(undefined, () => ["v1.10.0", "v1.10.0-rc1"])).toBe("1.10.0");
+    // Only a prerelease reachable: skip it for the default installer (falls back to latest).
+    expect(resolvePin(undefined, () => ["v1.0.0-rc1"])).toBeUndefined();
+    // An operator can still pin a prerelease explicitly.
+    expect(resolvePin("v1.0.0-rc1", () => [])).toBe("1.0.0-rc1");
+  });
+
   it("leaves the pin unset when there is no version and no tag, so staging still runs", () => {
     expect(resolvePin(undefined, noTags)).toBeUndefined();
     expect(resolvePin(undefined, throwListing)).toBeUndefined();
