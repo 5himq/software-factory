@@ -69,9 +69,9 @@ function entryOf(raw: string, needsPathShape: boolean): string | undefined {
 }
 
 /**
- * Splits the `Scope:` line on commas outside `{...}` and backticks: `src/{api,web}/**` is one
- * entry. Escapes and `[...]` classes follow the glob matcher (glob.ts), so a brace inside them
- * is literal. When grouping yields an entry the plain comma split wouldn't, and `entryOf`
+ * Splits the `Scope:` line on commas outside `{...}`: `src/{api,web}/**` is one entry, in
+ * backticks or not. Escapes and `[...]` classes follow the glob matcher (glob.ts): a brace
+ * inside them is literal, and a class never spans a `/`. When grouping yields an entry the plain comma split wouldn't, and `entryOf`
  * drops it (an unclosed `{`, a space inside a group), the line splits on every comma as
  * before: grouping must never turn a declared scope into no scope.
  */
@@ -79,15 +79,12 @@ function splitEntries(line: string): string[] {
   const parts: string[] = [];
   let start = 0;
   let depth = 0;
-  let ticked = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
-    if (c === "`") ticked = !ticked;
-    else if (ticked) continue;
-    else if (c === "\\") i++;
+    if (c === "\\") i++;
     else if (c === "[") {
       const close = line.indexOf("]", i + 2);
-      if (close !== -1) i = close;
+      if (close !== -1 && !line.slice(i, close).includes("/")) i = close;
     } else if (c === "{") depth++;
     else if (c === "}" && depth > 0) depth--;
     else if (c === "," && depth === 0) {
@@ -98,7 +95,7 @@ function splitEntries(line: string): string[] {
   parts.push(line.slice(start));
   const plain = line.split(",");
   const kept = parts.every((part) => plain.includes(part) || entryOf(part, true) !== undefined);
-  return depth === 0 && !ticked && kept ? parts : plain;
+  return depth === 0 && kept ? parts : plain;
 }
 
 /**
