@@ -68,6 +68,28 @@ function entryOf(raw: string, needsPathShape: boolean): string | undefined {
   return text;
 }
 
+/** Splits the `Scope:` line on commas outside `{...}` and backticks: `src/{api,web}/**` is one entry. */
+function splitEntries(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let ticked = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "`") ticked = !ticked;
+    else if (ticked) continue;
+    else if (c === "{") depth++;
+    else if (c === "}" && depth > 0) depth--;
+    else if (c === "," && depth === 0) {
+      parts.push(line.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(line.slice(start));
+  // An unclosed { or ` is a typo: split as before rather than swallow the rest of the line.
+  return depth === 0 && !ticked ? parts : line.split(",");
+}
+
 /**
  * Reads a declared scope out of a work item's text. Two forms count:
  *
@@ -92,7 +114,7 @@ export function scopeFromText(text: string): DeclaredScope | null {
     if (!label) continue;
     const inline = (label[1] ?? "").trim();
     if (inline !== "") {
-      for (const part of inline.split(",")) {
+      for (const part of splitEntries(inline)) {
         const entry = entryOf(part, true);
         if (entry !== undefined) paths.push(entry);
       }

@@ -245,6 +245,14 @@ describe("scopeFromText", () => {
     });
   });
 
+  it("keeps a {a,b} glob on the Scope: line as one entry, in backticks or not", () => {
+    expect(scopeFromText("Scope: src/{api,web}/**, `docs/{a,b}.md`")).toEqual({
+      paths: ["src/{api,web}/**", "docs/{a,b}.md"],
+    });
+    // An unclosed brace still splits at commas, as it did before.
+    expect(scopeFromText("Scope: src/{api, docs/**")).toEqual({ paths: ["src/{api", "docs/**"] });
+  });
+
   it("reads a list under a Scope heading or label", () => {
     const body = [
       "## Problem",
