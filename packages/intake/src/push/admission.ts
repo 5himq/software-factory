@@ -30,6 +30,7 @@ export interface PushAdmissionStore {
 const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === "ENOENT";
 
 function syncDirectory(path: string) {
+  if (process.platform === "win32") return;
   const fd = openSync(path, "r");
   try {
     fsyncSync(fd);
