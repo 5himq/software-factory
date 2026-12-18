@@ -49,7 +49,9 @@ async function syntheticRelease(target: Target, out: string): Promise<string> {
   mkdirSync(join(stage, name, "share/factory/web"), { recursive: true });
   writeFileSync(
     join(stage, name, `bin/factory${exe}`),
-    `#!/bin/sh\nif [ "$1" = --version ]; then echo ${VERSION}; else echo "$*" >> "$FACTORY_TEST_LOG"; fi\n`,
+    // Logs each invocation's argv; for `runner enroll` it also records the enrollment token it
+    // received in the environment, so a test can prove the token travels by env and not on argv.
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo ${VERSION}; else echo "$*" >> "$FACTORY_TEST_LOG"; if [ "$1 $2" = "runner enroll" ]; then echo "env FACTORY_ENROLL_TOKEN=\${FACTORY_ENROLL_TOKEN:-}" >> "$FACTORY_TEST_LOG"; fi; fi\n`,
   );
   writeFileSync(join(stage, name, `bin/factory-net${exe}`), "#!/bin/sh\necho factory-net\n");
   writeFileSync(join(stage, name, "share/factory/web/index.html"), "<!doctype html>\n");
@@ -260,9 +262,15 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
         env,
       );
       expect(result.code).toBe(0);
-      expect(readFileSync(env.FACTORY_TEST_LOG, "utf8")).toBe(
-        "runner enroll --url https://factory.example.test --token sfe_test-token\nrunner service install\n",
+      const log = readFileSync(env.FACTORY_TEST_LOG, "utf8");
+      // The token reaches `factory runner enroll` through the environment, never its argv, so it
+      // stays out of the process list; the enroll argv carries only the public URL.
+      expect(log).toBe(
+        "runner enroll --url https://factory.example.test\n" +
+          "env FACTORY_ENROLL_TOKEN=sfe_test-token\n" +
+          "runner service install\n",
       );
+      expect(log).not.toContain("--token");
     } finally {
       served.server.close();
     }

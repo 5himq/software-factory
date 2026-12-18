@@ -2,7 +2,12 @@
 # Agentrail factory installer for macOS and Linux (https://get.agentrail.co).
 #
 #   curl -fsSL https://get.agentrail.co | sh
-#   curl -fsSL https://get.agentrail.co | sh -s -- --enroll <url> <token> --service
+#   FACTORY_ENROLL_URL=<url> FACTORY_ENROLL_TOKEN="$(cat enroll.token)" \
+#     sh -c "$(curl -fsSL https://get.agentrail.co)" -- --service
+#
+# Prefer the FACTORY_ENROLL_* environment variables over `--enroll <url> <token>`: a single-use
+# enrollment token passed on argv lands in shell history and /proc/<pid>/cmdline. The --enroll
+# flag still works for non-interactive automation.
 #
 # Downloads the release archive for this machine, verifies it against SHA256SUMS and against the
 # build provenance GitHub attests for the release, unpacks it under FACTORY_PREFIX_DIR and links
@@ -34,6 +39,8 @@ Usage: install.sh [--version <version>] [--enroll <url> <token>] [--service] [--
 
   --version <version>     install this release instead of the latest one
   --enroll <url> <token>  enroll this machine as a runner after installing
+                          (prefer FACTORY_ENROLL_URL and FACTORY_ENROLL_TOKEN: a token on
+                          argv is visible in shell history and /proc/<pid>/cmdline)
   --service               install the runner as a background service after installing
   --allow-unverified      install without the provenance check when gh is not installed
   -h, --help              show this help
@@ -257,7 +264,9 @@ esac
 
 if [ -n "$enroll_url" ]; then
   say "enrolling this machine as a runner with $enroll_url"
-  "$install_dir/factory" runner enroll --url "$enroll_url" --token "$enroll_token"
+  # Hand the token to the child in the environment, never on its argv, so it stays out of the
+  # process list (/proc/<pid>/cmdline) for the duration of the enroll call.
+  FACTORY_ENROLL_TOKEN="$enroll_token" "$install_dir/factory" runner enroll --url "$enroll_url"
 fi
 if [ "$service" = 1 ]; then
   say "installing the runner service"

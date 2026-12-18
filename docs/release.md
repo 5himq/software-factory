@@ -47,21 +47,33 @@ These are separate publishing steps. The GitHub release alone does not enable th
 | `FACTORY_RELEASE_BASE_URL` | `https://github.com/agentrail-co/software-factory/releases/download` (HTTPS only, except a server on `127.0.0.1` or `localhost`) |
 | `FACTORY_INSTALL_DIR` | `$HOME/.local/bin` |
 | `FACTORY_PREFIX_DIR` | `$HOME/.local/share/agentrail` |
-| `--enroll <url> <token>`, or `FACTORY_ENROLL_URL` and `FACTORY_ENROLL_TOKEN` | After installing, run `factory runner enroll --url <url> --token <token>` |
+| `FACTORY_ENROLL_URL` and `FACTORY_ENROLL_TOKEN` (preferred), or `--enroll <url> <token>` | After installing, run `factory runner enroll --url <url> --token <token>`. Prefer the environment variables so the single-use token stays out of shell history and the process list. |
 | `--service` | After installing (and enrolling), run `factory runner service install` |
 | `--allow-unverified` | Install without the provenance check when `gh` is not installed |
 
 ```sh
-curl -fsSL https://get.agentrail.co | sh -s -- --enroll https://factory.example.com sfe_... --service
+FACTORY_ENROLL_URL=https://factory.example.com \
+  FACTORY_ENROLL_TOKEN="$(cat enroll.token)" \
+  sh -c "$(curl -fsSL https://get.agentrail.co)" -- --service
 ```
+
+The token is read from a file into the environment before the installer runs, so it never lands in shell history or a parent process's argv. The installer passes it to `factory runner enroll` through the environment as well, keeping it off the child's `/proc/<pid>/cmdline`. `--enroll <url> <token>` still works for non-interactive automation.
 
 `install.ps1` runs on Windows PowerShell 5.1 and PowerShell 7. It detects x64 or arm64, verifies `factory-<version>-windows-<arch>.zip` with `Get-FileHash -Algorithm SHA256` and its build provenance with `gh attestation verify`, extracts it to `%LOCALAPPDATA%\Agentrail\current` and adds `current\bin` to the user `PATH` if it is missing. It takes `-Version`, `-ReleaseBaseUrl`, `-EnrollUrl`, `-Token`, `-InstallService` and `-AllowUnverified` (or the `FACTORY_*` variables above, plus `FACTORY_PREFIX_DIR`). To pass parameters through `irm`, build a script block:
 
 ```powershell
-& ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -EnrollUrl https://factory.example.com -Token sfe_... -InstallService
+$env:FACTORY_ENROLL_URL = 'https://factory.example.com'
+$env:FACTORY_ENROLL_TOKEN = (Get-Content enroll.token -Raw).Trim()
+try {
+  & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -InstallService
+} finally {
+  Remove-Item Env:\FACTORY_ENROLL_URL, Env:\FACTORY_ENROLL_TOKEN -ErrorAction SilentlyContinue
+}
 ```
 
-Enrollment tokens are single use and short lived. Prefer the environment variables on shared machines so the token stays out of shell history.
+The `finally` clears both variables from the session even if the download or install fails before enrollment: the token so a later process started from that session can't inherit a still-usable one, and the URL with it, since the installer requires the pair and a leftover URL alone would fail a later plain install instead of letting it proceed without enrolling. (The POSIX example above already scopes both to the installer process, so neither enters the calling shell.)
+
+Enrollment tokens are single use and short lived, but argv is visible in shell history and in `/proc/<pid>/cmdline` while the installer runs. Prefer `FACTORY_ENROLL_TOKEN` (kept in a file the shell reads, not pasted inline); `-Token <value>` and `--enroll <url> <token>` remain available for scripted non-interactive installs.
 
 The Docker gateway image is built once per machine from the installed release:
 
