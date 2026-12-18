@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { fail } from "./model.ts";
+/** Both generations sign the bare name so old servers can revoke the shared nonce. */
 export const sessionName = "sf_hosted_session",
   workspaceName = "sf_hosted_workspace";
 /** Constant-time comparison of two stored hash strings. */
@@ -8,6 +9,12 @@ export function sameHash(a: string, b: string) {
     y = Buffer.from(b);
   return x.length === y.length && timingSafeEqual(x, y);
 }
+/**
+ * A `__Host-` prefix pins a cookie to its origin's scheme, forbids a `Domain` attribute and
+ * requires `Path=/` and `Secure`, so a sibling or parent host cannot pin or read it. In dev, HTTP
+ * disallows `__Host-` because `Secure` cannot be set, so the bare name is used instead.
+ */
+export const cookiePrefix = "__Host-";
 export function passwordHash(password: string) {
   const salt = randomBytes(16).toString("hex");
   return `${salt}.${scryptSync(password, salt, 64).toString("hex")}`;
@@ -50,7 +57,10 @@ export function security() {
     throw Error("Invalid public origin");
   const sign = (name: string, value: string) =>
     createHmac("sha256", secret).update(`${name}=${value}`).digest("base64url");
+  const secureCookie = (origin: string) =>
+    origin.startsWith("https:") || e.NODE_ENV === "production";
   return {
+    secureCookie,
     origin(req: Request, externalCallback = false) {
       const url = new URL(req.url),
         host = req.headers.get("host") ?? url.host;
@@ -69,29 +79,34 @@ export function security() {
         fail(403, "Origin not allowed");
       return external;
     },
-    read(req: Request, name: string) {
+    read(req: Request, name: string, prefixed = false) {
+      const wireName = prefixed ? cookiePrefix + name : name;
       const cookie = req.headers
         .get("cookie")
         ?.split(/;\s*/)
-        .find((v) => v.startsWith(`${name}=`))
-        ?.slice(name.length + 1);
+        .find((entry) => entry.startsWith(wireName + "="))
+        ?.slice(wireName.length + 1);
       if (!cookie) return;
-      const [value, sig, ...extra] = cookie.split(".");
-      if (!value || !sig || extra.length) return;
-      const expected = Buffer.from(sign(name, value)),
-        received = Buffer.from(sig);
-      return expected.length === received.length && timingSafeEqual(expected, received)
-        ? value
-        : undefined;
+      const [value, signature, ...extra] = cookie.split(".");
+      if (!value || !signature || extra.length || !sameHash(sign(name, value), signature)) return;
+      return value;
     },
     isHttps(req: Request) {
       if (origin) return origin.protocol === "https:";
       if (e.TRUST_PROXY === "1" && req.headers.get("x-forwarded-proto") === "https") return true;
       return new URL(req.url).protocol === "https:";
     },
-    cookie(name: string, value: string, origin: string) {
-      const secure = origin.startsWith("https:") || e.NODE_ENV === "production";
-      return `${name}=${value ? `${value}.${sign(name, value)}` : ""}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 604800 : 0}${secure ? "; Secure" : ""}`;
+    cookie(name: string, value: string, origin: string): string[] {
+      const secure = secureCookie(origin);
+      const emit = secure ? `${cookiePrefix}${name}` : name;
+      const body = `=${value ? `${value}.${sign(name, value)}` : ""}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 604800 : 0}${secure ? "; Secure" : ""}`;
+      // Old servers must be able to revoke the same nonce during a rolling deployment.
+      // New readers only accept a host-marked session nonce from the prefixed cookie.
+      if (value) return secure ? [`${emit}${body}`, `${name}${body}`] : [`${name}${body}`];
+      const legacy = `=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secure ? "; Secure" : ""}`;
+      return secure
+        ? [`${cookiePrefix}${name}${legacy}`, `${name}${legacy}`]
+        : [`${name}${legacy}`];
     },
   };
 }

@@ -10,6 +10,7 @@ import {
 } from "@agentrail/blobs";
 import { verifyJournal } from "@agentrail/core";
 import {
+  hostedCatalogScope,
   openSqlite,
   provisionHostedTeam,
   type TeamScope,
@@ -123,7 +124,7 @@ export function workspaceBlobs(dir: string, scope: TeamScope): BlobStore {
     },
   };
 }
-export const catalogScope = { tenantId: "00000000-0000-0000-0000-000000000001", teamId: "catalog" };
+export const catalogScope = hostedCatalogScope;
 export async function openStorage(dir: string) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const root = catalogScope;
@@ -173,7 +174,7 @@ export async function openStorage(dir: string) {
     mode: "sqlite" as const,
     path,
     blobs: (s: TeamScope) => workspaceBlobs(join(path(s), "blobs"), s),
-    catalog: await openSqlite(open, join(dir, "catalog.sqlite")),
+    catalog: await openSqlite(open, join(dir, "catalog.sqlite"), { hostedCatalog: true }),
     open: workspace,
     provision: async (s: TeamScope) => {
       await (await workspace(s)).close();

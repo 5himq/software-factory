@@ -209,7 +209,13 @@ it("revokes an authenticated browser request and keeps the old cookie invalid af
     ).status,
   ).toBe(200);
   expect((await c.request("GET", "/api/hosted/workspaces")).status).toBe(401);
-  await c.json("POST", "/api/hosted/auth/login", { email, password });
+  const fresh = f.client();
+  await fresh.json("POST", "/api/hosted/auth/login", { email, password });
+  const inventory = await fresh.json<{ sessions: { current: boolean }[] }>(
+    "GET",
+    "/api/hosted/sessions",
+  );
+  expect(inventory.sessions.map((s) => s.current)).toEqual([true]);
 });
 it("rejects existing mobile access and refresh tokens", async () => {
   const { f, owner, login } = await setup();

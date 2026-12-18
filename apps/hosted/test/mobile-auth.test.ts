@@ -163,6 +163,8 @@ it("rejects mixed and malformed credentials and enforces workspace and method sc
   for (const cookie of [
     "sf_hosted_session=expired",
     "sf_hosted_workspace=invalid",
+    "__Host-sf_hosted_session=expired",
+    "__Host-sf_hosted_workspace=invalid",
     "x=1; sf_hosted_future=value",
   ])
     expect((await call("GET", routes.sessions, undefined, { ...headers, cookie })).status).toBe(

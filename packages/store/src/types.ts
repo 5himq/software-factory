@@ -61,6 +61,8 @@ export interface StoreTransaction {
    * engine needs it only to import a Phase 1 store's pending rows into the commit journal.
    */
   pending?(): Promise<Pending[]>;
+  /** Indexed session records in a hosted catalog, including records issued by older binaries. */
+  webSessions?(userId: string, now: number): Promise<{ key: string; value: string }[]>;
   /** Every row of a bucket, by key. As `pending`: for importing a Phase 1 store's receipts. */
   entries?(bucket: Bucket): Promise<{ key: string; value: string }[]>;
   /**
