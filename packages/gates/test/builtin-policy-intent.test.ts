@@ -249,8 +249,12 @@ describe("scopeFromText", () => {
     expect(scopeFromText("Scope: src/{api,web}/**, `docs/{a,b}.md`")).toEqual({
       paths: ["src/{api,web}/**", "docs/{a,b}.md"],
     });
-    // An unclosed brace still splits at commas, as it did before.
+    // A brace inside a [...] class is literal, as in the glob matcher.
+    expect(scopeFromText("Scope: src/{[}],api}/**")).toEqual({ paths: ["src/{[}],api}/**"] });
+    // An unclosed brace or a space inside a group still splits at commas, as it did before,
+    // so a malformed glob never reads as no scope.
     expect(scopeFromText("Scope: src/{api, docs/**")).toEqual({ paths: ["src/{api", "docs/**"] });
+    expect(scopeFromText("Scope: src/{api, web}/**")).toEqual({ paths: ["src/{api", "web}/**"] });
   });
 
   it("reads a list under a Scope heading or label", () => {
