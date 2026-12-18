@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseDocument } from "yaml";
 import {
   type CompiledWorkflow,
   compileFactory,
@@ -19,6 +20,7 @@ import {
   readFactoryDir,
   scopeOf,
   simulate,
+  typedYaml,
 } from "../src/index.ts";
 import { factoryYaml, loadAgent, runnerYaml, setup } from "./fixture.ts";
 
@@ -88,6 +90,39 @@ describe("typed YAML", () => {
       anchor: 7n,
       alias: 7n,
     });
+  });
+
+  it("types hex and octal integers as integers, whatever their digits", () => {
+    const { typed } = parseTypedYaml(
+      "e: 0x1e\nf: 0x1F\no: 0o17\ntagged: !!int 3\nexp: 1e3\ninf: .inf\n",
+    );
+    expect(typed).toEqual({
+      e: 30n,
+      f: 31n,
+      o: 15n,
+      tagged: 3n,
+      exp: 1000,
+      inf: Number.POSITIVE_INFINITY,
+    });
+  });
+
+  it("resolves aliases as yaml does: a self-reference stays a reference, a bomb is refused", () => {
+    const started = Date.now();
+    const { data, typed } = parseTypedYaml("a: &a [*a, *a]\nb: &b { n: 1, self: *b }\n");
+    const t = typed as { a: unknown[]; b: { n: unknown; self: unknown } };
+    expect(t.a[0]).toBe(t.a);
+    expect(t.a[1]).toBe(t.a);
+    expect(t.b.self).toBe(t.b);
+    expect(t.b.n).toBe(1n);
+    expect((data as { a: unknown[] }).a[0]).toBe((data as { a: unknown[] }).a);
+
+    // Each level doubles the last: 2^40 nodes if every alias were expanded.
+    let bomb = "l0: &l0 [1, 2]\n";
+    for (let i = 1; i <= 40; i++) bomb += `l${i}: &l${i} [*l${i - 1}, *l${i - 1}]\n`;
+    const doc = parseDocument(bomb);
+    expect(() => typedYaml(doc)).toThrow("Excessive alias count");
+    expect(() => parseTypedYaml(bomb)).toThrow("Excessive alias count");
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 
   it("throws the first error, as `parse` from yaml does", () => {
@@ -246,6 +281,31 @@ describe("a run types its params as the workflow declares them", () => {
     expect(inexactInteger({ steps: [1, 2.5] }, shape)).toBe("steps[1]");
     expect(inexactInteger({ retries: 2 ** 53 }, shape)).toBe("retries");
     expect(inexactInteger({ retries: 2.5 }, undefined)).toBe(undefined);
+  });
+
+  it("applies a list's item shape only to a list, and a record's fields only to an object", () => {
+    // An override of another structure than the default's is typed from its values.
+    const shape = { limits: { steps: ["int"], named: { "0": "int" } } } as const;
+    expect(inexactInteger({ limits: { steps: { value: 2.5 } } }, shape)).toBe(undefined);
+    expect(inexactInteger({ limits: { named: [2.5] } }, shape)).toBe(undefined);
+    expect(inexactInteger({ limits: { steps: [2.5] } }, shape)).toBe("limits.steps[0]");
+    expect(inexactInteger({ limits: { named: { "0": 2.5 } } }, shape)).toBe("limits.named.0");
+
+    const scope = (params: Record<string, unknown>) =>
+      scopeOf({ workItem: work, params, paramShape: shape });
+    // `{ value: 2 }` isn't the list the default declares: its 2 is a double, as its value says.
+    expect(
+      evalCondition(
+        "params.limits.steps.value + 1.0 == 3.0",
+        scope({ limits: { steps: { value: 2 } } }),
+      ),
+    ).toEqual({ ok: true, value: true });
+    expect(
+      evalCondition("params.limits.named[0] + 1.0 == 3.0", scope({ limits: { named: [2] } })),
+    ).toEqual({ ok: true, value: true });
+    expect(
+      evalCondition("params.limits.steps[0] + 1 == 3", scope({ limits: { steps: [2] } })),
+    ).toEqual({ ok: true, value: true });
   });
 
   it("refuses a run whose integer param is given a fraction", async () => {

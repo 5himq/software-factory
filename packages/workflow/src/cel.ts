@@ -79,10 +79,20 @@ function workShape(): CelShape {
 /** Names the factory binds itself; an artifact with one of these names isn't readable. */
 const RESERVED = new Set(["work", "change", "risk", "run", "params", "runner", "event"]);
 
-/** The shape a list (`[item]`) or a record (`{ field: shape }`) declares for what it holds. */
-function inner(shape: CelShape | undefined, key: string | number): CelShape | undefined {
-  if (Array.isArray(shape)) return shape.length === 1 ? shape[0] : undefined;
-  if (shape === undefined || typeof shape === "string") return undefined;
+/**
+ * The shape a list declares for its items (`[item]`): undefined for any other shape, so a list
+ * value overriding a record default isn't typed by the record's fields.
+ */
+function itemOf(shape: CelShape | undefined): CelShape | undefined {
+  return Array.isArray(shape) && shape.length === 1 ? shape[0] : undefined;
+}
+
+/**
+ * The shape a record declares for one field (`{ field: shape }`): undefined for any other shape,
+ * so an object value overriding a list default isn't typed by the list's item.
+ */
+function fieldOf(shape: CelShape | undefined, key: string): CelShape | undefined {
+  if (shape === undefined || typeof shape === "string" || Array.isArray(shape)) return undefined;
   return Object.hasOwn(shape, key) ? (shape as Record<string, CelShape>)[key] : undefined;
 }
 
@@ -94,10 +104,10 @@ function asDeclared(value: unknown, declared: CelShape | undefined): unknown {
   if (declared === undefined) return value;
   if (declared === "int")
     return typeof value === "number" && Number.isSafeInteger(value) ? BigInt(value) : value;
-  if (Array.isArray(value)) return value.map((item, i) => asDeclared(item, inner(declared, i)));
+  if (Array.isArray(value)) return value.map((item) => asDeclared(item, itemOf(declared)));
   if (value !== null && typeof value === "object")
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, asDeclared(v, inner(declared, k))]),
+      Object.entries(value).map(([k, v]) => [k, asDeclared(v, fieldOf(declared, k))]),
     );
   return value;
 }
@@ -116,12 +126,12 @@ export function inexactInteger(
     return typeof value === "number" && !Number.isSafeInteger(value) ? path : undefined;
   if (Array.isArray(value)) {
     for (const [i, item] of value.entries()) {
-      const found = inexactInteger(item, inner(declared, i), `${path}[${i}]`);
+      const found = inexactInteger(item, itemOf(declared), `${path}[${i}]`);
       if (found !== undefined) return found;
     }
   } else if (value !== null && typeof value === "object") {
     for (const [k, v] of Object.entries(value)) {
-      const found = inexactInteger(v, inner(declared, k), path === "" ? k : `${path}.${k}`);
+      const found = inexactInteger(v, fieldOf(declared, k), path === "" ? k : `${path}.${k}`);
       if (found !== undefined) return found;
     }
   }

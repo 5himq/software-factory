@@ -7,37 +7,36 @@
  * `factory validate` (packages/cli) and `compileFactory` both read the twin through `typedYaml`,
  * so the two type an expression's params the same way.
  */
-import { type Document, isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { type Document, parseDocument, visit } from "yaml";
+
+const INT_TAG = "tag:yaml.org,2002:int";
+const FLOAT_TAG = "tag:yaml.org,2002:float";
+
+/** Written as a float: a decimal point, an exponent, `.inf` or `.nan`. Hex digits aren't. */
+const writtenAsFloat = (written: string) =>
+  !/^[-+]?0x[0-9a-f]+$/i.test(written) && /[.e]|inf|nan/i.test(written);
 
 /**
- * The document as plain data, with integers written as integers (`5`) turned into `bigint` and
- * decimals (`5.0`, `0.03`, `1e3`) left as `number`. Integers beyond ±2^53 stay `number`: CEL
- * binds no more than that exactly.
+ * The document as plain data, with integers written as integers (`5`, `0x1e`, `0o17`) turned into
+ * `bigint` and decimals (`5.0`, `0.03`, `1e3`) left as `number`. Integers beyond ±2^53 stay
+ * `number`: CEL binds no more than that exactly.
+ *
+ * The data comes from yaml's own `toJS`, on a copy whose integer scalars hold a `bigint`. So
+ * aliases resolve as they do in the document's data: each anchor converted once and shared, a
+ * self-reference kept as a reference, and an alias expansion past yaml's `maxAliasCount` refused
+ * with the same error.
  */
 export function typedYaml(doc: Document): unknown {
-  const go = (node: unknown, depth: number): unknown => {
-    if (depth > 64) return undefined;
-    if (isAlias(node)) return go(node.resolve(doc), depth + 1);
-    if (isMap(node)) {
-      const out: Record<string, unknown> = {};
-      for (const pair of node.items) {
-        const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
-        out[key] = go(pair.value, depth + 1);
-      }
-      return out;
-    }
-    if (isSeq(node)) return node.items.map((n) => go(n, depth + 1));
-    if (isScalar(node)) {
+  const copy = doc.clone();
+  visit(copy, {
+    Scalar(_, node) {
       const v = node.value;
-      if (typeof v === "number" && Number.isSafeInteger(v)) {
-        const written = typeof node.source === "string" ? node.source : String(v);
-        return /[.eE]|inf|nan/i.test(written) ? v : BigInt(v);
-      }
-      return v;
-    }
-    return undefined;
-  };
-  return go(doc.contents, 0);
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || node.tag === FLOAT_TAG) return;
+      const written = typeof node.source === "string" ? node.source : String(v);
+      if (node.tag === INT_TAG || !writtenAsFloat(written)) node.value = BigInt(v);
+    },
+  });
+  return copy.toJS();
 }
 
 /**

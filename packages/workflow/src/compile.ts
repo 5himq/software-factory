@@ -153,9 +153,14 @@ export type RunConfig = {
   /**
    * Wave 4 (P2-40b): for each spawn stage, the workflow its children run as this factory resolved
    * it (`name@version`), and the JSON type of each param that workflow declares, so a task list's
-   * params are checked whole before any child is created. Absent without a spawn stage.
+   * params are checked whole before any child is created. Absent without a spawn stage. With the
+   * child's `paramShape` when it has one (see below), so a fraction for an integer param is
+   * refused while planning, as the coordinator would refuse that child.
    */
-  spawns?: Record<string, { workflow: string; params: ParamTypes; inputs?: SpawnInput[] }>;
+  spawns?: Record<
+    string,
+    { workflow: string; params: ParamTypes; paramShape?: CelShape; inputs?: SpawnInput[] }
+  >;
   /**
    * The CEL type of `params` as the workflow's YAML writes the defaults (`3` an `int`, `3.0` a
    * `double`), which JSON can't tell apart. A run types its params with it, as `factory validate`
@@ -430,6 +435,12 @@ export async function compileFactory(
   }
   checkSpawnCycles(defined, err);
 
+  /** A workflow's `paramShape`: its typed params with `extends:` applied (`Context.paramShape`). */
+  const paramShapeOf = (entry: Defined["entry"]): CelShape => {
+    const typedParams = effective.get(entry)?.typed.params;
+    return fromValue(isRec(typedParams) ? typedParams : {});
+  };
+
   const leftOut: LeftOutBuiltin[] = [];
   const policyOn =
     options.teamPolicy !== undefined &&
@@ -444,9 +455,9 @@ export async function compileFactory(
     const entryOptions: CompileOptions = mayLeaveOut
       ? { ...options, onFloor: (r) => held.push(r) }
       : options;
-    const typedParams = effective.get(entry)?.typed.params;
     const result = await compileOne(entry, definition, {
-      paramShape: fromValue(isRec(typedParams) ? typedParams : {}),
+      paramShape: paramShapeOf(entry),
+      paramShapeOf,
       workflows: defined,
       gates,
       approvals,
@@ -612,6 +623,8 @@ type Context = {
    * (`3` an `int`, `3.0` a `double`). From the plain data, where the reader gave no typed twin.
    */
   paramShape: CelShape;
+  /** The same for another workflow of the factory: a spawned child's (`RunConfig.spawns`). */
+  paramShapeOf: (entry: Defined["entry"]) => CelShape;
   /** Every valid workflow of the factory: what a spawn stage's `template` may name. */
   workflows: readonly Defined[];
   gates: Map<string, { file: string; spec: GateSpec }>;
@@ -1004,7 +1017,13 @@ async function compileOne(
         );
       else {
         const params = paramTypes(target.definition.spec.params);
-        const bad = paramProblem(stage.params, params);
+        // Only where the values alone type the params differently, like `RunConfig.paramShape`.
+        const shape = ctx.paramShapeOf(target.entry);
+        const paramShape =
+          canonical(shape) === canonical(fromValue(target.definition.spec.params ?? {}))
+            ? undefined
+            : shape;
+        const bad = paramProblem(stage.params, params, paramShape);
         if (bad)
           ctx.err(
             at(i, "params"),
@@ -1021,6 +1040,7 @@ async function compileOne(
         spawns[stage.id] = {
           workflow: refOf(target),
           params,
+          ...(paramShape === undefined ? {} : { paramShape }),
           ...(inputs.ok && inputs.value.length ? { inputs: inputs.value } : {}),
         };
       }
