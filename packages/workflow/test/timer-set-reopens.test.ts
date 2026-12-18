@@ -54,5 +54,8 @@ describe("timer.set delivered twice", () => {
 
     if (!twice) throw new Error("no state for the run");
     expect(twice.timers[timerId]?.open).toBe(false);
+    // The sequence still advances for the closed id: ids minted later come from it, so a replay
+    // that skipped it could mint one an earlier timer already recorded.
+    expect(twice.timerSeq).toBe(once.timerSeq + 1);
   }, 60_000);
 });
