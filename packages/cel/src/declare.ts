@@ -86,7 +86,7 @@ function resolveRef(
   const node = pointerGet(doc.schema, url.hash.replace(/^#/, ""));
   return node === undefined
     ? undefined
-    : { node, base: id, key: `${id}#${url.hash.replace(/^#\/?/, "")}` };
+    : { node, base: id, key: `${id}#${url.hash.replace(/^#/, "")}` };
 }
 
 function scalarOf(value: unknown): CelShape {
