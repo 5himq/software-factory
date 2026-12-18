@@ -1476,6 +1476,10 @@ export function reduceRun(
     case "effect.failed": {
       const fx = s.effects[e.payload.idempotencyKey];
       if (fx) {
+        // An effect that already succeeded is done. A retry re-requests the same key and the
+        // failure carries no attempt, so a late failure of an earlier try would otherwise mark a
+        // merge that landed as failed, and the scheduler would run the effect again.
+        if (fx.status === "succeeded") break;
         fx.status = "failed";
         fx.error = e.payload.error;
         fx.retryable = e.payload.retryable;
