@@ -147,6 +147,52 @@ describe("Linear GraphQL client", () => {
     ).not.toThrow();
   });
 
+  it("cancels a stalled mid-body read and reports linear_cancelled on abort", async () => {
+    const controller = new AbortController();
+    const client = createLinearClient({
+      token: async () => "test-token-linear-app",
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull() {
+                controller.abort();
+                return new Promise(() => {});
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as unknown as typeof fetch,
+    });
+
+    const result = await client.graphql("query Ping { viewer { id } }", {}, controller.signal);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "linear_cancelled", retryable: true },
+    });
+  });
+
+  it("reports linear_unavailable when a response stream errors mid-body", async () => {
+    const client = createLinearClient({
+      token: async () => "test-token-linear-app",
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.error(new Error("connection reset"));
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as unknown as typeof fetch,
+    });
+
+    const result = await client.graphql("query Ping { viewer { id } }", {}, signal);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "linear_unavailable", retryable: true },
+    });
+  });
   it("stops reading a response larger than the cap, declared or streamed", async () => {
     const filler = "x".repeat(4096);
     const api = await fakeGraphql((operation, _variables, response) => {

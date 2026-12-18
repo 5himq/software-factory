@@ -49,8 +49,8 @@ const defaultRateWaitMs = 60_000;
 const defaultMaxResponseBytes = 8 * 1024 * 1024;
 const tooLarge = Symbol("too large");
 
-/** Reads at most `limit` bytes of JSON. Unreadable or invalid JSON is `undefined`. */
-async function readJson(response: Response, limit: number): Promise<unknown> {
+/** Reads at most `limit` bytes of JSON. Invalid JSON is `undefined`; abort/stream errors throw. */
+async function readJson(response: Response, limit: number, signal: AbortSignal): Promise<unknown> {
   const declared = Number(response.headers.get("content-length") ?? NaN);
   if (declared > limit) {
     await response.body?.cancel().catch(() => {});
@@ -60,9 +60,18 @@ async function readJson(response: Response, limit: number): Promise<unknown> {
   if (!reader) return undefined;
   const chunks: Uint8Array[] = [];
   let size = 0;
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  if (signal.aborted) {
+    onAbort();
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  signal.addEventListener("abort", onAbort, { once: true });
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
       if (done) break;
       size += value.byteLength;
       if (size > limit) {
@@ -71,6 +80,10 @@ async function readJson(response: Response, limit: number): Promise<unknown> {
       }
       chunks.push(value);
     }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+  try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     return undefined;
@@ -150,7 +163,7 @@ export function createLinearClient(options: LinearClientOptions) {
           body: JSON.stringify({ query, variables }),
           signal: deadline,
         });
-        const json = await readJson(response, maxResponseBytes);
+        const json = await readJson(response, maxResponseBytes, deadline);
         const envelope = json === tooLarge ? undefined : object(json);
         const errors = envelope?.errors;
         const throttled =
