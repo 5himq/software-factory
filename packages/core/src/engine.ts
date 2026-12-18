@@ -1158,6 +1158,9 @@ export function engine<C extends Json, S extends Views>(
     },
     history: () => store.transaction((tx) => tx.history()),
     projections: (stream: string) => transaction((tx) => state(tx, stream)),
+    /** One projection for `stream`: `(await projections(stream))[name]`, reading only its row. */
+    projection: <K extends keyof S & string>(name: K, stream: string): Promise<S[K]> =>
+      transaction((tx) => projections.row(tx, name, stream)),
     replay: () => transaction(projections.replay),
     async fireTimer() {
       let picked: string | undefined;
