@@ -302,6 +302,158 @@ describe("outliving the app", () => {
     expect(memory.value).not.toBeNull();
   });
 
+  it("restarts a running daemon cleanly, but respects the unresponsive guard on an attached daemon", async () => {
+    const clean = setup();
+    await clean.supervisor.start();
+    await clean.ready();
+    await clean.supervisor.restart();
+    expect(clean.children).toHaveLength(2);
+    expect(clean.children[0]?.signals).toEqual(["SIGTERM"]);
+    expect(clean.supervisor.status.state).toBe("starting");
+
+    const memory = memoryOf(JSON.stringify({ url: URL_, token: createDaemonToken(), pid: 77 }));
+    const t = setup({ memory });
+    t.setHealth({ pid: 77, activeSessions: 3 });
+    t.alive.add(77);
+    await t.supervisor.start();
+    t.setHealth(undefined);
+    t.states.length = 0;
+
+    await t.supervisor.restart();
+    expect(t.children).toHaveLength(0);
+    expect(t.signals.filter(([, sig]) => sig !== 0)).toEqual([]);
+    expect(t.states.map((st) => st.state)).toEqual(["stopping", "unresponsive"]);
+    expect(t.supervisor.status).toMatchObject({
+      state: "unresponsive",
+      attached: true,
+      pid: 77,
+      version: "1.0.0",
+      activeSessions: 3,
+    });
+    expect(memory.value).not.toBeNull();
+  });
+
+  it("ignores an in-flight health poll and late ready output while stopping", async () => {
+    let releaseFetch: (() => void) | undefined;
+    let finishChildExit: (() => void) | undefined;
+    const timers: { fn: () => void; ms: number }[] = [];
+    const states: string[] = [];
+    let sayReady: ((text: string) => void) | undefined;
+
+    const sup = superviseDaemon({
+      command: ["factory"],
+      spawn: () => {
+        const out: ((text: string) => void)[] = [];
+        const exits: ((code: number | null, signal: string | null) => void)[] = [];
+        sayReady = (text) => {
+          for (const listener of out) listener(text);
+        };
+        return {
+          pid: 501,
+          onStdout: (listener) => void out.push(listener),
+          onStderr: () => {},
+          onExit: (listener) => void exits.push(listener),
+          kill: () => {
+            finishChildExit = () => {
+              for (const listener of exits) listener(0, "SIGTERM");
+            };
+          },
+        };
+      },
+      fetch: () =>
+        new Promise<Response>((resolve) => {
+          releaseFetch = () =>
+            resolve(
+              Response.json({
+                ok: true,
+                version: "1.0.0",
+                pid: 501,
+                activeSessions: 0,
+                uptimeMs: 10,
+              }),
+            );
+        }),
+      onStatus: (st) => states.push(st.state),
+      setTimer: (fn, ms) => {
+        const timer = { fn, ms };
+        timers.push(timer);
+        return () => {
+          const index = timers.indexOf(timer);
+          if (index >= 0) timers.splice(index, 1);
+        };
+      },
+    });
+
+    await sup.start();
+    sayReady?.(`${JSON.stringify({ event: "ready", url: URL_, port: 41000, version: "1.0.0" })}\n`);
+    timers.find((timer) => timer.ms === 0)?.fn();
+
+    states.length = 0;
+    const stopping = sup.stop();
+    releaseFetch?.();
+    await settle();
+    finishChildExit?.();
+    await stopping;
+
+    expect(states).toEqual(["stopping", "stopped"]);
+    expect(sup.status.state).toBe("stopped");
+    expect(sup.status.restarts).toBe(0);
+    expect(timers).toHaveLength(0);
+
+    let emitLateReady: (() => void) | undefined;
+    let completeExit: (() => void) | undefined;
+    const lateSignals: string[] = [];
+    const lateTimers: { fn: () => void; ms: number }[] = [];
+    const lateSup = superviseDaemon({
+      command: ["factory"],
+      startTimeoutMs: 5_000,
+      killTimeoutMs: 10_000,
+      spawn: () => {
+        const out: ((text: string) => void)[] = [];
+        const exits: ((code: number | null, signal: string | null) => void)[] = [];
+        emitLateReady = () => {
+          for (const listener of out) {
+            listener(
+              `${JSON.stringify({ event: "ready", url: URL_, port: 41000, version: "1.0.0" })}\n`,
+            );
+          }
+        };
+        return {
+          pid: 502,
+          onStdout: (listener) => void out.push(listener),
+          onStderr: () => {},
+          onExit: (listener) => void exits.push(listener),
+          kill: (sig) => {
+            lateSignals.push(sig);
+            completeExit = () => {
+              for (const listener of exits) listener(0, "SIGTERM");
+            };
+          },
+        };
+      },
+      setTimer: (fn, ms) => {
+        const timer = { fn, ms };
+        lateTimers.push(timer);
+        return () => {
+          const index = lateTimers.indexOf(timer);
+          if (index >= 0) lateTimers.splice(index, 1);
+        };
+      },
+    });
+    await lateSup.start();
+    expect(lateTimers.map((timer) => timer.ms)).toEqual([5_000]);
+    const stopLate = lateSup.stop();
+    // Explicit shutdown retires the startup watchdog and leaves only the shutdown grace timer.
+    expect(lateTimers.map((timer) => timer.ms)).toEqual([10_000]);
+    emitLateReady?.();
+    expect(lateSignals).toEqual(["SIGTERM"]);
+    completeExit?.();
+    await stopLate;
+    expect(lateSup.status.state).toBe("stopped");
+    expect(lateSup.status.restarts).toBe(0);
+    expect(lateTimers).toHaveLength(0);
+  });
+
   it("refuses to detach when credential persistence fails", async () => {
     const unwritable: DaemonMemory = {
       get: () => null,

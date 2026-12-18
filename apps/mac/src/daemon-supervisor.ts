@@ -159,6 +159,7 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
   let missed = 0;
   let lastExit: DaemonStatus["lastExit"];
   let cancelRetry: (() => void) | undefined;
+  let cancelStart: (() => void) | undefined;
   let cancelPoll: (() => void) | undefined;
   /** True only when the current connection was recalled or persisted to `options.memory`. */
   let persisted = false;
@@ -188,6 +189,8 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
 
   function forget() {
     generation++;
+    cancelStart?.();
+    cancelStart = undefined;
     cancelPoll?.();
     cancelPoll = undefined;
     connection = undefined;
@@ -342,10 +345,11 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
     let ready = false;
     let missing = false;
     const cancelTimeout = setTimer(() => {
-      if (ready || child !== current) return;
+      if (ready || child !== current || status.state === "stopping") return;
       log(`[daemon] no ready line after ${startTimeoutMs} ms; stopping it`);
       current.kill("SIGKILL");
     }, startTimeoutMs);
+    cancelStart = cancelTimeout;
     let rest = "";
     const read = (text: string) => {
       const parts = (rest + text).split(/\r?\n/);
@@ -353,10 +357,12 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
       for (const line of parts) {
         log(`[factoryd] ${line.replaceAll(token, "[token]")}`);
         if (!ready && NO_DAEMON.test(line)) missing = true;
-        const found = ready || child !== current ? undefined : parseReady(line);
+        const found =
+          ready || child !== current || status.state === "stopping" ? undefined : parseReady(line);
         if (!found) continue;
         ready = true;
         cancelTimeout();
+        if (cancelStart === cancelTimeout) cancelStart = undefined;
         connection = { url: found.url, token };
         if (current.pid !== undefined) remember(current.pid);
         emit("running");
@@ -368,6 +374,7 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
     current.onExit((code, why) => {
       read("\n");
       cancelTimeout();
+      if (cancelStart === cancelTimeout) cancelStart = undefined;
       if (child !== current) return;
       child = undefined;
       log(`[daemon] exited (code ${code}, signal ${why})`);
@@ -432,6 +439,9 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
       if (status.state !== "idle") emit("stopped");
       return;
     }
+    generation++;
+    cancelStart?.();
+    cancelStart = undefined;
     cancelPoll?.();
     cancelPoll = undefined;
     emit("stopping");
@@ -508,7 +518,6 @@ export function superviseDaemon(options: DaemonSupervisorOptions) {
     stop,
     async restart(): Promise<void> {
       await stop();
-      status = { ...status, state: "stopped" };
       await start();
     },
     /**
