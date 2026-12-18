@@ -2,58 +2,86 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { assertVersion } from "../../scripts/release/sha256sums.ts";
 
-const root = resolve(import.meta.dirname, "../..");
-const dist = join(import.meta.dirname, "dist");
-const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
-const sha = git("rev-parse", "--verify", "HEAD").toString().trim();
+/** The token both installers carry for the release they are pinned to. */
+export const PLACEHOLDER = "__FACTORY_PINNED_VERSION__";
 
-// The published installer should install a fixed, provenance-verified release rather than track a
-// mutable `latest`. Pin to FACTORY_PIN_VERSION when set, else the newest release tag reachable from
-// HEAD. When neither exists (a checkout without tags), the placeholder is left and the installer
-// falls back to `latest` — the staging operator should pin a real release before deploying.
-const PLACEHOLDER = "__FACTORY_PINNED_VERSION__";
-function pinVersion(): string | undefined {
-  const explicit = process.env.FACTORY_PIN_VERSION?.trim();
-  if (explicit) return explicit.replace(/^v/, "");
+/**
+ * The release version to pin the staged installers to, without a leading `v`, or undefined to
+ * leave them on `latest`. An explicit FACTORY_PIN_VERSION is the operator's word: a malformed one
+ * is their error and throws. Otherwise the newest release-shaped tag reachable from HEAD is used
+ * (the caller's `describe` applies `--match` so a non-release tag can't pin a nonexistent
+ * release); when there is none, the pin is left unset so a checkout without tags still stages.
+ */
+export function resolvePin(
+  explicit: string | undefined,
+  describe: () => string,
+): string | undefined {
+  const given = explicit?.trim();
+  if (given) return assertVersion(given.replace(/^v/, ""));
+  let described: string;
   try {
-    return git("describe", "--tags", "--abbrev=0", sha).toString().trim().replace(/^v/, "");
+    described = describe();
   } catch {
     return undefined;
   }
+  return described ? assertVersion(described.trim().replace(/^v/, "")) : undefined;
 }
-const pin = pinVersion();
-if (pin !== undefined && !/^\d[\w.-]*$/.test(pin)) throw new Error(`Invalid pin version: ${pin}`);
 
-rmSync(dist, { force: true, recursive: true });
-mkdirSync(dist);
-for (const script of ["install.sh", "install.ps1"]) {
-  let text = git("show", `${sha}:install/${script}`).toString();
-  if (pin !== undefined) text = text.split(PLACEHOLDER).join(pin);
-  writeFileSync(join(dist, script), text);
+/**
+ * The installer text with its version pinned. Fails closed: if the placeholder is ever renamed or
+ * dropped, staging must not silently ship an unpinned installer while claiming it pinned one.
+ */
+export function pinInstaller(name: string, text: string, pin: string): string {
+  if (!text.includes(PLACEHOLDER))
+    throw new Error(`${name} has no ${PLACEHOLDER} to pin; staging would ship it unpinned`);
+  return text.split(PLACEHOLDER).join(pin);
 }
-console.log(
-  pin !== undefined
-    ? `Pinned installers to v${pin}`
-    : `WARNING: no FACTORY_PIN_VERSION and no release tag on HEAD; installers default to "latest"`,
-);
-for (const [source, destination] of [
-  ["schemas/v1beta1", "factory/v1beta1"],
-  ["packs/perf/skills/perf/schemas", "packs/perf/v1"],
-  ["packs/design/skills/design/schemas", "packs/design"],
-] as const) {
-  const names = git("ls-tree", "--name-only", "-z", `${sha}:${source}`)
-    .toString()
-    .split("\0")
-    .filter((name) => /^[\w.-]+\.json$/.test(name));
-  if (!names.length) throw new Error(`No schemas found in ${source}`);
-  mkdirSync(join(dist, destination), { recursive: true });
-  for (const name of names) {
-    const data = git("show", `${sha}:${source}/${name}`);
-    const schema = JSON.parse(data.toString());
-    if (!schema.$schema) throw new Error(`Expected a JSON schema in ${source}/${name}`);
-    writeFileSync(join(dist, destination, name), data);
+
+function main(): void {
+  const root = resolve(import.meta.dirname, "../..");
+  const dist = join(import.meta.dirname, "dist");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
+  const sha = git("rev-parse", "--verify", "HEAD").toString().trim();
+
+  const pin = resolvePin(process.env.FACTORY_PIN_VERSION, () =>
+    git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", sha).toString(),
+  );
+
+  rmSync(dist, { force: true, recursive: true });
+  mkdirSync(dist);
+  for (const script of ["install.sh", "install.ps1"]) {
+    const text = git("show", `${sha}:install/${script}`).toString();
+    writeFileSync(join(dist, script), pin === undefined ? text : pinInstaller(script, text, pin));
   }
-  console.log(`Staged ${names.length} schemas under /${destination}`);
+  console.log(
+    pin === undefined
+      ? `WARNING: no FACTORY_PIN_VERSION and no release tag on HEAD; installers default to "latest"`
+      : `Pinned installers to v${pin}`,
+  );
+  for (const [source, destination] of [
+    ["schemas/v1beta1", "factory/v1beta1"],
+    ["packs/perf/skills/perf/schemas", "packs/perf/v1"],
+    ["packs/design/skills/design/schemas", "packs/design"],
+  ] as const) {
+    const names = git("ls-tree", "--name-only", "-z", `${sha}:${source}`)
+      .toString()
+      .split("\0")
+      .filter((name) => /^[\w.-]+\.json$/.test(name));
+    if (!names.length) throw new Error(`No schemas found in ${source}`);
+    mkdirSync(join(dist, destination), { recursive: true });
+    for (const name of names) {
+      const data = git("show", `${sha}:${source}/${name}`);
+      const schema = JSON.parse(data.toString());
+      if (!schema.$schema) throw new Error(`Expected a JSON schema in ${source}/${name}`);
+      writeFileSync(join(dist, destination, name), data);
+    }
+    console.log(`Staged ${names.length} schemas under /${destination}`);
+  }
+  console.log(`Staged installers and schemas at ${sha} in ${dist}`);
 }
-console.log(`Staged installers and schemas at ${sha} in ${dist}`);
+
+// Run staging only when invoked directly (node/bun deploy/agentrail-get/stage.ts), not on import.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
