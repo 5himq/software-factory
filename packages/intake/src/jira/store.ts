@@ -48,6 +48,7 @@ type IssueState = {
 };
 
 function syncDirectory(directory: string) {
+  if (process.platform === "win32") return;
   const fd = openSync(directory, "r");
   try {
     fsyncSync(fd);
