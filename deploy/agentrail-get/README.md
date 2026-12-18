@@ -16,19 +16,13 @@ Only the two scripts and the top-level JSON schemas are staged. Both domains can
 
 The project is `agentrail-get` in the Vercel team `agentrail`. Check out the approved release commit in a clean checkout. From the repository root, stage with Node 24 and inspect the output before deploying. The script reads Git objects from `HEAD` and recreates this project's ignored `dist/` directory.
 
+The staged installers are pinned to a release version so a plain `curl | sh` or `irm | iex` installs that exact, provenance-verified release rather than a mutable `latest`. `stage.ts` pins to `FACTORY_PIN_VERSION` when set, otherwise the newest release tag reachable from `HEAD`; set it explicitly when staging a tag that is not yet the newest. It prints `Pinned installers to v<version>` (or a warning that it found none and left `latest`) — confirm that before deploying.
+
 ```sh
-node deploy/agentrail-get/stage.ts
+FACTORY_PIN_VERSION=v0.3.0 node deploy/agentrail-get/stage.ts   # or omit to pin the newest reachable tag
 cd deploy/agentrail-get
 find dist -type f
 ```
-
-The staged installers are pinned to a release version so a plain `curl | sh` or `irm | iex` installs that exact, provenance-verified release rather than a mutable `latest`. `stage.ts` pins to `FACTORY_PIN_VERSION` when set, otherwise the newest release tag reachable from `HEAD`; set it explicitly when staging a tag that is not yet the newest:
-
-```sh
-FACTORY_PIN_VERSION=v0.3.0 node deploy/agentrail-get/stage.ts
-```
-
-It prints the pinned version (or a warning that it found none and left `latest`). Confirm `Pinned installers to v<version>` before deploying.
 
 For an authorized deployment, run these commands in the same directory. Repeat staging and deployment for installer and schema updates.
 

@@ -1,31 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { PLACEHOLDER, pinInstaller, resolvePin } from "../../deploy/agentrail-get/stage.ts";
 
-const throwNoTag = () => {
-  throw new Error("no matching tag");
+const noTags = () => [];
+const throwListing = () => {
+  throw new Error("git tag failed");
 };
 
 describe("stage.ts release pin", () => {
   it("pins an explicit FACTORY_PIN_VERSION, dropping a leading v", () => {
-    expect(resolvePin("v0.3.0", throwNoTag)).toBe("0.3.0");
-    expect(resolvePin("1.2.3-rc1", throwNoTag)).toBe("1.2.3-rc1");
+    expect(resolvePin("v0.3.0", noTags)).toBe("0.3.0");
+    expect(resolvePin("1.2.3-rc1", noTags)).toBe("1.2.3-rc1");
   });
 
-  it("uses the described release tag when no version is given", () => {
-    expect(resolvePin(undefined, () => "v0.3.0\n")).toBe("0.3.0");
-    expect(resolvePin("   ", () => "v2.0.1")).toBe("2.0.1");
+  it("pins the newest release tag listed when no version is given", () => {
+    // listTags supplies tags newest-first; resolvePin takes the first release-shaped one.
+    expect(resolvePin(undefined, () => ["v0.3.0", "v0.2.1", "v0.2.0"])).toBe("0.3.0");
+    expect(resolvePin("   ", () => ["v2.0.1"])).toBe("2.0.1");
+  });
+
+  it("skips non-release and malformed tags instead of aborting staging", () => {
+    // A stray tag ahead of the newest release must not pin a nonexistent release or crash.
+    expect(resolvePin(undefined, () => ["nightly", "v1.2.3.4", "v0.3.0"])).toBe("0.3.0");
+    expect(resolvePin(undefined, () => ["nightly", "latest"])).toBeUndefined();
   });
 
   it("leaves the pin unset when there is no version and no tag, so staging still runs", () => {
-    expect(resolvePin(undefined, throwNoTag)).toBeUndefined();
-    expect(resolvePin(undefined, () => "")).toBeUndefined();
+    expect(resolvePin(undefined, noTags)).toBeUndefined();
+    expect(resolvePin(undefined, throwListing)).toBeUndefined();
   });
 
-  it("rejects a malformed version rather than pinning a nonexistent release", () => {
-    expect(() => resolvePin("not-a-version", throwNoTag)).toThrow(/invalid release version/);
-    expect(() => resolvePin("0.3", throwNoTag)).toThrow(/invalid release version/);
-    // A non-release tag that slipped through would also be rejected, not pinned.
-    expect(() => resolvePin(undefined, () => "nightly")).toThrow(/invalid release version/);
+  it("rejects a malformed explicit version rather than pinning a nonexistent release", () => {
+    expect(() => resolvePin("not-a-version", noTags)).toThrow(/invalid release version/);
+    expect(() => resolvePin("0.3", noTags)).toThrow(/invalid release version/);
   });
 
   it("replaces every placeholder in an installer", () => {

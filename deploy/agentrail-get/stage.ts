@@ -8,26 +8,31 @@ import { assertVersion } from "../../scripts/release/sha256sums.ts";
 /** The token both installers carry for the release they are pinned to. */
 export const PLACEHOLDER = "__FACTORY_PINNED_VERSION__";
 
+/** A release tag — `v1.2.3` or `v1.2.3-rc1` — and nothing looser (no `v1.2.3.4`, no `nightly`). */
+const RELEASE_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
 /**
  * The release version to pin the staged installers to, without a leading `v`, or undefined to
  * leave them on `latest`. An explicit FACTORY_PIN_VERSION is the operator's word: a malformed one
- * is their error and throws. Otherwise the newest release-shaped tag reachable from HEAD is used
- * (the caller's `describe` applies `--match` so a non-release tag can't pin a nonexistent
- * release); when there is none, the pin is left unset so a checkout without tags still stages.
+ * is their error and throws. Otherwise `listTags` supplies the reachable tags newest-version
+ * first; the first that is release-shaped is the pin, so a non-release or malformed tag is skipped
+ * rather than aborting staging, and when none qualifies the pin is left unset so a checkout
+ * without release tags still stages.
  */
 export function resolvePin(
   explicit: string | undefined,
-  describe: () => string,
+  listTags: () => readonly string[],
 ): string | undefined {
   const given = explicit?.trim();
   if (given) return assertVersion(given.replace(/^v/, ""));
-  let described: string;
+  let tags: readonly string[];
   try {
-    described = describe();
+    tags = listTags();
   } catch {
     return undefined;
   }
-  return described ? assertVersion(described.trim().replace(/^v/, "")) : undefined;
+  const release = tags.map((tag) => tag.trim()).find((tag) => RELEASE_TAG.test(tag));
+  return release ? assertVersion(release.replace(/^v/, "")) : undefined;
 }
 
 /**
@@ -46,8 +51,14 @@ function main(): void {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root });
   const sha = git("rev-parse", "--verify", "HEAD").toString().trim();
 
+  // `--sort=-v:refname` orders by version, newest first, so resolvePin takes the newest reachable
+  // release rather than whichever tag happens to be nearest in history.
   const pin = resolvePin(process.env.FACTORY_PIN_VERSION, () =>
-    git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", sha).toString(),
+    git("tag", "--merged", sha, "--sort=-v:refname")
+      .toString()
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean),
   );
 
   rmSync(dist, { force: true, recursive: true });
