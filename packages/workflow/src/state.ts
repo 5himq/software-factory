@@ -972,9 +972,15 @@ export function reduceRun(
       break;
     case "spawn.planned": {
       const p = e.payload;
+      const key = iterationPath(p.stage);
+      // A stage plans once (`startSpawn` re-requests the same plan's children rather than planning
+      // again), so the record it has is the one to keep: replacing it dropped the creation request
+      // `createChildren` matches on, and the children a blocked spawn was waiting for were never
+      // created.
+      if (s.spawned?.[key]) break;
       s.spawned = {
         ...s.spawned,
-        [iterationPath(p.stage)]: {
+        [key]: {
           stage: p.stage,
           template: p.template,
           ...(p.tasks === undefined ? {} : { tasks: p.tasks }),

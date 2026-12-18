@@ -8,7 +8,7 @@
  * The workflow engine, its coordinator and its scheduler run in one process with a scripted
  * executor; the "planner" agent's task list is what each test gives it.
  */
-import type { FactoryEvent, Principal } from "@agentrail/contracts";
+import type { EventEnvelope, FactoryEvent, Principal } from "@agentrail/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   type AgentStageExecutor,
@@ -17,6 +17,7 @@ import {
   type DomainDeps,
   decideRun,
   type FactoryDocument,
+  foldLog,
   foldRun,
   inDependencyOrder,
   type Lineage,
@@ -49,6 +50,20 @@ const PRIYA: Principal = { kind: "user", id: "priya" };
 const ofType = (events: FactoryEvent[], type: string) => events.filter((e) => e.type === type);
 const payloads = <T>(events: FactoryEvent[], type: string) =>
   ofType(events, type).map((e) => e.payload as T);
+
+/** The envelope fields a redelivered event needs to look like a later event of the same stream. */
+function later(events: readonly EventEnvelope[], event: EventEnvelope): EventEnvelope {
+  const last = events.at(-1);
+  if (!last) throw new Error("the run wrote no events");
+  const at = Date.parse(last.occurredAt) + 1000;
+  return {
+    ...event,
+    id: `${last.node}:${last.seq + 1}` as EventEnvelope["id"],
+    seq: last.seq + 1,
+    hlc: `${String(at).padStart(16, "0")}-0000000000-${last.node}`,
+    occurredAt: new Date(at).toISOString(),
+  };
+}
 
 /** Triage (so the parent has a risk tier), a planner that writes the task list, then the spawn. */
 const planFlow = (spawn: Record<string, unknown> = {}): FactoryDocument => ({
@@ -1228,6 +1243,30 @@ describe("one spawn.planned, and children not created twice", () => {
     expect(await w.spawned()).toHaveLength(3);
     expect(ofType(await w.t.events(parent), "spawn.planned")).toHaveLength(1);
   });
+});
+
+describe("a plan delivered twice", () => {
+  it("keeps the creation request its children are asked for", async () => {
+    const w = await world();
+    // No coordinator: the stage plans its children and asks for them, then blocks.
+    w.t.engine.spawnThrough(undefined);
+    const parent = await w.start();
+    const events = (await w.t.events(parent)) as EventEnvelope[];
+    const planned = events.find((e) => e.type === "spawn.planned");
+    if (!planned) throw new Error("missing spawn.planned in the log");
+
+    const once = foldLog(events).get(parent);
+
+    if (!once) throw new Error("no state for the run");
+    expect(once.spawned?.fan?.request).toBeDefined();
+
+    // The plan recorded again, as a commit replayed into another node or an event merged back
+    // would: the creation the outbox was asked for is the one it must still find.
+    const twice = foldLog([...events, later(events, planned)]).get(parent);
+
+    if (!twice) throw new Error("no state for the run");
+    expect(twice.spawned?.fan?.request).toEqual(once.spawned?.fan?.request);
+  }, 60_000);
 });
 
 describe("compile: spawn stages", () => {
