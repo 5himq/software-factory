@@ -13,7 +13,15 @@
 # FACTORY_VERSION, FACTORY_RELEASE_BASE_URL, FACTORY_PREFIX_DIR, FACTORY_ENROLL_URL and
 # FACTORY_ENROLL_TOKEN.
 param(
-  [string]$Version = $(if ($env:FACTORY_VERSION) { $env:FACTORY_VERSION } else { 'latest' }),
+  # The '__FACTORY_PINNED_VERSION__' placeholder is replaced by deploy/agentrail-get/stage.ts with
+  # the staged release version, so a plain `irm | iex` installs that exact, provenance-verified
+  # release instead of whatever `latest` has since moved to. A source checkout keeps the
+  # placeholder and falls back to 'latest'.
+  [string]$Version = $(
+    if ($env:FACTORY_VERSION) { $env:FACTORY_VERSION }
+    elseif ('__FACTORY_PINNED_VERSION__' -notlike '*FACTORY_PINNED_VERSION*') { '__FACTORY_PINNED_VERSION__' }
+    else { 'latest' }
+  ),
   [string]$ReleaseBaseUrl = $(if ($env:FACTORY_RELEASE_BASE_URL) { $env:FACTORY_RELEASE_BASE_URL } else { 'https://github.com/agentrail-co/software-factory/releases/download' }),
   [string]$PrefixDir = $(if ($env:FACTORY_PREFIX_DIR) { $env:FACTORY_PREFIX_DIR } else { Join-Path $env:LOCALAPPDATA 'Agentrail' }),
   [string]$EnrollUrl = $env:FACTORY_ENROLL_URL,

@@ -40,7 +40,13 @@ Usage: install.sh [--version <version>] [--enroll <url> <token>] [--service] [--
 USAGE
 }
 
-version="${FACTORY_VERSION:-latest}"
+# The staging step (deploy/agentrail-get/stage.ts) replaces this placeholder with the release
+# version the published installer was staged for, so a plain `curl | sh` installs that exact,
+# provenance-verified release instead of whatever `latest` has since moved to. A source checkout
+# keeps the placeholder and falls back to `latest`.
+pinned_version="__FACTORY_PINNED_VERSION__"
+case "$pinned_version" in *FACTORY_PINNED_VERSION*) pinned_version="latest" ;; esac
+version="${FACTORY_VERSION:-$pinned_version}"
 enroll_url="${FACTORY_ENROLL_URL:-}"
 enroll_token="${FACTORY_ENROLL_TOKEN:-}"
 service=0
