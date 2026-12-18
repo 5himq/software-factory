@@ -66,11 +66,23 @@ describe("JSON Schema to CEL", () => {
     expect(fromJsonSchema({ $ref: "#/nowhere" })).toBe("dyn");
   });
 
-  it("ignores malformed percent-encoding and prototype keys in $ref pointers", () => {
+  it("follows RFC 6901 decoding and ignores malformed or prototype $ref pointers", () => {
     const schemas = [
       {
         id: "https://x.test/a.schema.json",
-        schema: { $defs: { ok: { type: "string" } }, items: [{ type: "integer" }] },
+        schema: {
+          type: "object",
+          $defs: {
+            ok: { type: "string" },
+            nested: { leaf: { type: "boolean" } },
+            "a/b": { type: "number" },
+          },
+          items: [{ type: "integer" }],
+        },
+      },
+      {
+        id: "https://x.test/empty-key.schema.json",
+        schema: { "": { type: "string" } },
       },
     ];
     const opts = { base: "https://x.test/a.schema.json", schemas };
@@ -78,6 +90,12 @@ describe("JSON Schema to CEL", () => {
     expect(fromJsonSchema({ $ref: "#/$defs/toString" }, opts)).toBe("dyn");
     expect(fromJsonSchema({ $ref: "#/items/length" }, opts)).toBe("dyn");
     expect(fromJsonSchema({ $ref: "#/items/0" }, opts)).toBe("int");
+    expect(fromJsonSchema({ $ref: "#/$defs/nested%2Fleaf" }, opts)).toBe("bool");
+    expect(fromJsonSchema({ $ref: "#/$defs/a~1b" }, opts)).toBe("double");
+    expect(fromJsonSchema({ $ref: "#/" }, opts)).toBe("dyn");
+    expect(
+      fromJsonSchema({ $ref: "#/" }, { base: "https://x.test/empty-key.schema.json", schemas }),
+    ).toBe("string");
   });
 });
 

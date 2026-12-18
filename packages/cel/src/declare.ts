@@ -44,16 +44,17 @@ const isOpenRecordShape = (s: CelShape): s is readonly ["record", CelVariables, 
 const same = (a: CelShape, b: CelShape) => JSON.stringify(a) === JSON.stringify(b);
 
 function pointerGet(root: unknown, fragment: string): unknown {
-  if (fragment === "" || fragment === "/") return root;
+  let pointer: string;
+  try {
+    pointer = decodeURIComponent(fragment);
+  } catch {
+    return undefined;
+  }
+  if (pointer === "") return root;
+  if (!pointer.startsWith("/")) return undefined;
   let node = root;
-  for (const raw of fragment.replace(/^\//, "").split("/")) {
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(raw);
-    } catch {
-      return undefined;
-    }
-    const key = decoded.replaceAll("~1", "/").replaceAll("~0", "~");
+  for (const raw of pointer.slice(1).split("/")) {
+    const key = raw.replaceAll("~1", "/").replaceAll("~0", "~");
     if (Array.isArray(node)) {
       if (!/^(?:0|[1-9][0-9]*)$/.test(key)) return undefined;
       node = node[Number(key)];
