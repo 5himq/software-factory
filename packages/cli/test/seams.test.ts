@@ -1,11 +1,12 @@
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { defaultSeams } from "../src/defaults.ts";
 import { run } from "../src/main.ts";
 import type { CelChecker, SchemaValidator, Seams } from "../src/seams.ts";
 import { stubCelChecker } from "../src/stubs/cel-checker.ts";
 import { stubSchemaValidator } from "../src/stubs/schema-validator.ts";
 import type { ValidationReport } from "../src/validate.ts";
+import { type TempRepo, tempRepo } from "./repos.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures");
 
@@ -149,6 +150,85 @@ describe("one file on its own", () => {
     const out = run(["validate", "workflow-gate-no-enforcement.yaml"], { cwd: invalid });
     expect(out.stdout).not.toContain("[unknown-");
     expect(out.stdout).not.toContain("[name-filename-mismatch]");
+  });
+
+  describe("in a repository whose gates and approval policies have their own files", () => {
+    // `factory init` writes its gates to .factory/gates/, and they read the runner's commands.
+    const FILES = {
+      ".factory/workflows/demo.review.yaml": `apiVersion: factory/v1beta1
+kind: WorkflowTemplate
+metadata: { name: demo.review, version: 1 }
+spec:
+  params: { target: all, strict: false }
+  artifacts: { change: { type: git/pull_request } }
+  stages:
+    - { id: implement, kind: agent, outputs: [change], gates: [tests] }
+    - { id: review, kind: approval, policy: two_reviewers }
+`,
+      ".factory/gates/tests.yaml": `apiVersion: factory/v1beta1
+kind: Gate
+metadata: { name: tests }
+spec:
+  kind: command
+  enforcement: soft_mandatory
+  run: "{{ runner.verify_commands.test }} --target {{ params.target }}"
+`,
+      ".factory/approvals/two_reviewers.yaml": `apiVersion: factory/v1beta1
+kind: ApprovalPolicy
+metadata: { name: two_reviewers }
+spec:
+  approvers: { policy: "!params.strict || approver.roles.exists(r, r == 'lead')" }
+  count: 2
+  binds_to: change
+`,
+    };
+    const repos: TempRepo[] = [];
+    afterEach(() => {
+      for (const repo of repos.splice(0)) repo.dispose();
+    });
+    const problems = (path: string, files: Record<string, string> = {}) => {
+      const repo = tempRepo({ ...FILES, ...files });
+      repos.push(repo);
+      const out = run(["validate", path, "--json"], { cwd: repo.dir });
+      return (JSON.parse(out.stdout) as ValidationReport).problems.map(
+        (p) => `${p.code}: ${p.message}`,
+      );
+    };
+
+    it("doesn't report a workflow's gates and approval policies as unknown", () => {
+      expect(problems(".factory/workflows/demo.review.yaml")).toEqual([]);
+    });
+
+    it("checks a gate's and a policy's CEL without the runner and params other files give", () => {
+      expect(problems(".factory/gates/tests.yaml")).toEqual([]);
+      expect(problems(".factory/approvals/two_reviewers.yaml")).toEqual([]);
+    });
+
+    it("still reports what is wrong in the file itself", () => {
+      const gate = `apiVersion: factory/v1beta1
+kind: Gate
+metadata: { name: tests }
+spec:
+  kind: command
+  enforcement: soft_mandatory
+  run: "{{ runnr.verify_commands.test }}"
+`;
+      expect(problems(".factory/gates/tests.yaml", { ".factory/gates/tests.yaml": gate })).toEqual([
+        expect.stringMatching(/^cel-error: .*undeclared reference to 'runnr'/),
+      ]);
+    });
+
+    it("leaves the names to the whole directory, which can resolve them", () => {
+      const renamed = FILES[".factory/workflows/demo.review.yaml"].replace(
+        "gates: [tests]",
+        "gates: [testz]",
+      );
+      const flow = { ".factory/workflows/demo.review.yaml": renamed };
+      expect(problems(".factory/workflows/demo.review.yaml", flow)).toEqual([]);
+      expect(problems(".factory", flow)).toContainEqual(
+        expect.stringMatching(/^unknown-gate: unknown gate "testz"/),
+      );
+    });
   });
 });
 

@@ -86,6 +86,29 @@ const STACKS: Array<[string, Files]> = [
 ];
 
 describe("factory init", () => {
+  // `factory validate <file>` on each file on its own: names that live in other files (gates,
+  // approval policies, runners) are skipped, so what init writes passes one file at a time too.
+  for (const [name, files] of [STACKS[0], STACKS[2], STACKS[9]] as Array<[string, Files]>) {
+    for (const flags of [["--verify-only"], []]) {
+      it(`${name}, ${flags[0] ?? "full"}: writes files that each validate on their own`, () => {
+        const repo = repoOf(files);
+        expect(init(repo, ...flags).code).toBe(0);
+        const written = tree(join(repo.dir, ".factory")).filter((f) => f.endsWith(".yaml"));
+        expect(written).toContain("workflows/verify.pull-request.yaml");
+        for (const file of written) {
+          const out = run(["validate", join(".factory", file)], { cwd: repo.dir });
+          expect({ file, code: out.code, stdout: out.stdout }).toEqual({
+            file,
+            code: 0,
+            stdout: expect.stringContaining(
+              "factory validate: ok. 0 errors, 0 warnings in 1 file.",
+            ),
+          });
+        }
+      });
+    }
+  }
+
   for (const [name, files] of STACKS) {
     for (const mode of ["--verify-only", "full"] as const) {
       it(`${name}, ${mode}: writes a configuration that validates with no warnings`, async () => {

@@ -155,7 +155,7 @@ Two more layouts are read, because `examples/` uses them:
 - **A nested `.factory/`** (such as `examples/overlay/.factory/`) is a repo overlay on the templates around it. Its files are read as if they sat at the top, so its `extends:` resolves against the enclosing `workflows/`.
 - **Runtime records**, which a repo never holds: `events/` (`Event`), `work-items/` (`WorkItem`), `manifests/` (`ArtifactManifest`) and `read-models/inbox-items.yaml`, `run-summaries.yaml`, `evidence-card.yaml`. They have no `kind:`, so the location picks the schema, and a file may hold several documents separated by `---`. They get schema checks only.
 
-**One file** (`factory validate file.yaml`) gets the schema, stage-id, overlay and CEL checks. Names that live in other files (profiles, runners, pools, workflows, rubrics, a base template) can't be resolved, so those checks are skipped, as is the file-name check. Runtime records need `--kind`.
+**One file** (`factory validate file.yaml`) gets the schema, stage-id, overlay and CEL checks. Names that can live in other files (gates, approval policies, profiles, runners, pools, workflows, rubrics, a base template) can't be resolved, so those checks are skipped, as is the file-name check. In CEL, what only other files can give is typed `dyn`: `runner`, and the `params` of a gate or approval policy file. Runtime records need `--kind`.
 
 **Naming convention.** A file's name is exactly its `metadata.name`: `gates/protected_paths.yaml` holds `protected_paths`. Gate and approval names are CEL identifiers (`^[a-z][a-z0-9_]*$`), so their files use underscores; workflows, profiles and runners use hyphens and dots, and so do their files.
 
