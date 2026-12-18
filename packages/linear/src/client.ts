@@ -163,7 +163,14 @@ export function createLinearClient(options: LinearClientOptions) {
           body: JSON.stringify({ query, variables }),
           signal: deadline,
         });
-        const json = await readJson(response, maxResponseBytes, deadline);
+        let json: unknown;
+        try {
+          json = await readJson(response, maxResponseBytes, deadline);
+        } catch (error) {
+          // Abort, timeout and 2xx body failures still reach the classifier.
+          if (deadline.aborted || response.ok) throw error;
+          json = undefined;
+        }
         const envelope = json === tooLarge ? undefined : object(json);
         const errors = envelope?.errors;
         const throttled =

@@ -193,6 +193,60 @@ describe("Linear GraphQL client", () => {
       error: { code: "linear_unavailable", retryable: true },
     });
   });
+  it("preserves 429 cooldown and Retry-After when the response body stream fails", async () => {
+    let calls = 0;
+    const now = start;
+    const client = createLinearClient({
+      token: async () => "test-token-linear-app",
+      now: () => now,
+      fetch: (async () => {
+        calls++;
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.error(new Error("connection reset"));
+            },
+          }),
+          { status: 429, headers: { "retry-after": "30" } },
+        );
+      }) as unknown as typeof fetch,
+    });
+
+    const first = await client.graphql("query Ping { viewer { id } }", {}, signal);
+    expect(first).toEqual({
+      ok: false,
+      error: {
+        code: "linear_rate_limited",
+        message: "Linear GraphQL rate limit reached",
+        retryable: true,
+        retryAt: now + 30_000,
+      },
+    });
+    const second = await client.graphql("query Ping { viewer { id } }", {}, signal);
+    expect(second).toMatchObject({ ok: false, error: { code: "linear_rate_limited" } });
+    expect(calls).toBe(1);
+  });
+
+  it("preserves linear_refused on HTTP 403 when the response body stream fails", async () => {
+    const client = createLinearClient({
+      token: async () => "test-token-linear-app",
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.error(new Error("connection reset"));
+            },
+          }),
+          { status: 403 },
+        )) as unknown as typeof fetch,
+    });
+
+    const result = await client.graphql("query Ping { viewer { id } }", {}, signal);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "linear_refused", retryable: false },
+    });
+  });
   it("stops reading a response larger than the cap, declared or streamed", async () => {
     const filler = "x".repeat(4096);
     const api = await fakeGraphql((operation, _variables, response) => {
