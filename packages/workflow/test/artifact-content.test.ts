@@ -109,6 +109,22 @@ describe("an artifact's content in CEL", () => {
     });
     expect(evalCondition("notes.meta.owner == null", scope)).toEqual({ ok: true, value: true });
   });
+
+  it("keeps a `__proto__` key a plain field, without touching any prototype", () => {
+    const content = JSON.parse('{"confidence":"high","__proto__":{"needs_code_fix":true}}');
+    const scope = withHypotheses(content);
+    const bound = scope.bindings.hypotheses as object;
+    expect(Object.getPrototypeOf(bound)).toBeNull();
+    expect(Object.hasOwn(bound, "__proto__")).toBe(true);
+    expect(evalCondition("has(hypotheses.needs_code_fix)", scope)).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(evalCondition("hypotheses.confidence == 'high'", scope)).toEqual({
+      ok: true,
+      value: true,
+    });
+  });
 });
 
 describe("artifactProblem", () => {
@@ -161,6 +177,20 @@ describe("artifactProblem", () => {
     for (let i = 0; i < 70; i++) deep = [deep];
     expect(artifactProblem("a", { meta: { deep } }, schema)).toContain("maximum depth");
   });
+
+  it("refuses content the CEL engine itself can't take, such as one over its request cap", () => {
+    // Under 256 KiB as JSON, so the engine loads it, but over once wrapped in a CEL request.
+    const meta = { blob: "" };
+    meta.blob = "x".repeat(256 * 1024 - JSON.stringify({ meta }).length - 2);
+    expect(JSON.stringify({ meta }).length).toBeLessThan(256 * 1024);
+    expect(artifactProblem("a", { meta }, schema)).toBe(
+      "a can't be read by CEL: CEL request exceeds 256 KiB",
+    );
+    // And it stays unbound, so expressions that don't read it still evaluate.
+    const scope = scopeOf({ workItem: work, artifacts: { a: { schema, content: { meta } } } });
+    expect(scope.bindings).not.toHaveProperty("a");
+    expect(evalCondition("work.title != ''", scope)).toEqual({ ok: true, value: true });
+  });
 });
 
 // ─── End to end: the coordinator, the workflow engine and the scheduler ──────────────────────────
@@ -185,8 +215,15 @@ const workflow: FactoryDocument = {
   },
 };
 
-/** The scripted agent, except that `hypotheses` is the JSON an investigation agent writes. */
-function writing(content: Record<string, unknown>, blobs: ReturnType<typeof memoryBlobStore>) {
+/**
+ * The scripted agent, except that `hypotheses` is what an investigation agent writes: JSON of
+ * `content`, or a string written as it is.
+ */
+function writing(
+  content: Record<string, unknown> | string,
+  blobs: ReturnType<typeof memoryBlobStore>,
+  mediaType = "application/json",
+) {
   const inner = scriptedExecutor({ blobs });
   const executor: AgentStageExecutor = {
     async run(req, hooks) {
@@ -195,9 +232,9 @@ function writing(content: Record<string, unknown>, blobs: ReturnType<typeof memo
       const artifacts = await Promise.all(
         outcome.artifacts.map(async (a) => {
           if (a.type !== "sre/incident_v1") return a;
-          const text = JSON.stringify(content);
-          const hash = await blobs.put(text, "application/json");
-          return { ...a, hash, mediaType: "application/json", sizeBytes: text.length };
+          const text = typeof content === "string" ? content : JSON.stringify(content);
+          const hash = await blobs.put(text, mediaType);
+          return { ...a, hash, mediaType, sizeBytes: text.length };
         }),
       );
       return { ...outcome, artifacts };
@@ -206,12 +243,12 @@ function writing(content: Record<string, unknown>, blobs: ReturnType<typeof memo
   return executor;
 }
 
-async function runWith(content: Record<string, unknown>) {
+async function runWith(content: Record<string, unknown> | string, mediaType?: string) {
   const blobs = memoryBlobStore();
   const t = await setup({
     docs: [workflow],
     blobs,
-    scheduler: { executor: writing(content, blobs) },
+    scheduler: { executor: writing(content, blobs, mediaType) },
   });
   const runId = await t.submit({ workflow: "sre.demo" });
   await t.drain();
@@ -242,5 +279,24 @@ describe("a run whose agent writes a JSON artifact", () => {
     expect(r.started).toEqual(["investigate", "investigate"]);
     expect(r.view.status).toBe("failed");
     expect(r.view.reason).toBe("stage_failed");
+  });
+
+  it("refuses JSON it couldn't load at the stage that wrote it: unparseable or too large", async () => {
+    const refusal =
+      "The agent's submission was refused: hypotheses isn't readable JSON of at most 256 KiB.";
+    const tooLarge = JSON.stringify({ confidence: "low", notes: "x".repeat(300 * 1024) });
+    for (const text of ['{"confidence": "low",', tooLarge]) {
+      const r = await runWith(text);
+      expect(r.refusals).toEqual([refusal, refusal]);
+      expect(r.started).toEqual(["investigate", "investigate"]);
+      expect(r.view.status).toBe("failed");
+    }
+  });
+
+  it("doesn't read an artifact of another media type as JSON, schema or not", async () => {
+    const r = await runWith("Confidence: medium. No code fix needed.", "text/plain");
+    expect(r.refusals).toEqual([]);
+    expect(r.view.status).toBe("succeeded");
+    expect(r.started).toEqual(["investigate", "summarize"]);
   });
 });

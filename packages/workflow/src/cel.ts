@@ -139,7 +139,8 @@ function withoutNulls(value: unknown, shape: CelShape | undefined): unknown {
   if (Array.isArray(shape) && shape.length === 1)
     return Array.isArray(value) ? value.map((v) => withoutNulls(v, shape[0])) : value;
   if (!isRec(value) || !isRec(shape)) return value;
-  const out: Rec = {};
+  // No prototype: a `__proto__` key in an agent's JSON stays a plain field.
+  const out: Rec = Object.create(null);
   for (const [key, v] of Object.entries(value)) {
     const field = Object.hasOwn(shape, key) ? (shape[key] as CelShape) : undefined;
     if (v === null && field !== undefined && field !== "dyn") continue;
@@ -148,21 +149,30 @@ function withoutNulls(value: unknown, shape: CelShape | undefined): unknown {
   return out;
 }
 
-const binders = new Map<string, CheckedProgram | undefined>();
+const binders = new Map<string, CheckedProgram | { error: string }>();
 
-/** What CEL's binder says about `value` as `name` of this shape: its own message, or nothing. */
+/**
+ * What CEL says about binding `value` as `name` of this shape: its binder's own message, or
+ * nothing when it binds. Any failure counts, not only a wrong field: content the engine can't take
+ * (a request over its size cap) would fail every expression it's bound into just the same.
+ */
 function bindProblem(name: string, shape: CelShape, value: unknown): string | undefined {
   const key = `${name}\u0000${JSON.stringify(shape)}`;
-  if (!binders.has(key)) {
+  let binder = binders.get(key);
+  if (binder === undefined) {
     const checked = compile("true", { variables: { [name]: shape }, expect: "bool" });
+    binder = checked.ok
+      ? checked.program
+      : { error: checked.errors.map((e) => e.message).join("; ") || "CEL couldn't compile it" };
     if (binders.size > 256) binders.clear();
-    binders.set(key, checked.ok ? checked.program : undefined);
+    binders.set(key, binder);
   }
-  const binder = binders.get(key);
-  const result = binder && evaluate(binder, { [name]: value });
-  return result && !result.ok && result.error.code === "invalid_bindings"
+  if ("error" in binder) return `${name} can't be declared to CEL: ${binder.error}`;
+  const result = evaluate(binder, { [name]: value });
+  if (result.ok) return undefined;
+  return result.error.code === "invalid_bindings"
     ? result.error.message
-    : undefined;
+    : `${name} can't be read by CEL: ${result.error.message}`;
 }
 
 type Binding = { value: unknown; problem: string | undefined };
