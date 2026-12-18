@@ -224,6 +224,33 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
     }
   });
 
+  it("installs the staged pinned version by default, without resolving `latest`", async () => {
+    const { target, served, env } = await setup();
+    try {
+      // Mimic the staging step replacing the placeholder with a pinned release.
+      const pinned = join(dir, "install-pinned.sh");
+      writeFileSync(
+        pinned,
+        readFileSync(INSTALL_SH, "utf8").replaceAll("__FACTORY_PINNED_VERSION__", VERSION),
+      );
+      // No FACTORY_VERSION, and a latest URL that would fail if it were consulted: a pinned
+      // installer must go straight to the staged version.
+      const { FACTORY_VERSION: _drop, ...rest } = env;
+      const result = await run("sh", [pinned], {
+        ...rest,
+        FACTORY_LATEST_URL: "https://127.0.0.1:1/never",
+      });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain(`installing factory ${VERSION} for ${target}`);
+      expect(served.requests).toEqual([
+        `/v${VERSION}/SHA256SUMS`,
+        `/v${VERSION}/factory-${VERSION}-${target}.tar.gz`,
+      ]);
+    } finally {
+      served.server.close();
+    }
+  });
+
   it("enrolls the runner and installs the service when asked", async () => {
     const { served, env } = await setup();
     try {
@@ -363,7 +390,7 @@ describe.skipIf(!pwsh)("install.ps1", () => {
         ...env,
         PATH,
       });
-    return { sums, out, served, prefixDir, install, current: join(prefixDir, "current") };
+    return { sums, out, served, prefixDir, install, env, current: join(prefixDir, "current") };
   }
 
   it("installs the verified Windows archive and fails closed on a bad checksum", async () => {
@@ -385,6 +412,28 @@ describe.skipIf(!pwsh)("install.ps1", () => {
       for (const binary of ["factory.exe", "factory-net.exe"])
         expect(existsSync(join(current, "bin", binary))).toBe(true);
       expect(existsSync(join(current, "share/factory/web/index.html"))).toBe(true);
+    } finally {
+      served.server.close();
+    }
+  }, 30_000);
+
+  it("installs the staged pinned version by default, without resolving `latest`", async () => {
+    const { served, env, current } = await setupPs1();
+    try {
+      const pinned = join(dir, "install-pinned.ps1");
+      writeFileSync(
+        pinned,
+        readFileSync(INSTALL_PS1, "utf8").replaceAll("__FACTORY_PINNED_VERSION__", VERSION),
+      );
+      // No FACTORY_VERSION: a pinned installer must install the staged version on its own. The
+      // fixture serves only v9.9.9, so installing it confirms the baked pin drove the version and
+      // the GitHub `latest` redirect was never consulted.
+      const { FACTORY_VERSION: _drop, ...rest } = env;
+      const result = await run("pwsh", ["-NoProfile", "-NonInteractive", "-File", pinned], rest);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain(`installing factory ${VERSION} for windows-`);
+      for (const binary of ["factory.exe", "factory-net.exe"])
+        expect(existsSync(join(current, "bin", binary))).toBe(true);
     } finally {
       served.server.close();
     }

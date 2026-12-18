@@ -43,7 +43,7 @@ These are separate publishing steps. The GitHub release alone does not enable th
 
 | Setting | Default |
 | --- | --- |
-| `--version <v>` or `FACTORY_VERSION` | `latest`, resolved from the GitHub Releases redirect |
+| `--version <v>` or `FACTORY_VERSION` | the release the installer was staged for (`deploy/agentrail-get/stage.ts` pins it); a source checkout falls back to `latest`, resolved from the GitHub Releases redirect |
 | `FACTORY_RELEASE_BASE_URL` | `https://github.com/agentrail-co/software-factory/releases/download` (HTTPS only, except a server on `127.0.0.1` or `localhost`) |
 | `FACTORY_INSTALL_DIR` | `$HOME/.local/bin` |
 | `FACTORY_PREFIX_DIR` | `$HOME/.local/share/agentrail` |
