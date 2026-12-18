@@ -1222,17 +1222,23 @@ export function reduceRun(
       }
       break;
     }
-    case "run.input_requested":
-      if (e.payload.resume !== undefined) s.sessions[e.payload.stage.id] = e.payload.resume;
+    case "run.input_requested": {
+      const p = e.payload;
+      // A question is the run's current one only while its stage is: a request recorded after the
+      // run moved on would pull it back to a question it already answered, and it would wait for an
+      // answer nobody owes.
+      if (!("stage" in s.current) || !same(s.current.stage, p.stage)) break;
+      if (p.resume !== undefined) s.sessions[p.stage.id] = p.resume;
       s.current = {
         kind: "question",
-        stage: e.payload.stage,
-        questionId: e.payload.questionId,
-        question: e.payload.question,
-        ...(e.payload.options === undefined ? {} : { options: e.payload.options }),
+        stage: p.stage,
+        questionId: p.questionId,
+        question: p.question,
+        ...(p.options === undefined ? {} : { options: p.options }),
         askedAt: e.occurredAt,
       };
       break;
+    }
     case "run.input_received":
       if (s.current.kind === "question" && s.current.questionId === e.payload.questionId) {
         const id = s.current.stage.id;
