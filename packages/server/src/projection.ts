@@ -699,6 +699,10 @@ export function createProjection(options: ProjectionOptions, saved?: ProjectionS
       case "approval.invalidated": {
         const approval = run.approvals.get(e.payload.approvalId);
         if (!approval) break;
+        // An expiry only closes an approval that is still waiting: the workflow fold keeps a
+        // decided approval decided, so a late expiry must not make the read model disagree with
+        // it. An invalidation still applies after a decision, as it does in the approvals reducer.
+        if (e.type === "approval.expired" && approval.view.status !== "open") break;
         const { id, attempt } = approval.view.stage;
         const item = rail(run, id);
         if (e.type === "approval.satisfied") {
