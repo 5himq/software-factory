@@ -1421,6 +1421,11 @@ export function reduceRun(
     case "effect.requested": {
       const p: EffectRequestedPayload = e.payload;
       const before = s.effects[p.idempotencyKey];
+      // Only success is protected: `requestAgain()` re-requests the same key on purpose when a
+      // person retries a failure, and that must still reset the record. Replacing a succeeded one
+      // made the run forget the result (a merge, a published artifact) and counted another try,
+      // and `decide/live-effects.ts` reads the merge from this record.
+      if (before?.status === "succeeded") break;
       s.effects[p.idempotencyKey] = {
         key: p.idempotencyKey,
         stage: p.stage,
