@@ -2,13 +2,14 @@
 
 Verify-only mode runs the factory's verification gates on a change that someone else wrote: a pull request opened by Claude Code, Codex, Copilot, Cursor or a person, or a local branch. The factory writes no code in this mode. It reads your gate definitions from `.factory/`, runs them, and reports the result as an exit code, a terminal summary, and (for pull requests) a GitHub check run called **Factory gates**.
 
-There are three ways to run it:
+There are four ways to run it:
 
 | Where | Command | Needs GitHub credentials | Result goes to |
 | --- | --- | --- | --- |
 | Your machine, two git revisions | `factory gate run --base <rev> [--head <rev>]` | No | Terminal (or `--json`), exit code |
 | Your machine, a GitHub pull request | `factory gate run --pr <n>` | Yes (`GITHUB_TOKEN` or a stored GitHub App) | Terminal, exit code, "Factory gates" check run, optional ledger file |
 | GitHub Actions | The composite action in [`action/`](../action/README.md) | The workflow's `github.token` | "Factory gates" check run, job summary, ledger artifact, `exit-code` output |
+| GitLab CI | The template in [`docs/examples/gitlab-ci/`](examples/gitlab-ci/.gitlab-ci.yml) (`--base` mode) | No | Job status, JSON report artifact |
 
 `factory up --verify` also verifies pull requests continuously from a long-running process; see the [Solo Quickstart](quickstart.md).
 
@@ -113,6 +114,25 @@ With `--state-dir`, a head that was already verified (`already_verified`) exits 
 The composite action in [`action/action.yml`](../action/action.yml) sets up Bun 1.4.5, installs the factory CLI from the software-factory checkout, optionally builds a verifier runner image, runs `factory gate run --pr <the triggering PR>`, exposes the exit code as `outputs.exit-code`, and uploads the ledger entry as the artifact `factory-ledger-<pr>-<run id>-<attempt>`.
 
 The workflow to copy, its inputs, and how to reference the action from another repository are in [`action/README.md`](../action/README.md). The workflow uses `pull_request_target`, so the workflow file, the checkout and the action come from the base branch, and a pull request cannot edit the job that judges it. Do not add steps that check out or run the pull request's head, and do not use `isolation: local` with that trigger.
+
+## GitLab CI
+
+Copy [`docs/examples/gitlab-ci/.gitlab-ci.yml`](examples/gitlab-ci/.gitlab-ci.yml) into your project's `.gitlab-ci.yml`. On each merge request it installs a checksum-pinned release of the CLI and runs local mode, `factory gate run --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head <head> --isolation docker --json`. It deletes any `factory-gate-report.json` and `factory-gate.log` left in the build directory first, then uploads both as artifacts, even when the gate fails.
+
+- **Head commit.** The template uses `CI_MERGE_REQUEST_SOURCE_BRANCH_SHA`, falling back to `CI_COMMIT_SHA`. The gate compares the base and head trees directly, and in a merged-results pipeline `CI_COMMIT_SHA` is a merge commit that also contains the target branch's newer changes. The gates therefore check the merge request's own commits, not the merged result. `GIT_DEPTH: "0"` makes sure both commits are present.
+- **Gates.** Gate documents (`kind: Gate` under `.factory/gates/`) and the verify workflow must be committed on the target branch. The job reads them from the merge base (`CI_MERGE_REQUEST_DIFF_BASE_SHA`), not the target branch tip, so a branch must be rebased to pick up newer gates. Local mode reads `.factory/` from the working tree, so the job replaces it with the merge base's copy before running, and it exits 2 if the merge base has none. Add `.gitlab-ci.yml` and `.factory/**` to your `protected_paths` gate.
+- **Runner.** The template uses Docker-in-Docker, which needs a privileged runner. Self-managed runners need `privileged = true` and `"/certs/client"` in `volumes` under `[runners.docker]` in `config.toml`. The DinD daemon starts empty for each job, so your runner image (Python 3.12 or later, your toolchain, git) must be pulled from a registry or built in the job. The template's commented build step uses the base revision as the whole build context. Without Docker, pass `--isolation local` and remove everything Docker-specific: `services:`, the `DOCKER_TLS_CERTDIR` variable, the `unset DOCKER_…` line, the certificate wait, the `docker context` commands, the readiness loop, and `docker-cli` from the `apt-get install` line. Otherwise the job waits for certificates that never appear and exits 3. The job image then needs Python 3.12 or later, your toolchain, and gitleaks with `FACTORY_GITLEAKS_PATH`.
+- **Docker context.** factory starts `docker` with only `PATH` and `HOME` in its environment, so `DOCKER_HOST`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`, `DOCKER_CONTEXT` and `DOCKER_CONFIG` never reach it. The template therefore does not set those variables (and unsets them in case the runner does). It waits up to 60 seconds for DinD to write `ca.pem`, `cert.pem` and `key.pem` into `/certs/client`, creates a docker context named `factory-dind` for `tcp://docker:2376` with those certificates, and makes it the current context. Both are stored in `$HOME/.docker`, which the CLI still finds. The readiness check then runs `docker info` with only `PATH` and `HOME` set, exactly as factory will, for up to 60 seconds. Keep `DOCKER_TLS_CERTDIR: /certs`: the DinD service reads it to generate the certificates.
+- **Exit codes.** The [table above](#exit-codes) applies, and any non-zero code fails the job. The template's own checks exit 2 when the base has no `.factory/`, and 3 when the DinD certificates do not appear or the daemon does not answer through the context, each within 60 seconds.
+
+**Protect the job itself.** Restoring `.factory/` from the base does not help if the merge request can edit `.gitlab-ci.yml`. GitLab runs the merge request's own copy of that file, so the request can delete the restore step or the whole job and still get a green pipeline. Protect the file in one of two ways:
+
+- Point **Settings → CI/CD → General pipelines → CI/CD configuration file** at a file in a separate project that merge request authors cannot write to, for example `.gitlab-ci.yml@my-group/ci-config`.
+- On GitLab Ultimate, enforce the job with a pipeline execution policy.
+
+CODEOWNERS approval only controls whether an edited file can merge; it does not stop the edited pipeline from running and reporting success. For merge requests from forks, read the `.gitlab-ci.yml` diff before you run a pipeline in the parent project.
+
+**Isolation risks.** A Docker socket mount or a privileged DinD service gives the job root access to the runner host, so use dedicated, ephemeral runners. `--isolation local` runs the merge request's code with the job's network, environment and `CI_JOB_TOKEN`. Use it only for trusted merge requests on throwaway runners, and keep secrets in protected variables.
 
 ## Verifier images
 
