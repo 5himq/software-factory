@@ -90,6 +90,15 @@ describe("deploy/runner/docker-compose.yml", () => {
     expect(compose.volumes).toHaveProperty("runner-workspaces");
   });
 
+  it("puts the runner on its own bridge for the documented egress rules", () => {
+    expect(runner.networks).toEqual(["runner"]);
+    expect(compose.networks.runner.driver).toBe("bridge");
+    expect(compose.networks.runner.driver_opts["com.docker.network.bridge.name"]).toBe(
+      "sf-runner0",
+    );
+    expect(read("deploy/runner/sandboxes/README.md")).toContain("-i sf-runner0 -j DROP");
+  });
+
   it("embeds no secrets", () => {
     expect(read("deploy/runner/docker-compose.yml")).not.toMatch(SECRET_PATTERN);
   });
@@ -127,5 +136,28 @@ describe("deploy/runner/kubernetes/deployment.yaml", () => {
     expect(container.resources.limits).toBeDefined();
     const workspaces = pod.volumes.find((v: { name: string }) => v.name === "workspaces");
     expect(workspaces.emptyDir).toBeDefined();
+  });
+
+  it("ships a default-deny NetworkPolicy that allows only DNS and FACTORY_URL", () => {
+    const policy = docs.find((d) => d.kind === "NetworkPolicy");
+    expect(policy).toBeDefined();
+    expect(policy.spec.podSelector.matchLabels).toEqual(deployment.spec.template.metadata.labels);
+    expect(policy.spec.policyTypes).toEqual(expect.arrayContaining(["Ingress", "Egress"]));
+    expect(policy.spec.ingress).toEqual([]);
+
+    type Peer = { ipBlock?: { cidr: string }; namespaceSelector?: object; podSelector?: object };
+    type Rule = { to?: Peer[]; ports?: { protocol: string; port: number }[] };
+    const rules: Rule[] = policy.spec.egress;
+    // A rule without `to` or `ports` matches every destination or every port.
+    for (const rule of rules) {
+      expect(rule.to?.length).toBeGreaterThan(0);
+      expect(rule.ports?.length).toBeGreaterThan(0);
+      for (const peer of rule.to ?? []) {
+        if (peer.ipBlock) expect(peer.ipBlock.cidr).not.toMatch(/^(0\.0\.0\.0|::)\/0$/);
+        if (peer.namespaceSelector) expect(peer.podSelector).toBeDefined();
+      }
+    }
+    const ports = rules.flatMap((r) => r.ports ?? []).map((p) => `${p.protocol}/${p.port}`);
+    expect(new Set(ports)).toEqual(new Set(["UDP/53", "TCP/53", "TCP/443"]));
   });
 });
