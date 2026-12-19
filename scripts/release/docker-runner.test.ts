@@ -93,6 +93,7 @@ describe("deploy/runner/docker-compose.yml", () => {
   it("puts the runner on its own bridge for the documented egress rules", () => {
     expect(runner.networks).toEqual(["runner"]);
     expect(compose.networks.runner.driver).toBe("bridge");
+    expect(compose.networks.runner.enable_ipv6).toBe(false);
     expect(compose.networks.runner.driver_opts["com.docker.network.bridge.name"]).toBe(
       "sf-runner0",
     );

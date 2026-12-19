@@ -33,6 +33,7 @@ services:
 networks:
   runner:
     driver: bridge
+    enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.name: sf-runner0
 
