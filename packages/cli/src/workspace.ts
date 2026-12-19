@@ -140,8 +140,7 @@ function listFiles(dir: string, top = true): string[] {
       if (
         !(
           top &&
-          (name === RESOURCE_CATALOG_DIR ||
-            (name === "community" && basename(dir) !== ".factory"))
+          (name === RESOURCE_CATALOG_DIR || (name === "community" && basename(dir) !== ".factory"))
         )
       )
         out.push(...listFiles(abs, false));
