@@ -262,6 +262,15 @@ describe("scopeFromText", () => {
     expect(scopeFromText("Scope: src/{api, web}/**")).toEqual({ paths: ["src/{api", "web}/**"] });
   });
 
+  it("splits a Scope: line of 40,000 entries in time linear in their number", () => {
+    const entries = Array.from({ length: 40_000 }, (_, i) =>
+      i % 4 ? `m${i}/**` : `{a${i},b${i}}/**`,
+    );
+    const started = performance.now();
+    expect(scopeFromText(`Scope: ${entries.join(", ")}`)?.paths).toEqual(entries);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("reads a list under a Scope heading or label", () => {
     const body = [
       "## Problem",
