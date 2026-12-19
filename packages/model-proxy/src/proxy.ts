@@ -556,6 +556,25 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
             return jsonError(400, "invalid_request_error", error);
           }
         }
+        // OpenAI-compatible servers (OpenAI, Ollama, vLLM) only report usage on a streamed
+        // chat completion when the client asks for it. Harnesses that omit the flag would
+        // otherwise settle at the reserved worst case, so ask on their behalf. An explicit
+        // client setting is left untouched. This runs before reserve(): re-serializing the
+        // body can fail, and a failure after reserving would strand the reservation.
+        if (
+          provider === "openai" &&
+          subPath.endsWith("/chat/completions") &&
+          parsed.stream === true &&
+          parsed.stream_options === undefined
+        ) {
+          try {
+            parsed.stream_options = { include_usage: true };
+            bodyBytes = new TextEncoder().encode(JSON.stringify(parsed));
+          } catch {
+            record({ ...base, model, status: 400, outcome: "refused_body" });
+            return jsonError(400, "invalid_request_error", "body must be a JSON object");
+          }
+        }
         let requestedOut = route.billable
           ? requestedOutput(provider, subPath, parsed, defaultOut)
           : 0;

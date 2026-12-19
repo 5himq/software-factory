@@ -365,6 +365,34 @@ describe("streaming", () => {
     });
     await res.text();
     expect(records.at(-1)?.usage).toEqual({ inputTokens: 20, outputTokens: 4, cacheTokens: 0 });
+    // The client omitted stream_options; the proxy asks for usage on its behalf, because
+    // OpenAI-compatible servers (Ollama, vLLM) report none on a stream without it.
+    expect(JSON.parse(upstream.requests.at(-1)?.body ?? "{}").stream_options).toEqual({
+      include_usage: true,
+    });
+  });
+
+  it("leaves an explicit stream_options untouched", async () => {
+    upstream.respond((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    const token = await registry.issue(grant());
+    const res = await fetch(`${proxy.url}/openai/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        model: "gpt-test",
+        stream: true,
+        stream_options: { include_usage: false },
+        max_completion_tokens: 50,
+      }),
+    });
+    await res.text();
+    expect(JSON.parse(upstream.requests.at(-1)?.body ?? "{}").stream_options).toEqual({
+      include_usage: false,
+    });
   });
 
   // Bun 1.2.15's node:http never reports a client that drops after sending a body, so this

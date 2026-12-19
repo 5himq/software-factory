@@ -15,8 +15,10 @@ function num(v: unknown): number {
  * value carries none. Field names follow the vendors' docs:
  * - Anthropic: `usage.{input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens}`,
  *   in `message_start.message.usage` and `message_delta.usage` (cumulative) when streaming.
- * - OpenAI chat completions: `usage.{prompt_tokens, completion_tokens}`.
- * - OpenAI responses: `usage.{input_tokens, output_tokens}` inside `response.completed`.
+ * - OpenAI chat completions: `usage.{prompt_tokens, completion_tokens}`, with cached input in
+ *   `usage.prompt_tokens_details.cached_tokens` (also sent by Ollama and vLLM).
+ * - OpenAI responses: `usage.{input_tokens, output_tokens}` inside `response.completed`, with
+ *   cached input in `usage.input_tokens_details.cached_tokens`.
  * - Gemini: `usageMetadata.{promptTokenCount, cachedContentTokenCount, candidatesTokenCount,
  *   toolUsePromptTokenCount, thoughtsTokenCount}`. See `geminiUsage`.
  */
@@ -29,10 +31,19 @@ export function extractUsage(provider: Provider, value: unknown): Usage | undefi
     pickObject((obj.message as Record<string, unknown> | undefined)?.usage) ??
     pickObject((obj.response as Record<string, unknown> | undefined)?.usage);
   if (!candidate) return undefined;
-  const cacheReadTokens = num(candidate.cache_read_input_tokens);
+  const promptDetails = pickObject(candidate.prompt_tokens_details);
+  const inputDetails = pickObject(candidate.input_tokens_details);
+  const cacheReadTokens =
+    num(candidate.cache_read_input_tokens) ||
+    num(promptDetails?.cached_tokens) ||
+    num(inputDetails?.cached_tokens);
   const cacheWriteTokens = num(candidate.cache_creation_input_tokens);
+  // OpenAI-style counts include cached input inside prompt/input tokens; Anthropic's do not.
+  // Normalize to the Anthropic shape (input excludes cache) so totals never double-count.
+  const openAiCached = num(promptDetails?.cached_tokens) || num(inputDetails?.cached_tokens);
+  const rawInput = num(candidate.input_tokens) || num(candidate.prompt_tokens);
   return {
-    inputTokens: num(candidate.input_tokens) || num(candidate.prompt_tokens),
+    inputTokens: openAiCached > 0 ? Math.max(0, rawInput - openAiCached) : rawInput,
     outputTokens: num(candidate.output_tokens) || num(candidate.completion_tokens),
     cacheTokens: cacheWriteTokens + cacheReadTokens,
     ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
@@ -137,7 +148,11 @@ export class SseUsageTracker {
       const event: unknown = JSON.parse(data);
       const u = extractUsage(this.#provider, event);
       if (!u) return;
-      this.usage = mergeUsage(this.usage, u);
+      // OpenAI reports are authoritative snapshots, not cumulative fields to merge: a later
+      // chunk may be the first to split cached tokens out of the input count, and per-field
+      // max would keep the earlier un-subtracted input and add the cache on top. Anthropic
+      // (and Gemini) reports are cumulative, so they keep merging.
+      this.usage = this.#provider === "openai" ? u : mergeUsage(this.usage, u);
       const type = (event as { type?: unknown }).type;
       if (this.#provider === "gemini") {
         if (geminiFinished(event)) this.final = true;
