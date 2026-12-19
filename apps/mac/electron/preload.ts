@@ -66,6 +66,7 @@ const desktop: AgentrailDesktop = {
   hosted: {
     signIn: () => request("hosted.signIn"),
     signOut: () => request("hosted.signOut"),
+    switchMode: (mode) => request("hosted.switchMode", { mode }),
   },
   updates: {
     check: () => request("updates.check"),
@@ -80,6 +81,7 @@ const popover: AgentrailPopover = {
   open: (route) => request("popover.open", { route }),
   launch: (text) => request("popover.launch", { text }),
   switchHost: (id) => request("popover.switchHost", { id }),
+  signIn: () => request("popover.signIn"),
   quit: () => request("popover.quit"),
 };
 

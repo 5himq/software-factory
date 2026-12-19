@@ -15,6 +15,12 @@ sandboxConformance({ describe, it }, "local", createLocalProvider, {
   },
 });
 
+it("refuses to start on Windows instead of running commands that cannot work there", async () => {
+  await expect(
+    createLocalProvider({ platform: "win32" }).create({ ttlMs: 30_000 }),
+  ).rejects.toMatchObject({ code: "unsupported", message: expect.stringContaining("Docker") });
+});
+
 it("reads at most the requested prefix and refuses oversized listings", async () => {
   const box = await createLocalProvider().create({ ttlMs: 30_000 });
   try {

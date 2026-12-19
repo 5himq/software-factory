@@ -60,7 +60,7 @@ func match(r *http.Request) route {
 	}
 	switch parts[1] {
 	case "model":
-		if parts[2] == "anthropic" || parts[2] == "openai" {
+		if parts[2] == "anthropic" || parts[2] == "openai" || parts[2] == "gemini" {
 			return model
 		}
 	case "git":
@@ -167,7 +167,7 @@ func forwarding(target Upstream, strip route) *httputil.ReverseProxy {
 			gitRequest := match(pr.In) == git
 			for name := range pr.Out.Header {
 				k := strings.ToLower(name)
-				if k == "cookie" || k == "forwarded" || strings.HasPrefix(k, "x-forwarded-") || strings.HasPrefix(k, "x-device-") || strings.HasPrefix(k, "x-factory-") || strings.HasPrefix(k, "factory-net-") || (gitRequest && (k == "authorization" || k == "x-api-key")) {
+				if k == "x-goog-api-key" || k == "cookie" || k == "forwarded" || strings.HasPrefix(k, "x-forwarded-") || strings.HasPrefix(k, "x-device-") || strings.HasPrefix(k, "x-factory-") || strings.HasPrefix(k, "factory-net-") || (gitRequest && (k == "authorization" || k == "x-api-key")) {
 					pr.Out.Header.Del(name)
 				}
 			}

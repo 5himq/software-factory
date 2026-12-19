@@ -38,6 +38,7 @@ import { filterScope } from "@/model/inbox";
 import { isFinal } from "@/model/states";
 import { usePrefs } from "@/theme/prefs";
 import { CommandPalette } from "./CommandPalette";
+import { DesktopAccount } from "./DesktopAccount";
 import { type NavPath, navItems } from "./nav.ts";
 import { RunningPill } from "./RunningPill";
 
@@ -421,6 +422,7 @@ export function Shell() {
 
           <div className="sf-nav__foot">
             {hosted ? <WorkspaceSwitcher /> : <SignedIn viewer={viewer} />}
+            {!hosted && <DesktopAccount />}
             <ActingAs />
           </div>
         </nav>

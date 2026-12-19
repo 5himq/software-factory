@@ -216,8 +216,12 @@ export function createSessionVault(options: SessionVaultOptions): SessionVault {
     timer.unref();
   }
 
-  function store(input: Stored) {
-    add({ ...input, title: clean(input.title).trim(), text: shorten(clean(input.text)) });
+  function store(input: Stored, textCleaned = false) {
+    add({
+      ...input,
+      title: clean(input.title).trim(),
+      text: shorten(textCleaned ? input.text : clean(input.text)),
+    });
     evict();
     saveSoon();
   }
@@ -327,18 +331,22 @@ export function createSessionVault(options: SessionVaultOptions): SessionVault {
           const raw = readFileSync(file, "utf8");
           const read: { text: string; repo?: string } =
             type === ".jsonl" ? readTranscript(raw) : { text: raw };
-          const firstLine = stripTerminal(read.text).trimStart().split("\n", 1)[0] ?? "";
+          const cleanedText = clean(read.text);
+          const firstLine = cleanedText.trimStart().split("\n", 1)[0] ?? "";
           const repo = defaults.repo ?? read.repo;
-          store({
-            id,
-            source: defaults.source ?? "run",
-            title: firstLine.trim().slice(0, 120) || basename(file),
-            text: read.text,
-            updatedAt: new Date(mtimeMs).toISOString(),
-            ...(defaults.harness === undefined ? {} : { harness: defaults.harness }),
-            ...(repo === undefined ? {} : { repo }),
-            file: { path: file, mtimeMs, size },
-          });
+          store(
+            {
+              id,
+              source: defaults.source ?? "run",
+              title: firstLine.trim().slice(0, 120) || basename(file),
+              text: cleanedText,
+              updatedAt: new Date(mtimeMs).toISOString(),
+              ...(defaults.harness === undefined ? {} : { harness: defaults.harness }),
+              ...(repo === undefined ? {} : { repo }),
+              file: { path: file, mtimeMs, size },
+            },
+            true,
+          );
           result.indexed++;
         }
       }

@@ -18,6 +18,7 @@ import {
 } from "@agentrail/core";
 import type { EventStore, StoreTransaction } from "@agentrail/store";
 import type { BlobReferences } from "@agentrail/workflow";
+import { syncPath } from "./fs-sync.ts";
 export type OrphanArchive = {
   id: string;
   authority: CoordinatorAuthority;
@@ -84,12 +85,7 @@ export function quarantineOrphans<C extends Json, S extends Views>(o: {
         await file.close();
       }
       await rename(tmp, path);
-      const d = await open(o.dir, "r");
-      try {
-        await d.sync();
-      } finally {
-        await d.close();
-      }
+      await syncPath(o.dir);
     } finally {
       await rm(tmp, { force: true });
     }

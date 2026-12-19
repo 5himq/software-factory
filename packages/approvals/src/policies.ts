@@ -50,7 +50,10 @@ export const ALL_EXCLUSIONS: readonly Exclusion[] = [
 export const DEFAULT_DECISIONS: readonly Decision[] = ["approve", "request_changes", "reject"];
 /** The quorum group name used for a policy's top-level `approvers` and `count`. */
 export const DEFAULT_GROUP = "approvers";
-/** Reminders listed up front, at most. The engine re-arms past this with `nextReminder`. */
+/**
+ * Reminders listed up front, at most. Past them, while the approval is open, the workflow engine
+ * sets each next reminder as the last one fires, `remind_every` after it (`decide/timers.ts`).
+ */
 export const MAX_REMINDERS = 100;
 
 /**

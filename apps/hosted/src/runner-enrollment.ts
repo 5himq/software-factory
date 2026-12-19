@@ -156,10 +156,15 @@ export function previewRunnerDevice(s: Catalog, role: Role, userCode: unknown) {
   const code = normalizeUserCode(userCode);
   if (!code) fail(400, "Invalid userCode");
   pruneRunnerDevices(s);
-  const record = s.runnerDevices?.find((r) => r.userCode === code && !r.approved);
+  // Only the code's hash is stored (see the catalog's type), so the pending login is found by
+  // hashing what the approver typed, as `approveRunnerDevice` does.
+  const codeHash = digest(code);
+  const record = s.runnerDevices?.find(
+    (r) => !r.approved && !!r.userCodeHash && sameHash(codeHash, r.userCodeHash),
+  );
   if (!record) fail(404, "Unknown or expired code");
   return Response.json({
-    userCode: record.userCode,
+    userCode: code,
     ...(record.name && { name: record.name }),
     ...(record.os && { os: record.os }),
     ...(record.arch && { arch: record.arch }),

@@ -2,11 +2,18 @@
 # Agentrail factory installer for macOS and Linux (https://get.agentrail.co).
 #
 #   curl -fsSL https://get.agentrail.co | sh
-#   curl -fsSL https://get.agentrail.co | sh -s -- --enroll <url> <token> --service
+#   FACTORY_ENROLL_URL=<url> FACTORY_ENROLL_TOKEN="$(cat enroll.token)" \
+#     sh -c "$(curl -fsSL https://get.agentrail.co)" -- --service
 #
-# Downloads the release archive for this machine, verifies it against SHA256SUMS, unpacks it
-# under FACTORY_PREFIX_DIR and links bin/factory and bin/factory-net into FACTORY_INSTALL_DIR.
-# Nothing is installed unless the checksum matches.
+# Prefer the FACTORY_ENROLL_* environment variables over `--enroll <url> <token>`: a single-use
+# enrollment token passed on argv lands in shell history and /proc/<pid>/cmdline. The --enroll
+# flag still works for non-interactive automation.
+#
+# Downloads the release archive for this machine, verifies it against SHA256SUMS and against the
+# build provenance GitHub attests for the release, unpacks it under FACTORY_PREFIX_DIR and links
+# bin/factory and bin/factory-net into FACTORY_INSTALL_DIR. Nothing is installed unless both
+# checks pass: SHA256SUMS comes from the same origin as the archive, so on its own it cannot tell
+# a corrupted download from a substituted one.
 #
 # Environment:
 #   FACTORY_VERSION           release to install, such as 0.2.0 (default: latest)
@@ -28,19 +35,29 @@ die() {
 
 usage() {
   cat <<'USAGE'
-Usage: install.sh [--version <version>] [--enroll <url> <token>] [--service]
+Usage: install.sh [--version <version>] [--enroll <url> <token>] [--service] [--allow-unverified]
 
   --version <version>     install this release instead of the latest one
   --enroll <url> <token>  enroll this machine as a runner after installing
+                          (prefer FACTORY_ENROLL_URL and FACTORY_ENROLL_TOKEN: a token on
+                          argv is visible in shell history and /proc/<pid>/cmdline)
   --service               install the runner as a background service after installing
+  --allow-unverified      install without the provenance check when gh is not installed
   -h, --help              show this help
 USAGE
 }
 
-version="${FACTORY_VERSION:-latest}"
+# The staging step (deploy/agentrail-get/stage.ts) replaces this placeholder with the release
+# version the published installer was staged for, so a plain `curl | sh` installs that exact,
+# provenance-verified release instead of whatever `latest` has since moved to. A source checkout
+# keeps the placeholder and falls back to `latest`.
+pinned_version="__FACTORY_PINNED_VERSION__"
+case "$pinned_version" in *FACTORY_PINNED_VERSION*) pinned_version="latest" ;; esac
+version="${FACTORY_VERSION:-$pinned_version}"
 enroll_url="${FACTORY_ENROLL_URL:-}"
 enroll_token="${FACTORY_ENROLL_TOKEN:-}"
 service=0
+allow_unverified=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --version)
@@ -60,6 +77,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --service)
       service=1
+      shift
+      ;;
+    --allow-unverified)
+      allow_unverified=1
       shift
       ;;
     -h | --help)
@@ -151,6 +172,28 @@ detect_target() {
   printf '%s-%s%s\n' "$os" "$arch" "$libc"
 }
 
+# verify_provenance <archive> — the release archives are built by the release workflow, which
+# attests their provenance. gh checks that attestation against this repository, so a substituted
+# archive fails here even when its checksum matches a substituted SHA256SUMS.
+verify_provenance() {
+  if command -v gh >/dev/null 2>&1; then
+    # gh's own error stays visible: it names the fix when the CLI is installed but not signed in.
+    # The source ref and signer workflow pin the attestation to this release's tag and to the
+    # workflow that builds it, so a compromised mirror cannot substitute an older attested
+    # archive for the version being installed.
+    gh attestation verify "$1" --repo "$REPOSITORY" \
+      --source-ref "refs/tags/v$version" \
+      --signer-workflow "$REPOSITORY/.github/workflows/release.yml" >/dev/null ||
+      die "could not verify the build provenance of $1 against $REPOSITORY (run gh auth login if gh is not signed in)"
+    say "provenance verified"
+    return 0
+  fi
+  if [ "$allow_unverified" != 1 ]; then
+    die "gh is required to verify the release provenance: install it from https://cli.github.com, or re-run with --allow-unverified to install without that check"
+  fi
+  say "warning: gh is not installed, so the release provenance was not verified"
+}
+
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1" | awk '{print $1}'
@@ -190,6 +233,7 @@ expected="$(awk -v f="$archive" '$2 == f || $2 == "*" f { print $1 }' "$tmp/SHA2
 actual="$(sha256_of "$tmp/$archive")"
 [ "$expected" = "$actual" ] || die "checksum mismatch for $archive (expected $expected, got $actual)"
 say "checksum verified"
+verify_provenance "$tmp/$archive"
 
 mkdir -p "$tmp/unpack"
 (cd "$tmp/unpack" && gzip -dc "../$archive" | tar -xf -) || die "could not extract $archive"
@@ -220,7 +264,9 @@ esac
 
 if [ -n "$enroll_url" ]; then
   say "enrolling this machine as a runner with $enroll_url"
-  "$install_dir/factory" runner enroll --url "$enroll_url" --token "$enroll_token"
+  # Hand the token to the child in the environment, never on its argv, so it stays out of the
+  # process list (/proc/<pid>/cmdline) for the duration of the enroll call.
+  FACTORY_ENROLL_TOKEN="$enroll_token" "$install_dir/factory" runner enroll --url "$enroll_url"
 fi
 if [ "$service" = 1 ]; then
   say "installing the runner service"

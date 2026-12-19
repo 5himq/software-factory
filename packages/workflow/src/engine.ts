@@ -373,7 +373,7 @@ export function workflowEngine(options: WorkflowEngineOptions) {
   };
 
   async function view(runId: string): Promise<RunView | null> {
-    const run = (await core.projections(runStream(runId))).run as unknown as RunView | null;
+    const run = (await core.projection("run", runStream(runId))) as unknown as RunView | null;
     if (
       (run?.restrictedLinks?.length || run?.restrictedOutputs?.length) &&
       (await loadConfig(run.configDigest))
@@ -750,7 +750,7 @@ export function workflowEngine(options: WorkflowEngineOptions) {
       submitChild = submit;
     },
     async active(): Promise<string[]> {
-      return ((await core.projections("")).active as string[] | null) ?? [];
+      return ((await core.projection("active", "")) as string[] | null) ?? [];
     },
     /** What the decider would do with `body` now, without recording anything. */
     async preview(

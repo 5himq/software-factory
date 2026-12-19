@@ -247,6 +247,7 @@ if (isPhase4Command(argv)) {
   parsed.command === "validate" ||
   parsed.command === "doctor" ||
   parsed.command === "init" ||
+  parsed.command === "import-symphony" ||
   parsed.command === "simulate" ||
   parsed.command === "replay" ||
   parsed.command === "findings" ||

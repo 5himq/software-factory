@@ -36,12 +36,12 @@ import {
   isTemplate,
   type LoadAgent,
   parseScenario,
+  parseTypedYaml,
   renderTemplate,
   type Scenario,
   scopeOf,
   simulate,
 } from "@agentrail/workflow";
-import { parse as parseYaml } from "yaml";
 import { isRecord } from "./requests.ts";
 
 // ---------------------------------------------------------------------------------------------
@@ -221,15 +221,15 @@ function factoryDocuments(merged: ReadonlyMap<string, string>): FactoryDocument[
   const docs: FactoryDocument[] = [];
   for (const [rel, content] of [...merged.entries()].sort(([a], [b]) => a.localeCompare(b))) {
     if (!/\.ya?ml$/i.test(rel) || NOT_CONFIG.has(rel.split("/")[0] ?? "")) continue;
-    let data: unknown;
+    let parsed: { data: unknown; typed: unknown };
     try {
-      data = parseYaml(content);
+      parsed = parseTypedYaml(content);
     } catch {
       continue; // Reported by validation already.
     }
     // A team policy is the coordinator's, not a workflow document; validation checks it.
-    if (isRecord(data) && data.kind === "TeamPolicy") continue;
-    docs.push({ file: `.factory/${rel}`, data });
+    if (isRecord(parsed.data) && parsed.data.kind === "TeamPolicy") continue;
+    docs.push({ file: `.factory/${rel}`, ...parsed });
   }
   return docs;
 }

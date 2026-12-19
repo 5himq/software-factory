@@ -20,6 +20,9 @@ export async function runRequest<T>(
       : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   });
   if (!r.ok) {
+    if (r.status === 405 || r.status === 501) {
+      throw Error("This feature is unavailable on this coordinator.");
+    }
     const data = await r.json().catch(() => ({}));
     throw Error(
       typeof data.error === "string"
@@ -59,32 +62,46 @@ export function ReviewPreviewCard({
   target,
   actor,
   steerer,
+  canRequest = true,
 }: {
   runId: string;
   target: { artifactHash: string; headSha: string };
   actor: string;
   steerer: boolean;
+  canRequest?: boolean;
 }) {
   const url = TEAM_API_ROUTES.runPreviews.replace(":id", encodeURIComponent(runId));
   const [reviews, setReviews] = useState<Review[]>([]),
+    [supported, setSupported] = useState(true),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const now = useNow();
   useEffect(() => {
     const stop = new AbortController();
+    let timer: ReturnType<typeof setInterval> | undefined;
     async function read() {
       try {
         const data = await runRequest<{ reviews?: Review[] }>(url, undefined, "GET", stop.signal);
-        if (!stop.signal.aborted) setReviews(data.reviews ?? []);
+        if (stop.signal.aborted) return;
+        if (!Array.isArray(data.reviews)) {
+          setSupported(false);
+          if (timer !== undefined) {
+            clearInterval(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        setSupported(true);
+        setReviews(data.reviews);
       } catch {
         if (!stop.signal.aborted) setError("Review previews are unavailable.");
       }
     }
     void read();
-    const timer = setInterval(read, 3000);
+    timer = setInterval(read, 3000);
     return () => {
       stop.abort();
-      clearInterval(timer);
+      if (timer !== undefined) clearInterval(timer);
     };
   }, [url]);
   const r = reviews.findLast(
@@ -132,24 +149,28 @@ export function ReviewPreviewCard({
         </p>
       )}
       {error && <p role="alert">{error}</p>}
-      <div className="sf-row-actions">
-        {open && (
-          <a href={open} target="_blank" rel="noopener noreferrer">
-            Open preview
-          </a>
-        )}
-        {active ? (
-          (steerer || r.requestedBy.id === actor) && (
-            <Button disabled={busy} onClick={() => change(true)}>
-              Stop
+      {!supported ? (
+        <p className="sf-muted">Review previews are not enabled on this coordinator.</p>
+      ) : (
+        <div className="sf-row-actions">
+          {open && (
+            <a href={open} target="_blank" rel="noopener noreferrer">
+              Open preview
+            </a>
+          )}
+          {active ? (
+            (steerer || r.requestedBy.id === actor) && (
+              <Button disabled={busy} onClick={() => change(true)}>
+                Stop
+              </Button>
+            )
+          ) : canRequest ? (
+            <Button disabled={busy} onClick={() => change(false)}>
+              Request preview
             </Button>
-          )
-        ) : (
-          <Button disabled={busy} onClick={() => change(false)}>
-            Request preview
-          </Button>
-        )}
-      </div>
+          ) : null}
+        </div>
+      )}
     </Section>
   );
 }

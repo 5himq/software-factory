@@ -102,6 +102,7 @@ import {
   type TransportPeer,
   workspaceName,
 } from "./security.ts";
+import { listSessions, revokePresented, revokeSession } from "./sessions.ts";
 import { catalogScope, kmsProvider, openStorage } from "./storage.ts";
 import { type MobileLinks, wellKnown } from "./well-known.ts";
 import { widgetSnapshot } from "./widget.ts";
@@ -346,7 +347,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
   async function route(req: Request, path: string, peer?: TransportPeer) {
     const authHeader = req.headers.get("authorization");
     const exchange = credentialExchange(req.method, path);
-    const hostedCookie = /(?:^|[;,])\s*sf_hosted_[^=;,\s]*\s*=/.test(
+    const hostedCookie = /(?:^|[;,])\s*(?:__Host-)?sf_hosted_[^=;,\s]*\s*=/.test(
       req.headers.get("cookie") ?? "",
     );
     const widget = authHeader?.slice(7).startsWith(widgetPrefix);
@@ -490,13 +491,23 @@ export async function createHostedApp(options: HostedOptions = {}) {
         headers: file.headers,
       });
     }
-    const token = guard.read(req, sessionName),
-      selected = guard.read(req, workspaceName);
+    const prefixed = guard.read(req, sessionName, true);
+    const bare = guard.read(req, sessionName);
+    const presented = [...new Set([prefixed, bare].filter((v): v is string => !!v))];
+    // The bare copy of a host-marked nonce supports old servers during rollback.
+    // On this version only a signed prefixed cookie may authenticate that nonce.
+    const candidates = presented.filter((v) => v === prefixed || !v.startsWith("host-"));
+    // Every version writes the bare workspace selection, including when clearing it, so the bare
+    // value is the one a rolling deployment keeps current and it decides. The prefixed copy this
+    // version also emits is the fallback, so a browser that holds only that one keeps its
+    // selection. Membership is re-checked against the identified user either way, so a planted
+    // selection can only name a workspace that user already belongs to.
+    const selected = guard.read(req, workspaceName) ?? guard.read(req, workspaceName, true);
     const workspaceHeader = req.headers.get(MOBILE_WORKSPACE_HEADER);
     const who = (s: Catalog, tx: StoreTransaction) =>
       bearer
         ? mobileIdentity(s, bearer, workspaceHeader, directory)
-        : identify(s, tx, token, selected, directory);
+        : identify(s, tx, candidates, selected, directory);
     if (path === launchPath && req.method === "GET") {
       const url = new URL(req.url);
       const transactionId = url.searchParams.get("transactionId");
@@ -744,7 +755,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
       method = req.method;
     const b = ["POST", "PUT", "PATCH"].includes(method) ? await body(req) : {};
     const cookies: string[] = [],
-      cookie = (name: string, v: string) => cookies.push(guard.cookie(name, v, origin));
+      cookie = (name: string, v: string) => cookies.push(...guard.cookie(name, v, origin));
     if (p[0] === "workspaces" && p[2] === "governance") {
       const { w, u, role } = await catalog(false, async (s, tx) => {
         const { user: u } = await who(s, tx);
@@ -811,15 +822,51 @@ export async function createHostedApp(options: HostedOptions = {}) {
           b,
           s,
           tx,
-          token,
+          presented,
           cookie,
           session,
           directory,
           loginThrottle,
           clientIp(req, peer),
+          req.headers.get("user-agent") ?? undefined,
+          guard.secureCookie(origin),
         );
       const u = whoAmI.user;
       if (!u) fail(401, "Sign in first");
+      if (p[0] === "sessions") {
+        const active = "sessionKey" in whoAmI ? whoAmI.sessionKey : undefined;
+        if (p.length === 1 && method === "GET") {
+          const list = await listSessions(tx, u.id, Date.now(), directory);
+          return Response.json({
+            sessions: list.map((v) => ({
+              id: v.id,
+              createdAt: v.createdAt,
+              lastSeenAt: v.lastSeenAt,
+              userAgent: v.userAgent,
+              ip: v.ip,
+              current: active !== undefined && v.recordKey === active,
+            })),
+          });
+        }
+        if (p.length === 2 && method === "DELETE") {
+          const result = await revokeSession(tx, u.id, p[1]!, {
+            activeRecordKey: active,
+            directory,
+          });
+          if (!result.found) fail(404, "Unknown session");
+          if (result.wasActive) {
+            // Revoking the session the caller is signed in on also clears their cookie. A browser
+            // served by a mixed-version deployment can carry a second live nonce under the other
+            // cookie name, so revoke every presented credential this account owns rather than
+            // dropping a still-usable one from the browser alone.
+            await revokePresented(tx, u.id, presented);
+            cookie(sessionName, "");
+            cookie(workspaceName, "");
+          }
+          return new Response(null, { status: 204 });
+        }
+        fail(405, "Unsupported method");
+      }
       if (p[0] !== "workspaces") fail(404, "Unknown route");
       if (p.length === 1) {
         if (method === "POST") return createWorkspace(s, u, b, cookie, storage.provision);

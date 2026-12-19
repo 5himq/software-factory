@@ -208,6 +208,10 @@ export function dirSizeBytes(root: string, maxEntries = 20_000): number {
   while (stack.length > 0 && seen < maxEntries) {
     const cur = stack.pop();
     if (!cur) break;
+    // Count the attempt, not just successes: a failed lstat (e.g. EACCES
+    // under a read-only directory) still costs a syscall, so it must
+    // consume traversal budget or the bound can be bypassed.
+    seen++;
     let st: ReturnType<typeof lstatSync>;
     try {
       st = lstatSync(cur);
@@ -217,10 +221,12 @@ export function dirSizeBytes(root: string, maxEntries = 20_000): number {
     if (st.isSymbolicLink()) continue;
     if (st.isFile()) {
       total += st.size;
-      seen++;
       continue;
     }
     if (st.isDirectory()) {
+      // Budget already full: every child push below would break, so skip
+      // reading (and allocating) the directory listing at all.
+      if (seen + stack.length >= maxEntries) continue;
       let names: string[];
       try {
         names = readdirSync(cur);
@@ -228,7 +234,7 @@ export function dirSizeBytes(root: string, maxEntries = 20_000): number {
         continue;
       }
       for (const name of names) {
-        if (seen >= maxEntries) break;
+        if (seen + stack.length >= maxEntries) break;
         stack.push(join(cur, name));
       }
     }

@@ -1,0 +1,2 @@
+# Windows checkouts get LF too: Biome rejects CRLF, and pack digests are over LF bytes.
+* text=auto eol=lf

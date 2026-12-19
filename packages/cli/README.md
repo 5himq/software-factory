@@ -53,6 +53,25 @@ workflow; it writes no agents. Existing files are never changed unless you suppl
 running `factory init` again restores a deleted agent. Both modes accept a project
 directory, `--json` for automation and `--no-editor` to omit workspace settings.
 
+## `factory import-symphony`
+
+`factory import-symphony path/to/WORKFLOW.md` writes `.factory/` from an OpenAI Symphony
+`WORKFLOW.md`. It starts from what `factory init` writes for the repository (in `--out <dir>`,
+default the current directory), then takes from the file:
+
+| `WORKFLOW.md` | `.factory/` |
+| --- | --- |
+| Prompt | `agents/implement.md`. `{{ issue.title }}` and similar become `[work item title]` |
+| `tracker.required_labels` (the first) | The issue source's `label` in `factory.yaml` |
+| `tracker.provider.repo`, for a GitHub tracker | The source's `repos` |
+| `agent.max_concurrent_agents` | `max_concurrent_runs` of the pool and the budgets |
+| `agent.max_turns` | The implement agent's `max_turns` (200 at most) |
+| The model in `codex.command` | The implement agent's `model`; the harness is `codex` |
+
+Everything else that is set, including hooks, tracker states and Linear settings, is printed as a
+warning that names the field but not its value. `--dry-run` prints the files and warnings and
+writes nothing. If a file exists with other content, nothing is written unless you pass `--force`.
+
 ## `factory baseline`
 
 Run `factory baseline` after `factory init`, before the first change. It runs the verify
@@ -69,7 +88,8 @@ is not included. Gates that need a change (`fail_to_pass`, the diff checks), a f
 (`required_checks`) or a model (`llm_judge`) are listed with the reason and not run; when the
 workflow has `fail_to_pass`, it also says whether that gate supports the detected test runner.
 A gate that doesn't pass prints the end of its logs; `--evidence-dir` keeps every log by
-content hash. `--isolation local` runs the commands on this machine instead of the sandbox.
+content hash. `--isolation local` runs the commands on this machine instead of the sandbox. It
+isn't available on Windows: use Docker isolation there, or run inside WSL.
 Exit codes: 0 every command gate passed, 1 one already fails, 2 usage or `.factory/` problems,
 3 a gate couldn't run (Docker, the image, a timeout).
 
@@ -169,7 +189,7 @@ Two more layouts are read, because `examples/` uses them:
 - **A nested `.factory/`** (such as `examples/overlay/.factory/`) is a repo overlay on the templates around it. Its files are read as if they sat at the top, so its `extends:` resolves against the enclosing `workflows/`.
 - **Runtime records**, which a repo never holds: `events/` (`Event`), `work-items/` (`WorkItem`), `manifests/` (`ArtifactManifest`) and `read-models/inbox-items.yaml`, `run-summaries.yaml`, `evidence-card.yaml`. They have no `kind:`, so the location picks the schema, and a file may hold several documents separated by `---`. They get schema checks only.
 
-**One file** (`factory validate file.yaml`) gets the schema, stage-id, overlay and CEL checks. Names that live in other files (profiles, runners, pools, workflows, rubrics, a base template) can't be resolved, so those checks are skipped, as is the file-name check. Runtime records need `--kind`.
+**One file** (`factory validate file.yaml`) gets the schema, stage-id, overlay and CEL checks. Names that can live in other files (gates, approval policies, profiles, runners, pools, workflows, rubrics, a base template) can't be resolved, so those checks are skipped, as is the file-name check. In CEL, what only other files can give is typed `dyn`: `runner`, and the `params` of a gate or approval policy file. Runtime records need `--kind`.
 
 **Naming convention.** A file's name is exactly its `metadata.name`: `gates/protected_paths.yaml` holds `protected_paths`. Gate and approval names are CEL identifiers (`^[a-z][a-z0-9_]*$`), so their files use underscores; workflows, profiles and runners use hyphens and dots, and so do their files.
 
@@ -500,6 +520,7 @@ Which fields hold CEL is the `FIELDS` table in `src/checks/cel.ts`. `test/cel-fi
 - `test/invalid-fixtures.test.ts`: every fixture in `schemas/v1beta1/fixtures/invalid` is rejected, and the output has its `.expect.json` keyword at the position of its pointer (`file:line:col`, worked out independently from the YAML). The logic is in `test/invalid-fixtures.ts`, shared with the smoke script.
 - `test/seams.test.ts`: swapping the seams, the stubs, single-file mode, JSON-pointer-to-line mapping, exit codes, upward search of `.factory`.
 - `test/schema-messages.test.ts`, `test/cel-fields.test.ts`: message rewriting, and the CEL field table against the schemas.
+- `test/import-symphony.test.ts`: `factory import-symphony` on fixture `WORKFLOW.md` files: the mapping, the warnings, and that the result validates and compiles.
 - `test/init.test.ts`: `factory init` on Bun, npm, Python, Go and empty repositories, both modes; the agent workflow also compiles with `compileFactory`.
 - `test/agents.test.ts`: agent files and agent stages in `validate`, and the compile pass.
 - `test/simulate.test.ts`, `test/replay.test.ts`: `simulate` with and without a scenario; `replay` on SQLite and in-memory stores the engine wrote, as written and tampered, and refused while another connection holds the store.

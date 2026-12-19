@@ -7,9 +7,9 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import { parse } from "yaml";
 import type { FactoryDocument } from "./compile.ts";
 import type { Result } from "./contract.ts";
+import { parseTypedYaml } from "./typed-yaml.ts";
 
 /** The catalog's default directory under `.factory/` (P2-36's `createGitCatalog` `root`). */
 export const RESOURCE_CATALOG_DIR = "resources";
@@ -35,7 +35,7 @@ export function readFactoryDir(
       if (!/\.ya?ml$/i.test(name)) continue;
       const file = `.factory/${relative(root, abs).split(sep).join("/")}`;
       try {
-        docs.push({ file, data: parse(readFileSync(abs, "utf8")) });
+        docs.push({ file, ...parseTypedYaml(readFileSync(abs, "utf8")) });
       } catch (error) {
         errors.push({ file, message: error instanceof Error ? error.message : String(error) });
       }

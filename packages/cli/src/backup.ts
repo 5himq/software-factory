@@ -40,6 +40,7 @@ import {
   restoreSchema,
   type SqliteOpen,
 } from "@agentrail/store";
+import { syncPath } from "@agentrail/sync";
 import type { BlobStore } from "@agentrail/workflow";
 import {
   fenceChecks,
@@ -64,14 +65,6 @@ type Derive = (events: readonly EventEnvelope[]) => readonly Sha256[];
 const digest = (b: Uint8Array | string): Sha256 =>
   "sha256:" + createHash("sha256").update(b).digest("hex");
 const dbFile = (kind: Backend) => (kind === "sqlite" ? "journal.sqlite" : "journal.json");
-async function syncPath(path: string) {
-  const f = await open(path, "r");
-  try {
-    await f.sync();
-  } finally {
-    await f.close();
-  }
-}
 async function write(path: string, b: Uint8Array | string) {
   const f = await open(path, "wx", 0o600);
   try {

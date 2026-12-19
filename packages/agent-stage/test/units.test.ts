@@ -27,6 +27,7 @@ import {
   egressAllowlist,
   HEADINGS,
   harnessModel,
+  harnessModelProvider,
   initialPrompt,
   MAX_OPTION_CHARS,
   MAX_QUESTION_CHARS,
@@ -571,6 +572,12 @@ describe("policy, models and messages", () => {
       "http://127.0.0.1:7360/anthropic",
     );
     expect(modelBaseUrl("codex", "http://127.0.0.1:7360")).toBe("http://127.0.0.1:7360/openai/v1");
+    // Gemini CLI appends `/v1beta/models/<model>:<action>` to whatever base it is given, and has
+    // a fixed route, so it needs no selector to be sent to the proxy's gemini upstream.
+    expect(modelBaseUrl("gemini", "http://127.0.0.1:7360/")).toBe("http://127.0.0.1:7360/gemini");
+    expect(harnessModelProvider("gemini")).toBe("gemini");
+    expect(harnessModelProvider("claude-code")).toBe("anthropic");
+    expect(harnessModelProvider("codex")).toBe("openai");
   });
 
   it("refuses output types it can't produce", () => {

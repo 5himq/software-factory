@@ -50,6 +50,7 @@ export type PopoverModel = {
   };
   sessions: { active: number; items: PopoverSession[]; more: number };
   hosts: PopoverHost[];
+  hosted?: { signedIn: boolean; email?: string };
   quickLaunch: { enabled: boolean; hint: string };
   health: { engine: { tone: Tone; text: string }; daemon: { tone: Tone; text: string } };
   /** Set when quitting leaves sessions running, with what the quit button then means. */
@@ -169,13 +170,23 @@ export function hostChoices(input: {
       active: true,
     });
   }
-  for (const workspace of hosted?.workspaces ?? []) {
+  if (hosted && hosted.workspaces.length > 0) {
+    for (const workspace of hosted.workspaces) {
+      hosts.push({
+        id: `hosted:${workspace.id}`,
+        group: "Hosted",
+        label: workspace.name,
+        detail: workspace.role,
+        active: mode === "hosted" && workspace.id === hosted.workspaceId,
+      });
+    }
+  } else if (!hosted) {
     hosts.push({
-      id: `hosted:${workspace.id}`,
+      id: "connect:hosted",
       group: "Hosted",
-      label: workspace.name,
-      detail: workspace.role,
-      active: mode === "hosted" && workspace.id === hosted?.workspaceId,
+      label: "Sign in to Hosted…",
+      detail: "Connect to a hosted factory",
+      active: false,
     });
   }
   // A remote host runs terminals; the factory being shown stays the same.
@@ -199,6 +210,7 @@ export function popoverModel(input: {
   mine: readonly InboxItem[];
   sessions: readonly DaemonPtySessionView[];
   hosts: readonly PopoverHost[];
+  hosted?: Pick<HostedSession, "user"> | null | undefined;
   keepSessions: boolean;
   /** Maps a run's path for a hosted workspace. */
   windowPath?: (path: string) => string;
@@ -236,6 +248,14 @@ export function popoverModel(input: {
       more: Math.max(0, live.length - MAX_ITEMS),
     },
     hosts: [...input.hosts],
+    ...(input.hosted !== undefined
+      ? {
+          hosted: {
+            signedIn: input.hosted !== null,
+            ...(input.hosted?.user.email ? { email: input.hosted.user.email } : {}),
+          },
+        }
+      : {}),
     quickLaunch: connected
       ? { enabled: true, hint: "Describe a task for an agent" }
       : { enabled: false, hint: "Connect to a factory to start a task" },
