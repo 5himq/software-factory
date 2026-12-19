@@ -1,0 +1,34 @@
+# Offline static analysis (SAST) with Semgrep. Any finding fails the gate.
+#
+# The verifier has no network, so the runner image must already contain Semgrep and the rules.
+# Registry configs (`--config auto`, `--config p/...`) need the network and don't work here.
+# Semgrep's own image also has the Python 3.12 and git the verifier needs, so this is enough:
+#
+#   FROM semgrep/semgrep:1.189.0-nonroot@sha256:53864f6c866bafe12fb1563940bae79512eef9fa910c5ffd560cb9465ca3a34e
+#   COPY --chmod=a+rX semgrep-rules/ /opt/semgrep/rules/
+#
+# Declare that image in runners/<name>.yaml and add `runner: <name>` to the spec below, or install
+# Semgrep into the stage's own runner image.
+#
+# A change must not be able to switch off its own scan:
+# - The rules come from the image, not the checkout. Build it from the base branch.
+# - `--disable-nosem` ignores `nosemgrep` comments.
+# - `--max-target-bytes 0` scans files over 1 MB, which Semgrep otherwise skips without failing.
+# - Every `.semgrepignore` is removed from the verifier's throwaway checkout, and an empty one at
+#   the top replaces Semgrep's default list, which skips paths such as tests/. To leave paths
+#   out, add `--exclude` options below.
+apiVersion: factory/v1beta1
+kind: Gate
+metadata:
+  name: semgrep
+  description: Static analysis with rules baked into the verifier image.
+spec:
+  kind: command
+  # --error fails on findings; --strict also fails when Semgrep reports a warning, such as a file
+  # it can't parse.
+  run: >-
+    find . -name .semgrepignore -delete && touch .semgrepignore &&
+    semgrep scan --config /opt/semgrep/rules --metrics=off --disable-version-check
+    --disable-nosem --max-target-bytes 0 --error --strict .
+  timeout: 10m
+  enforcement: hard_mandatory

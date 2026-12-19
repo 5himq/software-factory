@@ -168,12 +168,14 @@ it("approves a browser device login once, by role, and delivers the token once",
   expect(login.deviceCode).toMatch(/^sfd_[\w-]{43}$/);
   expect(login.userCode).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
   expect(login).toMatchObject({
-    verificationUrl: `${f.origin}/runner/approve?code=${login.userCode}`,
+    verificationUrl: `${f.origin}/runner/approve`,
     expiresIn: 600,
     interval: 2,
   });
   const db = await readFile(join(f.dir, "catalog.sqlite"));
   expect(db.includes(login.deviceCode)).toBe(false);
+  expect(db.includes(login.userCode)).toBe(false);
+  expect(db.includes(login.userCode.replace("-", ""))).toBe(false);
   const pending = await poll(login.deviceCode);
   expect(pending.status).toBe(202);
   expect(await pending.json()).toEqual({ status: "pending" });
@@ -186,9 +188,25 @@ it("approves a browser device login once, by role, and delivers the token once",
     await c.json("POST", `/api/hosted/workspaces/${w.id}/members`, { email, role }, 201);
     return other;
   };
-  for (const role of ["viewer", "reviewer"])
-    await (await member(role)).json("POST", approve, { userCode: login.userCode }, 403);
+  const nonApprovers = [];
+  for (const role of ["viewer", "reviewer"]) nonApprovers.push(await member(role));
+  for (const other of nonApprovers)
+    await other.json("POST", approve, { userCode: login.userCode }, 403);
   const maintainer = await member("maintainer");
+  const preview = `/api/hosted/workspaces/${w.id}/runners/device/preview?userCode=${login.userCode}`;
+  for (const other of nonApprovers) expect((await other.request("GET", preview)).status).toBe(403);
+  expect(await maintainer.json<Record<string, unknown>>("GET", preview)).toMatchObject({
+    userCode: login.userCode,
+    name: "ci-box",
+    os: "linux",
+    arch: "arm64",
+  });
+  await maintainer.json(
+    "GET",
+    `/api/hosted/workspaces/${w.id}/runners/device/preview?userCode=ZZZZ-ZZZZ`,
+    undefined,
+    404,
+  );
   expect(
     (await c.request("POST", approve, { userCode: login.userCode }, { origin: "https://x.test" }))
       .status,
@@ -280,4 +298,49 @@ it("lets a runner revoke itself", async () => {
     `/api/hosted/workspaces/${w.id}/runners`,
   );
   expect(runners.map((r) => r.name)).toEqual(["other"]);
+});
+
+it("rate-limits failed device approvals per client and user", async () => {
+  const f = await open();
+  const c = f.client();
+  await c.register();
+  const w = await c.workspace("Acme");
+  const approve = `/api/hosted/workspaces/${w.id}/runners/device/approve`;
+  const started = (await (await post(f, "device/start", {})).json()) as Started;
+
+  const other = f.client();
+  await other.register("other@example.test");
+  await c.json(
+    "POST",
+    `/api/hosted/workspaces/${w.id}/members`,
+    { email: "other@example.test", role: "maintainer" },
+    201,
+  );
+
+  const cookieOf = (client: ReturnType<Fixture["client"]>) =>
+    [...client.jar].map(([k, v]) => `${k}=${v}`).join("; ");
+  const attempt = (client: ReturnType<Fixture["client"]>, userCode: string, ip: string) =>
+    f.app.fetch(
+      new Request(f.origin + approve, {
+        method: "POST",
+        headers: {
+          origin: f.origin,
+          "content-type": "application/json",
+          cookie: cookieOf(client),
+        },
+        body: JSON.stringify({ userCode }),
+      }),
+      { incoming: { socket: { remoteAddress: ip } } },
+    );
+
+  // 10 failed guesses from the same user/IP trigger a 429 throttle.
+  for (let i = 0; i < 10; i++)
+    expect((await attempt(c, "ZZZZ-ZZZZ", "198.51.100.20")).status).toBe(404);
+  expect((await attempt(c, started.userCode, "198.51.100.20")).status).toBe(429);
+  // Switching IP does not bypass the user throttle.
+  expect((await attempt(c, started.userCode, "198.51.100.21")).status).toBe(429);
+  // Another user sharing the throttled IP is also blocked.
+  expect((await attempt(other, started.userCode, "198.51.100.20")).status).toBe(429);
+  // Another maintainer from a fresh IP can still approve the genuine code.
+  expect((await attempt(other, started.userCode, "198.51.100.22")).status).toBe(200);
 });

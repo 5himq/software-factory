@@ -220,18 +220,26 @@ function moduleSpecifier(node: Node) {
     return node.arguments[0];
 }
 
+function toPosixPath(path: string): string {
+  return sep === "/" ? path : path.replaceAll(sep, "/");
+}
+
 function workspaceDirectory(path: string): string {
-  return path.split(sep).slice(0, 2).join(sep);
+  return path.split("/").slice(0, 2).join("/");
 }
 
 async function checkWorkspaceImports(root: string): Promise<string[]> {
   const workspaces = new Map<string, Manifest>();
   const files: string[] = [];
-  for (const path of globSync("{packages,apps,spikes}/*/package.json", { cwd: root }).sort()) {
-    const directory = dirname(path);
+  for (const path of globSync("{packages,apps,spikes}/*/package.json", { cwd: root })
+    .map(toPosixPath)
+    .sort()) {
+    const directory = toPosixPath(dirname(path));
     workspaces.set(directory, JSON.parse(readFileSync(join(root, path), "utf8")) as Manifest);
-    if (directory.startsWith(`spikes${sep}`)) continue;
-    files.push(...globSync(join(directory, "{src,test}/**/*.{ts,tsx}"), { cwd: root }).sort());
+    if (directory.startsWith("spikes/")) continue;
+    files.push(
+      ...globSync(`${directory}/{src,test}/**/*.{ts,tsx}`, { cwd: root }).map(toPosixPath).sort(),
+    );
   }
   if (files.length === 0) return [];
 
@@ -275,7 +283,7 @@ async function checkWorkspaceImports(root: string): Promise<string[]> {
             const line = source.getLineAndCharacterOfPosition(specifier.end - 1).line;
             const location = `${file}:${line + 1}`;
             if (/^\.\.?($|\/)/.test(spec)) {
-              const target = relative(root, resolve(root, dirname(file), spec));
+              const target = toPosixPath(relative(root, resolve(root, dirname(file), spec)));
               const other = workspaces.get(workspaceDirectory(target));
               if (other && other !== manifest && !allowedTestImports.has(`${file}:${target}`)) {
                 violations.push(
@@ -286,7 +294,7 @@ async function checkWorkspaceImports(root: string): Promise<string[]> {
               const dependency = spec.split("/").slice(0, 2).join("/");
               if (dependency !== manifest.name && !Object.hasOwn(declared, dependency)) {
                 violations.push(
-                  `${location}: ${spec} is undeclared. Add ${dependency} to ${join(owner, "package.json")}.`,
+                  `${location}: ${spec} is undeclared. Add ${dependency} to ${owner}/package.json.`,
                 );
               }
             }

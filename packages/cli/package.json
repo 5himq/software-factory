@@ -1,6 +1,6 @@
 {
   "name": "@agentrail/cli",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -25,6 +25,7 @@
     "@agentrail/context": "workspace:*",
     "@agentrail/contracts": "workspace:*",
     "@agentrail/core": "workspace:*",
+    "@agentrail/daemon": "workspace:*",
     "@agentrail/directory": "workspace:*",
     "@agentrail/effectors": "workspace:*",
     "@agentrail/evals": "workspace:*",
@@ -56,6 +57,7 @@
     "yaml": "2.9.1"
   },
   "devDependencies": {
+    "@agentrail/mac": "workspace:*",
     "@agentrail/verifier": "workspace:*"
   }
 }

@@ -9,7 +9,8 @@ import type { AgentStageRequest, CompiledWorkflow, RunView } from "@agentrail/wo
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startUp, type UpRuntime } from "../src/up.ts";
 import { agentLoader, workerId } from "../src/up-agents.ts";
-import { parseUpArgs } from "../src/up-args.ts";
+import { every } from "../src/up-agents-runtime.ts";
+import { parseUpArgs, UP_USAGE, UP_USAGE_LINE } from "../src/up-args.ts";
 import { laneExecutor } from "../src/up-executor.ts";
 import { startModelProxy } from "../src/up-model-proxy.ts";
 import { createForgeObserver, createReviewBridge, pullRequestOf } from "../src/up-reviews.ts";
@@ -36,6 +37,17 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 describe("factory up --agents: arguments", () => {
+  it("parses --owner-github-id as a positive, safe integer", () => {
+    expect(parseUpArgs(["--owner", "alice", "--owner-github-id", "12345"])).toMatchObject({
+      ok: true,
+      args: { ownerGithubId: 12345 },
+    });
+    expect(parseUpArgs(["--owner-github-id", "0"])).toMatchObject({ ok: false });
+    expect(parseUpArgs(["--owner-github-id", "alice"])).toMatchObject({ ok: false });
+    expect(UP_USAGE_LINE).toContain("--owner-github-id");
+    expect(UP_USAGE).toContain("--owner-github-id");
+  });
+
   it("parses --agents, --owner and the development sandbox flag", () => {
     expect(
       parseUpArgs([
@@ -95,6 +107,40 @@ describe("model proxy and run tokens", () => {
       expect(proxy.registry.summary("r_two")?.revoked).toBe(false);
       await expect(proxy.tokens.tokenFor("r_one", {})).rejects.toThrow(/ended/);
       expect((await proxy.registry.lookup(first)).ok).toBe(false);
+    } finally {
+      await proxy.close();
+    }
+  });
+
+  it("logs a namespaced model by name instead of refusing it as invalid", async () => {
+    const lines: string[] = [];
+    const proxy = await startModelProxy({
+      env: { OPENAI_API_KEY: "test-token-real-key" },
+      log: (line) => lines.push(line),
+      fetch: (async (_input: string | URL | Request, _init?: RequestInit) =>
+        Response.json({ usage: { prompt_tokens: 3, completion_tokens: 1 } })) as typeof fetch,
+    });
+    try {
+      const token = await proxy.registry.issue({
+        runId: "r_ns",
+        providers: ["openai"],
+        models: ["openai/Qwen/Qwen2.5-Coder-7B-Instruct"],
+        budget: { maxTokens: 100_000 },
+        expiresAt: Date.now() + 60_000,
+      });
+      const res = await fetch(`${proxy.url}/openai/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "Qwen/Qwen2.5-Coder-7B-Instruct",
+          max_tokens: 16,
+          messages: [],
+        }),
+      });
+      expect(res.status).toBe(200);
+      // The audit line has to name the model, or spend cannot be attributed to one.
+      expect(lines.at(-1)).toContain("Qwen/Qwen2.5-Coder-7B-Instruct");
+      expect(lines.at(-1)).not.toContain("[invalid]");
     } finally {
       await proxy.close();
     }
@@ -987,4 +1033,72 @@ it("refuses a model forwarder target outside loopback", async () => {
       lane.close(),
     ),
   ).rejects.toThrow(/loopback/);
+});
+
+describe("every: the coordinator's loops", () => {
+  const MS = 2;
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it("holds one timer handle however long it runs, and cancelling clears it", async () => {
+    const real = globalThis.setTimeout;
+    const handles: unknown[] = [];
+    let twentieth = () => {};
+    const scheduled = new Promise<void>((resolve) => {
+      twentieth = resolve;
+    });
+    const set = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+    ) => {
+      const handle = real(run, ms);
+      if (ms === MS && handles.push(handle) === 20) twentieth();
+      return handle;
+    }) as never);
+    const clear = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      let runs = 0;
+      const cancel = every(
+        MS,
+        async () => void runs++,
+        () => {},
+      );
+      await scheduled;
+      cancel();
+      const cleared = clear.mock.calls.map(([handle]) => handle).filter((h) => handles.includes(h));
+      expect(cleared).toEqual([handles[19]]);
+      await wait(MS * 10);
+      expect(runs).toBe(20);
+      expect(handles).toHaveLength(20);
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+    }
+  });
+
+  it("reports a failed run and goes on, and schedules nothing once cancelled mid-run", async () => {
+    const warned: string[] = [];
+    let runs = 0;
+    let release = () => {};
+    let started = () => {};
+    const second = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const cancel = every(
+      MS,
+      async () => {
+        if (++runs === 1) throw new Error("poll failed");
+        started();
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+      (message) => warned.push(message),
+    );
+    await second;
+    expect(warned).toEqual(["poll failed"]);
+    cancel();
+    release();
+    await wait(MS * 10);
+    expect(runs).toBe(2);
+  });
 });

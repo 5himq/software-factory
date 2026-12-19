@@ -3,20 +3,36 @@
 # Works on Windows PowerShell 5.1 and PowerShell 7+.
 #
 #   irm https://get.agentrail.co/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -EnrollUrl <url> -Token <token> -InstallService
+#   $env:FACTORY_ENROLL_URL = '<url>'; $env:FACTORY_ENROLL_TOKEN = (Get-Content enroll.token -Raw).Trim()
+#   & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -InstallService
 #
-# Downloads factory-<version>-windows-<arch>.zip, verifies it against SHA256SUMS, unpacks it to
-# %LOCALAPPDATA%\Agentrail\current and adds its bin directory to the user PATH. Nothing is
-# installed unless the checksum matches. Each parameter can also come from the environment:
+# Prefer the FACTORY_ENROLL_* environment variables over -Token: a single-use enrollment token
+# passed on argv lands in PowerShell history and the process list. -Token still works for
+# non-interactive automation.
+#
+# Downloads factory-<version>-windows-<arch>.zip, verifies it against SHA256SUMS and against the
+# build provenance GitHub attests for the release, unpacks it to %LOCALAPPDATA%\Agentrail\current
+# and adds its bin directory to the user PATH. Nothing is installed unless both checks pass:
+# SHA256SUMS comes from the same origin as the archive, so on its own it cannot tell a corrupted
+# download from a substituted one. Each parameter can also come from the environment:
 # FACTORY_VERSION, FACTORY_RELEASE_BASE_URL, FACTORY_PREFIX_DIR, FACTORY_ENROLL_URL and
 # FACTORY_ENROLL_TOKEN.
 param(
-  [string]$Version = $(if ($env:FACTORY_VERSION) { $env:FACTORY_VERSION } else { 'latest' }),
+  # The '__FACTORY_PINNED_VERSION__' placeholder is replaced by deploy/agentrail-get/stage.ts with
+  # the staged release version, so a plain `irm | iex` installs that exact, provenance-verified
+  # release instead of whatever `latest` has since moved to. A source checkout keeps the
+  # placeholder and falls back to 'latest'.
+  [string]$Version = $(
+    if ($env:FACTORY_VERSION) { $env:FACTORY_VERSION }
+    elseif ('__FACTORY_PINNED_VERSION__' -notlike '*FACTORY_PINNED_VERSION*') { '__FACTORY_PINNED_VERSION__' }
+    else { 'latest' }
+  ),
   [string]$ReleaseBaseUrl = $(if ($env:FACTORY_RELEASE_BASE_URL) { $env:FACTORY_RELEASE_BASE_URL } else { 'https://github.com/agentrail-co/software-factory/releases/download' }),
   [string]$PrefixDir = $(if ($env:FACTORY_PREFIX_DIR) { $env:FACTORY_PREFIX_DIR } else { Join-Path $env:LOCALAPPDATA 'Agentrail' }),
   [string]$EnrollUrl = $env:FACTORY_ENROLL_URL,
   [string]$Token = $env:FACTORY_ENROLL_TOKEN,
-  [switch]$InstallService
+  [switch]$InstallService,
+  [switch]$AllowUnverified
 )
 
 function Install-AgentrailFactory {
@@ -27,7 +43,8 @@ function Install-AgentrailFactory {
     [string]$PrefixDir,
     [string]$EnrollUrl,
     [string]$Token,
-    [bool]$InstallService
+    [bool]$InstallService,
+    [bool]$AllowUnverified
   )
   # Errors throw instead of calling exit, so `irm | iex` never closes the caller's window.
   $ErrorActionPreference = 'Stop'
@@ -96,6 +113,24 @@ function Install-AgentrailFactory {
     if ($expected -ne $actual) { throw "factory-install: checksum mismatch for $archive (expected $expected, got $actual)" }
     Say 'checksum verified'
 
+    # The release archives are attested by the release workflow. gh checks that attestation against
+    # this repository, so a substituted archive fails here even when its checksum matches a
+    # substituted SHA256SUMS.
+    if (Get-Command gh -ErrorAction SilentlyContinue) {
+      # The source ref and signer workflow pin the attestation to this release's tag and to the
+      # workflow that builds it, so a compromised mirror cannot substitute an older attested
+      # archive for the version being installed.
+      & gh attestation verify $zip --repo $repository `
+        --source-ref "refs/tags/v$Version" `
+        --signer-workflow "$repository/.github/workflows/release.yml" | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "factory-install: could not verify the build provenance of $archive against $repository (run gh auth login if gh is not signed in)" }
+      Say 'provenance verified'
+    } elseif ($AllowUnverified) {
+      Say 'warning: gh is not installed, so the release provenance was not verified'
+    } else {
+      throw 'factory-install: gh is required to verify the release provenance: install it from https://cli.github.com, or pass -AllowUnverified to install without that check'
+    }
+
     $unpack = Join-Path $tmp 'unpack'
     Expand-Archive -LiteralPath $zip -DestinationPath $unpack -Force
     $extracted = Join-Path $unpack $name
@@ -136,8 +171,17 @@ function Install-AgentrailFactory {
 
   if ($EnrollUrl) {
     Say "enrolling this machine as a runner with $EnrollUrl"
-    & $factory runner enroll --url $EnrollUrl --token $Token
-    if ($LASTEXITCODE -ne 0) { throw "factory-install: factory runner enroll exited with $LASTEXITCODE" }
+    # Hand the token to the child in the environment, never on its argv, so it stays out of the
+    # process list for the duration of the enroll call. Cleared afterward so it is not inherited
+    # by the service install or left in this session.
+    $previousEnrollToken = $env:FACTORY_ENROLL_TOKEN
+    $env:FACTORY_ENROLL_TOKEN = $Token
+    try {
+      & $factory runner enroll --url $EnrollUrl
+      if ($LASTEXITCODE -ne 0) { throw "factory-install: factory runner enroll exited with $LASTEXITCODE" }
+    } finally {
+      $env:FACTORY_ENROLL_TOKEN = $previousEnrollToken
+    }
   }
   if ($InstallService) {
     Say 'installing the runner service'
@@ -147,4 +191,5 @@ function Install-AgentrailFactory {
 }
 
 Install-AgentrailFactory -Version $Version -ReleaseBaseUrl $ReleaseBaseUrl -PrefixDir $PrefixDir `
-  -EnrollUrl $EnrollUrl -Token $Token -InstallService $InstallService.IsPresent
+  -EnrollUrl $EnrollUrl -Token $Token -InstallService $InstallService.IsPresent `
+  -AllowUnverified $AllowUnverified.IsPresent

@@ -2,6 +2,7 @@ import type { Serve } from "@agentrail/server";
 import { createRelayApp, type RelayOptions } from "./server.ts";
 
 export * from "./client.ts";
+export * from "./e2e-pairing.ts";
 export * from "./server.ts";
 export * from "./signing.ts";
 export * from "./sqlite.ts";

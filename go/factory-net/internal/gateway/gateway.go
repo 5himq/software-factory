@@ -75,6 +75,10 @@ func (r route) port() (string, error) {
 
 func validAuth(h http.Header, bound bool) bool {
 	key, auth := h.Values("X-Api-Key"), h.Values("Authorization")
+	goog := h.Values("X-Goog-Api-Key")
+	if len(goog) != 0 {
+		return bound && len(goog) == 1 && goog[0] == placeholder && len(key) == 0 && len(auth) == 0
+	}
 	if !bound {
 		return len(key) == 0 && len(auth) == 0
 	}
@@ -103,7 +107,7 @@ func relayAuth(path string, h http.Header) bool {
 		}
 	}
 	return (strings.HasPrefix(path, "/git/") && validAuth(h, false)) ||
-		((strings.HasPrefix(path, "/model/openai/") || strings.HasPrefix(path, "/model/anthropic/")) &&
+		((strings.HasPrefix(path, "/model/openai/") || strings.HasPrefix(path, "/model/anthropic/") || strings.HasPrefix(path, "/model/gemini/")) &&
 			validAuth(h, true))
 }
 
@@ -120,6 +124,7 @@ func handler(r route, target string, transport http.RoundTripper) http.Handler {
 			out.URL.Scheme, out.URL.Host, out.Host = "http", target, target
 			out.Header.Del("Authorization")
 			out.Header.Del("X-Api-Key")
+			out.Header.Del("X-Goog-Api-Key")
 			if p.In.Header.Get("X-Api-Key") != "" {
 				out.Header.Set("X-Api-Key", r.Token)
 			}
@@ -127,7 +132,7 @@ func handler(r route, target string, transport http.RoundTripper) http.Handler {
 				out.URL.Scheme = "https"
 				out.Host = r.Host
 			}
-			if mcp || p.In.Header.Get("Authorization") != "" {
+			if mcp || p.In.Header.Get("Authorization") != "" || p.In.Header.Get("X-Goog-Api-Key") != "" {
 				out.Header.Set("Authorization", "Bearer "+r.Token)
 			}
 		},

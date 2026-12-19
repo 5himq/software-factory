@@ -314,9 +314,9 @@ it("reserves high-risk decisions for the web and scopes Bearer authority", async
   for (const result of [
     await ownerApi.actOnRun(runId, { kind: "cancel" }),
     await ownerApi.actOnRun(runId, { kind: "guide", message: "Test guidance" }),
-    await ownerApi.createWorkItem({ title: "Owner write" }),
   ])
-    expect(result).toMatchObject({ ok: false, error: { status: 403 } });
+    expect(result).toMatchObject({ ok: false, error: { status: 409, code: "not_applicable" } });
+  expect((await ownerApi.createWorkItem({ title: "Owner write" })).ok).toBe(true);
   for (const [path, method, body] of [
     [base + "/model-keys", "PUT", model],
     [base + "/members", "POST", { email: reviewer, role: "admin" }],

@@ -14,6 +14,17 @@ See [`CHANGELOG.md`](../CHANGELOG.md) for what is verified live today vs. code-c
 
 ---
 
+## Import a `WORKFLOW.md`
+
+From the repository you want to set up:
+
+```sh
+factory import-symphony path/to/WORKFLOW.md --dry-run   # show the files and warnings
+factory import-symphony path/to/WORKFLOW.md             # write .factory/ and validate it
+```
+
+The command carries over the prompt, the intake label, the concurrency and turn limits, and the Codex model. It prints a warning for every other setting, so you can decide what to do with it. Issues come from GitHub after the import; Linear needs [team mode](team-quickstart.md). The [CLI reference](../packages/cli/README.md#factory-import-symphony) lists the mapping.
+
 ## Concept mapping (`WORKFLOW.md` → `.factory/`)
 
 | Symphony / DIY Loop Concept | Software Factory Equivalent | Where it lives |

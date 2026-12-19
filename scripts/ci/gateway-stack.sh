@@ -35,6 +35,11 @@ if [ -n "$missing" ]; then
   exit 0
 fi
 
+# Pull the pinned agentgateway image with retries first; compose then finds it locally.
+# shellcheck disable=SC2046
+bash scripts/ci/docker-pull.sh $(grep -ho 'cr\.agentgateway\.dev/[^"[:space:]]*' \
+  spikes/gateway/docker-compose.yaml spikes/gateway/negative-controls/docker-compose.yaml | sort -u)
+
 echo "gateway-stack: spikes/gateway/run.sh --mutations"
 bash spikes/gateway/run.sh --mutations
 echo "gateway-stack: ok"

@@ -68,6 +68,15 @@ export type CreatedRunnerResponse = {
   enrollExpiresAt: string;
   setupCommands: RunnerSetupCommands;
 };
+export type RunnerDevicePreview = {
+  userCode: string;
+  name?: string;
+  os?: string;
+  arch?: string;
+  createdAt: string;
+  expiresAt: string;
+};
+
 export type RunnerSetupCommands = {
   unix: string;
   windows: string;
@@ -155,7 +164,9 @@ function failureMessage(status: number, body: unknown, path: string) {
   if (status === 403 && isOriginRefusal(body)) {
     return "The server refused this request. Reload the page and try again.";
   }
-  if (path.endsWith("/runners/device/approve")) {
+  // Both device routes answer 400 for a malformed code and 404 for an unknown or expired one.
+  const route = path.split("?")[0] ?? path;
+  if (route.endsWith("/runners/device/approve") || route.endsWith("/runners/device/preview")) {
     if (status === 400) return "Enter the device code shown in your terminal.";
     if (
       status === 404 &&
@@ -262,6 +273,11 @@ export function createHostedClient(fetch: FetchLike) {
       request<{ runners: LocalRunnerView[] }>("GET", `${workspacePath(id)}/runners`),
     createRunner: (id: string, body: { name: string }) =>
       request<CreatedRunnerResponse>("POST", `${workspacePath(id)}/runners`, body),
+    previewRunnerDevice: (id: string, userCode: string) =>
+      request<RunnerDevicePreview>(
+        "GET",
+        `${workspacePath(id)}/runners/device/preview?userCode=${encodeURIComponent(userCode)}`,
+      ),
     approveRunnerDevice: (id: string, body: { userCode: string; name?: string }) =>
       request<{ runner: LocalRunnerView; workspaceName: string }>(
         "POST",

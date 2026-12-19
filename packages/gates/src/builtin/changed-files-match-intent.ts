@@ -15,8 +15,11 @@ import { parseGlobs } from "../glob.ts";
 import { oneLine, plural } from "../text.ts";
 import { changeBinding, changeVariables, checkCel } from "./cel-scope.ts";
 
+/** Where a declared scope came from. A PR body is author-controlled and cannot self-attest. */
+export type ScopeProvenance = "work_item" | "pull_request" | "config";
+
 /** The scope a work item declares: globs for the paths the change may touch. */
-export type DeclaredScope = { paths: string[] };
+export type DeclaredScope = { paths: string[]; provenance?: ScopeProvenance };
 
 /** Finds the declared scope. Null means the work item declares none. */
 export type ScopeLookup = (
@@ -66,6 +69,37 @@ function entryOf(raw: string, needsPathShape: boolean): string | undefined {
 }
 
 /**
+ * Splits the `Scope:` line on commas outside `{...}`: `src/{api,web}/**` is one entry, in
+ * backticks or not. Escapes and `[...]` classes follow the glob matcher (glob.ts): a brace
+ * inside them is literal, and a class never spans a `/`. When grouping yields an entry the plain comma split wouldn't, and `entryOf`
+ * drops it (an unclosed `{`, a space inside a group), the line splits on every comma as
+ * before: grouping must never turn a declared scope into no scope.
+ */
+function splitEntries(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "\\") i++;
+    else if (c === "[") {
+      const close = line.indexOf("]", i + 2);
+      if (close !== -1 && !line.slice(i, close).includes("/")) i = close;
+    } else if (c === "{") depth++;
+    else if (c === "}" && depth > 0) depth--;
+    else if (c === "," && depth === 0) {
+      parts.push(line.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(line.slice(start));
+  const plain = line.split(",");
+  // A part without a comma is one of the plain pieces, so only grouped parts need entryOf.
+  const kept = parts.every((part) => !part.includes(",") || entryOf(part, true) !== undefined);
+  return depth === 0 && kept ? parts : plain;
+}
+
+/**
  * Reads a declared scope out of a work item's text. Two forms count:
  *
  * ```
@@ -89,7 +123,7 @@ export function scopeFromText(text: string): DeclaredScope | null {
     if (!label) continue;
     const inline = (label[1] ?? "").trim();
     if (inline !== "") {
-      for (const part of inline.split(",")) {
+      for (const part of splitEntries(inline)) {
         const entry = entryOf(part, true);
         if (entry !== undefined) paths.push(entry);
       }
@@ -109,10 +143,20 @@ export function scopeFromText(text: string): DeclaredScope | null {
   return unique.length > 0 ? { paths: unique } : null;
 }
 
+/** True when the work item's text comes from the pull/merge request itself (author-controlled). */
+export function isPullRequestSourceType(sourceType: string | undefined): boolean {
+  return sourceType !== undefined && /(?:^|[._-])(pull_request|merge_request)$/i.test(sourceType);
+}
+
 /** The default lookup: the `Scope:` section of the change's work item, if it has one. */
 export function scopeFromWorkItem(change: Change): DeclaredScope | null {
   const body = change.workItem?.body;
-  return body === undefined ? null : scopeFromText(body);
+  if (body === undefined) return null;
+  const scope = scopeFromText(body);
+  if (!scope) return null;
+  return isPullRequestSourceType(change.workItem?.sourceType)
+    ? { ...scope, provenance: "pull_request" }
+    : scope;
 }
 
 const error = (summary: string, detail?: string): GateOutcome => ({
@@ -124,14 +168,27 @@ const error = (summary: string, detail?: string): GateOutcome => ({
 export function createChangedFilesMatchIntentEvaluator(
   options: ChangedFilesMatchIntentOptions = {},
 ): GateEvaluator {
-  const lookup: ScopeLookup = options.scope ?? ((ctx) => scopeFromWorkItem(ctx.change));
+  const customLookup = options.scope;
+  const lookup: ScopeLookup = customLookup ?? ((ctx) => scopeFromWorkItem(ctx.change));
   const expression = options.passWhen ?? DEFAULT_SCOPE_EXPRESSION;
   const whenUndeclared = options.whenUndeclared ?? "pass";
   return {
     kinds: ["builtin.changed_files_match_intent"],
     tier: "static",
     async evaluate(ctx) {
+      const prBodySelfAttestation = async (): Promise<GateOutcome> => ({
+        result: "inconclusive",
+        summary: "Cannot verify intent scope from the pull request body (author-controlled)",
+        metrics: { scope_declared: 0, scope_untrusted: 1 },
+        fingerprint: await failureFingerprint(ctx.gate.name, ["pr_body_scope"]),
+      });
+      if (!customLookup && isPullRequestSourceType(ctx.change.workItem?.sourceType)) {
+        return prBodySelfAttestation();
+      }
       const declared = await lookup(ctx);
+      if (declared?.provenance === "pull_request") {
+        return prBodySelfAttestation();
+      }
       if (!declared || declared.paths.length === 0) {
         return {
           result: whenUndeclared,

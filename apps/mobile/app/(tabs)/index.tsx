@@ -1,129 +1,194 @@
-import type { InboxItem, InboxItemKind } from "@agentrail/contracts";
+import type { InboxItem, InboxItemKind, RunStatus } from "@agentrail/contracts";
+import type { SemanticStatusKey } from "@agentrail/design-tokens";
 import { useRouter } from "expo-router";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useMemo, useState } from "react";
 import {
-  AppState,
-  Modal,
   Pressable,
   RefreshControl,
-  ScrollView,
   SectionList,
+  StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useMobileSession } from "../../src/auth/context.tsx";
-import { createMobileInboxController } from "../../src/inbox/controller.ts";
-import { useMobileTheme } from "../../src/ui/theme.ts";
+import { useMobileInbox } from "../../src/inbox/context.tsx";
+import { isSplitViewWidth } from "../../src/model/navigation.ts";
+import { useMobileReviewRuntime } from "../../src/review/context.tsx";
+import { RunReviewScreen } from "../../src/review/RunReviewScreen.tsx";
+import {
+  Card,
+  EmptyState,
+  NativeSheet,
+  SegmentedControl,
+  SplitView,
+  StatusPill,
+  TabIcon,
+} from "../../src/ui/components/index.ts";
+import {
+  createMobileStyles,
+  dynamicTypeProps,
+  minTouchTarget,
+  radii,
+  spacing,
+  typography,
+  useMobileStyles,
+  useMobileTheme,
+} from "../../src/ui/theme.ts";
 
-const kindLabel: Record<InboxItemKind, string> = {
-  approval: "Approval requested",
-  stale_approval: "Artifact updated",
-  override_request: "Override requested",
-  question: "Question from the agent",
-  inconclusive: "Inconclusive verification",
-  blocked: "Blocked",
-  returned: "Changes returned",
+type InboxFilter = "needs_you" | "blocked" | "all";
+
+const kindMeta: Record<InboxItemKind, { label: string; status: SemanticStatusKey }> = {
+  approval: { label: "Approval requested", status: "waiting" },
+  stale_approval: { label: "Artifact updated", status: "stale" },
+  override_request: { label: "Override requested", status: "waiting" },
+  question: { label: "Question from agent", status: "waiting" },
+  inconclusive: { label: "Inconclusive gates", status: "waiting" },
+  blocked: { label: "Blocked", status: "blocked" },
+  returned: { label: "Changes returned", status: "blocked" },
 };
 
-const connectionLabel = {
-  connecting: "Connecting",
-  live: "Live",
-  reconnecting: "Reconnecting",
-  paused: "Live updates paused",
-  unavailable: "Live updates unavailable",
-  stopped: "Live updates ended",
+const connectionMeta = {
+  connecting: { label: "Connecting", status: "running" as SemanticStatusKey },
+  live: { label: "Live", status: "pass" as SemanticStatusKey },
+  reconnecting: { label: "Reconnecting", status: "running" as SemanticStatusKey },
+  paused: { label: "Paused", status: "neutral" as SemanticStatusKey },
+  unavailable: { label: "Offline", status: "waiting" as SemanticStatusKey },
+  stopped: { label: "Stopped", status: "neutral" as SemanticStatusKey },
 };
 
-type Row = { id: string; runId: string; title: string; label: string; detail?: string };
+type Row = {
+  id: string;
+  runId: string;
+  title: string;
+  label: string;
+  status: SemanticStatusKey;
+  detail?: string;
+};
+
+function runStatusKey(status: RunStatus): SemanticStatusKey {
+  if (status === "blocked") return "blocked";
+  if (status === "awaiting_approval" || status === "awaiting_input") return "waiting";
+  if (status === "failed" || status === "rejected") return "fail";
+  if (status === "succeeded") return "pass";
+  if (status === "running" || status === "verifying" || status === "queued") return "running";
+  return "neutral";
+}
 
 function inboxRow(item: InboxItem): Row {
+  const meta = kindMeta[item.kind];
   return {
     id: `inbox-${item.id}`,
     runId: item.run.id,
     title: item.title,
-    label: kindLabel[item.kind],
+    label: meta.label,
+    status: meta.status,
     detail: item.why,
   };
 }
 
 export default function InboxScreen() {
   const { state, controller: auth } = useMobileSession();
-  const [controller] = useState(createMobileInboxController);
-  const inbox = useSyncExternalStore(
-    controller.subscribe,
-    controller.getSnapshot,
-    controller.getSnapshot,
-  );
-  const { colors, styles } = useMobileTheme();
+  const { inbox, controller } = useMobileInbox();
+  const runtime = useMobileReviewRuntime();
+  const { colors, styles: baseStyles } = useMobileTheme();
+  const { styles } = useMobileStyles(inboxStyles);
+  const { width } = useWindowDimensions();
+  const wide = isSplitViewWidth(width);
   const router = useRouter();
+
+  const [filter, setFilter] = useState<InboxFilter>("needs_you");
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [showWorkspaces, setShowWorkspaces] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string>();
+
   const session = state.status === "signed_in" ? state : null;
   const workspaceId = session?.activeWorkspace?.id ?? null;
-  const client = session?.signingOut ? null : (session?.workspaceClient ?? null);
+  const currentInbox = inbox.workspaceId === workspaceId ? inbox : null;
+  const connection = currentInbox?.connection ?? "connecting";
 
-  useEffect(() => {
-    void controller.setWorkspace(workspaceId, client);
-  }, [controller, workspaceId, client]);
+  const needsReviewRows = useMemo(
+    () => currentInbox?.needsReview.map(inboxRow) ?? [],
+    [currentInbox?.needsReview],
+  );
+  const blockedRows = useMemo(
+    () => currentInbox?.blocked.map(inboxRow) ?? [],
+    [currentInbox?.blocked],
+  );
+  const runningRows = useMemo<Row[]>(
+    () =>
+      currentInbox?.running.map((run) => ({
+        id: `run-${run.id}`,
+        runId: run.id,
+        title: run.workItem.title,
+        label: run.status.replaceAll("_", " "),
+        status: runStatusKey(run.status),
+        ...(run.detail ? { detail: run.detail } : {}),
+      })) ?? [],
+    [currentInbox?.running],
+  );
 
-  useEffect(() => {
-    if (AppState.currentState === "active") controller.startStream();
-    const subscription = AppState.addEventListener("change", (next) => {
-      if (next === "active") void controller.resumeStream();
-      else controller.pauseStream();
-    });
-    return () => {
-      subscription.remove();
-      controller.pauseStream();
-    };
-  }, [controller]);
+  const sections = useMemo(() => {
+    const all: { title: string; empty: string; data: Row[] }[] = [];
+    if (filter === "needs_you" || filter === "all") {
+      all.push({
+        title: "Needs your review",
+        empty: "No decisions waiting for you.",
+        data: needsReviewRows,
+      });
+    }
+    if (filter === "blocked" || filter === "all") {
+      all.push({
+        title: "Blocked",
+        empty: "No blocked or returned runs.",
+        data: blockedRows,
+      });
+    }
+    if (filter === "all") {
+      all.push({
+        title: "Active runs",
+        empty: "No active runs.",
+        data: runningRows,
+      });
+    }
+    return all;
+  }, [filter, needsReviewRows, blockedRows, runningRows]);
 
   if (!session) return null;
-  const currentInbox = inbox.workspaceId === workspaceId ? inbox : null;
-  const sections: { title: string; empty: string; data: Row[] }[] = [
-    {
-      title: "Needs your review",
-      empty: "No decisions waiting for you.",
-      data: currentInbox?.needsReview.map(inboxRow) ?? [],
-    },
-    {
-      title: "Blocked",
-      empty: "No blocked or returned runs.",
-      data: currentInbox?.blocked.map(inboxRow) ?? [],
-    },
-    {
-      title: "Active runs",
-      empty: "No active runs.",
-      data:
-        currentInbox?.running.map((run) => ({
-          id: `run-${run.id}`,
-          runId: run.id,
-          title: run.workItem.title,
-          label: run.status.replaceAll("_", " "),
-          ...(run.detail ? { detail: run.detail } : {}),
-        })) ?? [],
-    },
-  ];
-  const connection = currentInbox?.connection ?? "connecting";
 
   async function selectWorkspace(id: string) {
     setSelecting(true);
     setWorkspaceError(undefined);
     const result = await auth.selectWorkspace(id);
     setSelecting(false);
-    if (result.ok) setShowWorkspaces(false);
-    else setWorkspaceError(result.error.message);
+    if (result.ok) {
+      setSelectedRunId(null);
+      setShowWorkspaces(false);
+    } else {
+      setWorkspaceError(result.error.message);
+    }
   }
 
-  return (
-    <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
+  function openRun(runId: string) {
+    if (wide && runtime) {
+      setSelectedRunId(runId);
+      return;
+    }
+    router.push({ pathname: "/runs/[runId]", params: { runId } });
+  }
+
+  const totalVisible = sections.reduce((sum, s) => sum + s.data.length, 0);
+  const conn = connectionMeta[connection];
+
+  const master = (
+    <SafeAreaView style={baseStyles.screen} edges={["top", "left", "right"]}>
       <SectionList
         sections={workspaceId ? sections : []}
         stickySectionHeadersEnabled={false}
         keyExtractor={(row) => row.id}
-        contentContainerStyle={[styles.content, { gap: 0, paddingBottom: 28 }]}
+        contentContainerStyle={[styles.listContent, !wide && styles.centeredList]}
         refreshControl={
           workspaceId ? (
             <RefreshControl
@@ -135,169 +200,283 @@ export default function InboxScreen() {
           ) : undefined
         }
         ListHeaderComponent={
-          <View style={{ gap: 12, marginBottom: 20 }}>
-            <Text accessibilityRole="header" style={styles.title}>
-              Decision Inbox
-            </Text>
-            {session.activeWorkspace ? (
-              <View style={[styles.row, { flexWrap: "wrap" }]}>
-                <Pressable
-                  accessibilityLabel={`Switch workspace, current workspace ${session.activeWorkspace.name}`}
-                  accessibilityRole="button"
-                  style={[styles.button, styles.secondary, { maxWidth: "100%" }]}
-                  disabled={session.signingOut}
-                  onPress={() => {
-                    setWorkspaceError(undefined);
-                    setShowWorkspaces(true);
-                  }}
-                >
-                  <Text numberOfLines={1} style={styles.secondaryLabel}>
-                    {session.activeWorkspace.name} ▾
-                  </Text>
-                </Pressable>
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    styles.muted,
-                    {
-                      backgroundColor:
-                        connection === "live" ? colors.accentSurface : colors.surface,
-                      color: connection === "live" ? colors.accent : colors.muted,
-                      borderRadius: 24,
-                      paddingHorizontal: 12,
-                      paddingVertical: 6,
-                      overflow: "hidden",
-                    },
-                  ]}
-                >
-                  {connectionLabel[connection]}
-                </Text>
-              </View>
-            ) : (
-              <Text style={styles.body}>Your account doesn’t belong to any workspaces yet.</Text>
-            )}
-            {currentInbox?.error && (
-              <Text accessibilityRole="alert" style={styles.error}>
-                {currentInbox.error}
-              </Text>
-            )}
-          </View>
-        }
-        renderSectionHeader={({ section }) => (
-          <View style={{ paddingBottom: 8, paddingTop: 12 }}>
-            <Text accessibilityRole="header" style={styles.heading}>
-              {section.title}
-            </Text>
-            {section.data.length === 0 && !currentInbox?.refreshing && !currentInbox?.error && (
-              <Text style={styles.muted}>{section.empty}</Text>
-            )}
-          </View>
-        )}
-        renderItem={({ item, section }) => (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityHint="Opens run details"
-            style={({ pressed }) => [
-              styles.card,
-              styles.row,
-              { marginBottom: 8 },
-              pressed && styles.pressed,
-            ]}
-            onPress={() =>
-              router.push({ pathname: "/runs/[runId]", params: { runId: item.runId } })
-            }
-          >
-            <View style={[styles.grow, { gap: 4 }]}>
+          <View style={styles.header}>
+            <View style={styles.headerTopRow}>
               <Text
-                style={[
-                  styles.muted,
+                {...dynamicTypeProps("largeTitle")}
+                accessibilityRole="header"
+                style={baseStyles.largeTitle}
+              >
+                Inbox
+              </Text>
+              <StatusPill status={conn.status} label={conn.label} compact />
+            </View>
+            {session.activeWorkspace ? (
+              <Pressable
+                accessibilityLabel={`Switch workspace, current workspace ${session.activeWorkspace.name}`}
+                accessibilityRole="button"
+                disabled={session.signingOut}
+                onPress={() => {
+                  setWorkspaceError(undefined);
+                  setShowWorkspaces(true);
+                }}
+                style={({ pressed }) => [styles.workspaceButton, pressed && baseStyles.pressed]}
+              >
+                <View style={styles.workspaceInfo}>
+                  <Text {...dynamicTypeProps("caption")} style={baseStyles.muted}>
+                    Workspace
+                  </Text>
+                  <Text
+                    {...dynamicTypeProps("subheading")}
+                    numberOfLines={1}
+                    style={baseStyles.subheading}
+                  >
+                    {session.activeWorkspace.name}
+                  </Text>
+                </View>
+                <StatusPill status="neutral" label={session.activeWorkspace.role} compact />
+                <TabIcon name="chevron" size={16} color={colors.muted} />
+              </Pressable>
+            ) : (
+              <EmptyState
+                icon="inbox"
+                title="No workspaces yet"
+                description="Your account does not belong to any workspaces on this server yet."
+              />
+            )}
+            {workspaceId ? (
+              <SegmentedControl<InboxFilter>
+                accessibilityLabel="Filter inbox items"
+                value={filter}
+                onChange={setFilter}
+                options={[
+                  { value: "needs_you", label: "Needs You", count: needsReviewRows.length },
+                  { value: "blocked", label: "Blocked", count: blockedRows.length },
                   {
-                    color: section.title === "Blocked" ? colors.warning : colors.accent,
-                    textTransform: "capitalize",
+                    value: "all",
+                    label: "All",
+                    count: needsReviewRows.length + blockedRows.length + runningRows.length,
                   },
                 ]}
-              >
-                {item.label}
+              />
+            ) : null}
+            {currentInbox?.error ? (
+              <Text accessibilityRole="alert" style={baseStyles.error}>
+                {currentInbox.error}
               </Text>
-              <Text style={styles.label}>{item.title}</Text>
-              {!!item.detail && (
-                <Text style={styles.muted} numberOfLines={2}>
-                  {item.detail}
-                </Text>
-              )}
+            ) : null}
+          </View>
+        }
+        ListFooterComponent={
+          workspaceId && totalVisible === 0 && !currentInbox?.refreshing && !currentInbox?.error ? (
+            <View style={styles.emptyWrap}>
+              <EmptyState
+                icon="inbox"
+                title={filter === "blocked" ? "No blocked runs" : "All caught up"}
+                description={
+                  filter === "blocked"
+                    ? "Runs that hit a block or returned changes will surface here."
+                    : "Decisions waiting for your review will appear here in real time."
+                }
+              />
             </View>
-            <Text accessible={false} style={styles.heading}>
-              ›
+          ) : undefined
+        }
+        renderSectionHeader={({ section }) =>
+          filter === "all" ? (
+            <View style={styles.sectionHeader}>
+              <Text
+                {...dynamicTypeProps("subheading")}
+                accessibilityRole="header"
+                style={styles.sectionTitle}
+              >
+                {section.title}
+              </Text>
+              {section.data.length === 0 && !currentInbox?.refreshing && !currentInbox?.error ? (
+                <Text {...dynamicTypeProps("caption")} style={baseStyles.muted}>
+                  {section.empty}
+                </Text>
+              ) : null}
+            </View>
+          ) : null
+        }
+        renderItem={({ item }) => (
+          <Card
+            onPress={() => openRun(item.runId)}
+            selected={wide && selectedRunId === item.runId}
+            accessibilityHint="Opens run review"
+            style={styles.rowCard}
+          >
+            <View style={styles.rowHeader}>
+              <StatusPill status={item.status} label={item.label} compact />
+              <TabIcon name="chevron" size={16} color={colors.muted} />
+            </View>
+            <Text {...dynamicTypeProps("subheading")} style={baseStyles.subheading}>
+              {item.title}
             </Text>
-          </Pressable>
+            {item.detail ? (
+              <Text {...dynamicTypeProps("callout")} numberOfLines={2} style={styles.detail}>
+                {item.detail}
+              </Text>
+            ) : null}
+          </Card>
         )}
       />
-      <Modal
+      <NativeSheet
         visible={showWorkspaces}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowWorkspaces(false)}
+        title="Switch Workspace"
+        subtitle={session.serverOrigin}
+        onClose={() => setShowWorkspaces(false)}
+        dismissDisabled={selecting}
       >
-        <SafeAreaView
-          style={{ flex: 1, padding: 20, justifyContent: "center", backgroundColor: colors.scrim }}
-        >
-          <View accessibilityViewIsModal style={[styles.card, { maxHeight: "80%" }]}>
-            <Text accessibilityRole="header" style={styles.heading}>
-              Switch workspace
-            </Text>
-            <ScrollView contentContainerStyle={{ gap: 6 }}>
-              {session.workspaces.map((workspace) => {
-                const selected = workspace.id === workspaceId;
-                return (
-                  <Pressable
-                    key={workspace.id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected, disabled: selecting }}
-                    disabled={selecting}
-                    onPress={() => void selectWorkspace(workspace.id)}
-                    style={[
-                      styles.button,
-                      styles.row,
-                      selected && styles.secondary,
-                      { justifyContent: "flex-start" },
-                    ]}
-                  >
-                    <Text style={[styles.label, styles.grow]}>{workspace.name}</Text>
-                    <Text
-                      style={[
-                        styles.muted,
-                        {
-                          color: colors.accent,
-                          backgroundColor: selected ? colors.surface : colors.accentSurface,
-                          borderRadius: 12,
-                          paddingHorizontal: 8,
-                          paddingVertical: 3,
-                          overflow: "hidden",
-                          textTransform: "capitalize",
-                        },
-                      ]}
-                    >
-                      {workspace.role}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-            {workspaceError && (
-              <Text accessibilityRole="alert" style={styles.error}>
-                {workspaceError}
-              </Text>
-            )}
-            <Pressable
-              accessibilityRole="button"
-              style={[styles.button, styles.secondary]}
-              onPress={() => setShowWorkspaces(false)}
-            >
-              <Text style={styles.secondaryLabel}>Done</Text>
-            </Pressable>
-          </View>
-        </SafeAreaView>
-      </Modal>
+        <View style={styles.sheetList}>
+          {session.workspaces.map((workspace) => {
+            const selected = workspace.id === workspaceId;
+            return (
+              <Pressable
+                key={workspace.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected, disabled: selecting }}
+                disabled={selecting}
+                onPress={() => void selectWorkspace(workspace.id)}
+                style={({ pressed }) => [
+                  styles.workspaceRow,
+                  selected && styles.workspaceRowSelected,
+                  pressed && baseStyles.pressed,
+                ]}
+              >
+                <View style={baseStyles.grow}>
+                  <Text {...dynamicTypeProps("subheading")} style={baseStyles.subheading}>
+                    {workspace.name}
+                  </Text>
+                  <Text {...dynamicTypeProps("caption")} style={baseStyles.muted}>
+                    {workspace.slug}
+                  </Text>
+                </View>
+                <StatusPill
+                  status={selected ? "running" : "neutral"}
+                  label={workspace.role}
+                  compact
+                />
+              </Pressable>
+            );
+          })}
+        </View>
+        {workspaceError ? (
+          <Text accessibilityRole="alert" style={baseStyles.error}>
+            {workspaceError}
+          </Text>
+        ) : null}
+      </NativeSheet>
     </SafeAreaView>
   );
+
+  const detail =
+    selectedRunId && runtime ? (
+      <RunReviewScreen key={selectedRunId} runId={selectedRunId} runtime={runtime} />
+    ) : (
+      <SafeAreaView style={styles.detailEmpty} edges={["top", "bottom", "right"]}>
+        <EmptyState
+          icon="inbox"
+          title="Select a decision"
+          description="Choose a run from the Decision Inbox to inspect verification gates, diffs, and approval controls."
+        />
+      </SafeAreaView>
+    );
+
+  return <SplitView master={master} detail={detail} />;
 }
+
+const inboxStyles = createMobileStyles((colors) =>
+  StyleSheet.create({
+    listContent: {
+      padding: spacing[16],
+      paddingBottom: spacing[32],
+      gap: spacing[8],
+    },
+    centeredList: {
+      width: "100%",
+      maxWidth: 720,
+      alignSelf: "center",
+    },
+    header: {
+      gap: spacing[12],
+      marginBottom: spacing[8],
+    },
+    headerTopRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: spacing[12],
+    },
+    workspaceButton: {
+      minHeight: minTouchTarget,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing[8],
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderRadius: radii.mobile.lg,
+      paddingHorizontal: spacing[12],
+      paddingVertical: spacing[8],
+    },
+    workspaceInfo: {
+      flex: 1,
+      gap: 2,
+    },
+    sectionHeader: {
+      paddingTop: spacing[12],
+      paddingBottom: spacing[4],
+      gap: spacing[4],
+    },
+    sectionTitle: {
+      ...typography.label,
+      color: colors.muted,
+      textTransform: "uppercase",
+      letterSpacing: 0.6,
+    },
+    rowCard: {
+      marginBottom: spacing[8],
+      gap: spacing[8],
+    },
+    rowHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: spacing[8],
+    },
+    detail: {
+      ...typography.callout,
+      color: colors.muted,
+    },
+    emptyWrap: {
+      marginTop: spacing[12],
+    },
+    sheetList: {
+      gap: spacing[8],
+    },
+    workspaceRow: {
+      minHeight: minTouchTarget,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: spacing[12],
+      paddingHorizontal: spacing[12],
+      paddingVertical: spacing[12],
+      borderRadius: radii.mobile.lg,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.canvas,
+    },
+    workspaceRowSelected: {
+      borderColor: colors.accent,
+      backgroundColor: colors.selectedBg,
+    },
+    detailEmpty: {
+      flex: 1,
+      justifyContent: "center",
+      padding: spacing[24],
+      backgroundColor: colors.canvas,
+    },
+  }),
+);

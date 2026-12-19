@@ -149,6 +149,7 @@ export type ApprovalRecord = {
   dismissedReview?: true;
   decisions: {
     githubReviewId?: number;
+    githubLogin?: string;
     actor: Principal;
     decision: Decision;
     channel: ApprovalDecidedPayload["channel"];
@@ -971,9 +972,15 @@ export function reduceRun(
       break;
     case "spawn.planned": {
       const p = e.payload;
+      const key = iterationPath(p.stage);
+      // A stage plans once (`startSpawn` re-requests the same plan's children rather than planning
+      // again), so the record it has is the one to keep: replacing it dropped the creation request
+      // `createChildren` matches on, and the children a blocked spawn was waiting for were never
+      // created.
+      if (s.spawned?.[key]) break;
       s.spawned = {
         ...s.spawned,
-        [iterationPath(p.stage)]: {
+        [key]: {
           stage: p.stage,
           template: p.template,
           ...(p.tasks === undefined ? {} : { tasks: p.tasks }),
@@ -1221,17 +1228,23 @@ export function reduceRun(
       }
       break;
     }
-    case "run.input_requested":
-      if (e.payload.resume !== undefined) s.sessions[e.payload.stage.id] = e.payload.resume;
+    case "run.input_requested": {
+      const p = e.payload;
+      // A question is the run's current one only while its stage is: a request recorded after the
+      // run moved on would pull it back to a question it already answered, and it would wait for an
+      // answer nobody owes.
+      if (!("stage" in s.current) || !same(s.current.stage, p.stage)) break;
+      if (p.resume !== undefined) s.sessions[p.stage.id] = p.resume;
       s.current = {
         kind: "question",
-        stage: e.payload.stage,
-        questionId: e.payload.questionId,
-        question: e.payload.question,
-        ...(e.payload.options === undefined ? {} : { options: e.payload.options }),
+        stage: p.stage,
+        questionId: p.questionId,
+        question: p.question,
+        ...(p.options === undefined ? {} : { options: p.options }),
         askedAt: e.occurredAt,
       };
       break;
+    }
     case "run.input_received":
       if (s.current.kind === "question" && s.current.questionId === e.payload.questionId) {
         const id = s.current.stage.id;
@@ -1318,6 +1331,11 @@ export function reduceRun(
     }
     case "approval.requested": {
       const p = e.payload;
+      // The first request names the approval. The server's read model
+      // (`server/src/projection.ts`) and the approvals reducer (`approvals/src/reduce.ts`) both
+      // keep it, and the decide guard reads this fold, so replacing it reopened a decided
+      // approval and the same approval could be decided again.
+      if (s.approvals[p.approvalId]) break;
       // A dismissal retires votes, but already-receipted guidance still needs an answer.
       const guidance = dismissedPredecessor(s, p.stage)?.guidance;
       s.approvals[p.approvalId] = {
@@ -1340,10 +1358,15 @@ export function reduceRun(
       const p = e.payload;
       const a = s.approvals[p.approvalId];
       const review =
-        p.channel === "github_review" && e.correlationId?.match(/^github-review:(\d+)$/);
+        p.channel === "github_review"
+          ? e.correlationId?.match(/^github-review:(?:(\d+)(?::(.+))?|:(.+))$/)
+          : undefined;
+      const githubReviewId = review?.[1] ? Number(review[1]) : undefined;
+      const githubLogin = review?.[2] ?? review?.[3];
       if (a)
         a.decisions.push({
-          ...(review && { githubReviewId: Number(review[1]) }),
+          ...(githubReviewId !== undefined && { githubReviewId }),
+          ...(githubLogin !== undefined && { githubLogin }),
           actor: actorPrincipal(e),
           decision: p.decision,
           channel: p.channel,
@@ -1392,7 +1415,11 @@ export function reduceRun(
     }
     case "approval.expired": {
       const a = s.approvals[e.payload.approvalId];
-      if (a) a.status = "expired";
+      // An expiry only closes an approval that is still waiting: the timer can fire after the
+      // decision (its cancel is a separate event, and a late expiry can arrive after it), and a
+      // satisfied approval must not become expired. The approvals reducer guards this the same way.
+      if (a?.status !== "open") break;
+      a.status = "expired";
       break;
     }
     case "approval.escalated": {
@@ -1415,6 +1442,11 @@ export function reduceRun(
     case "effect.requested": {
       const p: EffectRequestedPayload = e.payload;
       const before = s.effects[p.idempotencyKey];
+      // Only success is protected: `requestAgain()` re-requests the same key on purpose when a
+      // person retries a failure, and that must still reset the record. Replacing a succeeded one
+      // made the run forget the result (a merge, a published artifact) and counted another try,
+      // and `decide/live-effects.ts` reads the merge from this record.
+      if (before?.status === "succeeded") break;
       s.effects[p.idempotencyKey] = {
         key: p.idempotencyKey,
         stage: p.stage,
@@ -1435,14 +1467,17 @@ export function reduceRun(
     }
     case "effect.started": {
       const fx = s.effects[e.payload.idempotencyKey];
-      if (fx) {
-        if (e.payload.calendar) {
-          fx.calendar = e.payload.calendar;
-          fx.calendarStartId = e.id;
-        }
-        fx.status = "started";
-        fx.starts = (fx.starts ?? 0) + 1;
+      // An effect that already succeeded is done: a start recorded after the success must not put it
+      // back in flight, count another attempt, or move the calendar entry it recorded. A retry
+      // re-requests the effect first, and `effect.requested` resets the record itself, so no
+      // legitimate transition needs this one.
+      if (!fx || fx.status === "succeeded") break;
+      if (e.payload.calendar) {
+        fx.calendar = e.payload.calendar;
+        fx.calendarStartId = e.id;
       }
+      fx.status = "started";
+      fx.starts = (fx.starts ?? 0) + 1;
       break;
     }
     case "effect.succeeded": {
@@ -1459,6 +1494,10 @@ export function reduceRun(
     case "effect.failed": {
       const fx = s.effects[e.payload.idempotencyKey];
       if (fx) {
+        // An effect that already succeeded is done. A retry re-requests the same key and the
+        // failure carries no attempt, so a late failure of an earlier try would otherwise mark a
+        // merge that landed as failed, and the scheduler would run the effect again.
+        if (fx.status === "succeeded") break;
         fx.status = "failed";
         fx.error = e.payload.error;
         fx.retryable = e.payload.retryable;
@@ -1468,7 +1507,16 @@ export function reduceRun(
     }
     case "timer.set": {
       const p = e.payload;
+      // `open` is the only record of whether a deadline still stands: the coordinator schedules the
+      // timers it sees open, and `timerFired` acts on whatever the log has. A timer that already
+      // fired or was canceled stays closed. Every timer id carries its attempt or a counter
+      // (`:queue:<attempt>`, `:approval:<n>`, `:admit:<seq>`), so a set of a closed id is never a
+      // deliberate re-arm.
+      // The sequence advances even for a closed id: ids minted later come from it, so a replay that
+      // undercounted it could mint one that an earlier timer already recorded.
       s.timerSeq++;
+      const known = s.timers[p.timerId];
+      if (known && !known.open) break;
       s.timers[p.timerId] = {
         timerId: p.timerId,
         purpose: p.purpose,
@@ -1628,6 +1676,8 @@ export function reduceRun(
     case "preview.opened": {
       const p = e.payload;
       if (s.previews?.some((x) => x.previewId === p.previewId)) break;
+      // Its worker reported it failed: an opening the failure overtook opens nothing.
+      if (s.failedPreviews?.[p.leaseId]?.includes(p.previewId)) break;
       s.previews = [
         ...(s.previews ?? []),
         {

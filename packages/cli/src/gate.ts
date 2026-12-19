@@ -61,7 +61,7 @@ import {
 import { defaultWorkflow } from "./baseline.ts";
 import { defaultSeams } from "./defaults.ts";
 import { GATE_EXIT, type GateRunArgs } from "./gate-args.ts";
-import { loadFactoryConfig } from "./gate-config.ts";
+import { allowDirect, loadFactoryConfig } from "./gate-config.ts";
 import { allEvents, openLog, type StoreRuntime } from "./ledger.ts";
 
 const exec = promisify(execFile);
@@ -109,7 +109,8 @@ async function gitOutput(cwd: string, args: string[]): Promise<string | undefine
     const { stdout } = await exec("git", ["-C", cwd, ...args], {
       env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" },
     });
-    return stdout.trim();
+    // Only the line ending: a repository folder name can end with a space.
+    return stdout.replace(/\r?\n$/, "");
   } catch {
     return undefined;
   }
@@ -278,7 +279,8 @@ async function runLocalGatePass(
   const repoSlug =
     args.repo ??
     repoFromRemote((await gitOutput(root, ["remote", "get-url", "origin"])) ?? "") ??
-    `local/${basename(root) || "repository"}`;
+    // A slug holds only [\w.-]: "my repo" becomes local/my-repo.
+    `local/${basename(root).replace(/[^\w.-]+/g, "-") || "repository"}`;
   const source = gitChangeSource({
     cloneUrl: () => root,
     author: { login: "local-dev", kind: "user" },
@@ -292,7 +294,7 @@ async function runLocalGatePass(
     signal,
   );
   if (!read.ok) {
-    rt.err(`factory: could not read local diff ${baseRef}..${headRef}: ${read.error}\n`);
+    rt.err(`factory: could not read local diff ${baseRef}..${headRef}: ${read.error.message}\n`);
     return GATE_EXIT.error;
   }
   // `.factory/` is read at the base commit, as in --pr mode: a change must not be able to weaken
@@ -323,16 +325,7 @@ async function runLocalGatePass(
   const runnable = plan.gates.filter((g) => !FORGE_ONLY_GATES.has(g.spec.kind));
   const skipped = plan.gates.filter((g) => FORGE_ONLY_GATES.has(g.spec.kind));
   const evidence = memoryEvidenceSink();
-  const runners =
-    args.isolation === "local" && plan.runner && config.runners[plan.runner]
-      ? {
-          ...config.runners,
-          [plan.runner]: {
-            ...config.runners[plan.runner],
-            isolation: [...(config.runners[plan.runner]?.isolation ?? []), "direct" as const],
-          },
-        }
-      : config.runners;
+  const runners = args.isolation === "local" ? allowDirect(config.runners) : config.runners;
   const passId = `local-${randomUUID()}`;
   const passResult = await runGatePass(
     {

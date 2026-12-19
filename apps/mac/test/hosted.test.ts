@@ -323,4 +323,61 @@ describe("Mac hosted connection", () => {
     deadWatch.stop();
     expect(expired).toBe(true);
   }, 20_000);
+
+  it("never leaks a newly signed-in server's bearer token when an earlier server returns 401", async () => {
+    const sessionA: HostedSession = {
+      origin: "https://server-a.example.test",
+      deviceId: "mac-1",
+      deviceSessionId: "ds_a",
+      accessToken: "token-a",
+      refreshToken: "refresh-a",
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      user: {
+        id: "u_a",
+        email: "alice@a.test",
+        name: "Alice",
+        createdAt: "2026-12-16T00:00:00.000Z",
+      },
+      workspaces: [],
+    };
+    const sessionB: HostedSession = {
+      origin: "https://server-b.example.test",
+      deviceId: "mac-1",
+      deviceSessionId: "ds_b",
+      accessToken: "token-b",
+      refreshToken: "refresh-b",
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      user: {
+        id: "u_b",
+        email: "alice@b.test",
+        name: "Alice",
+        createdAt: "2026-12-16T00:00:00.000Z",
+      },
+      workspaces: [],
+    };
+    let active: HostedSession | null = sessionA;
+    const seen: Array<{ url: string; auth: string | null }> = [];
+    const transport = hostedTransport({
+      getSession: () => active,
+      onSessionChange: (next) => {
+        active = next;
+      },
+      fetch: async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const auth = new Headers(init?.headers).get("authorization");
+        seen.push({ url, auth });
+        // Simulate the user switching to server B while server A's request is in flight.
+        active = sessionB;
+        return new Response("unauthorized", { status: 401 });
+      },
+    });
+    const res = await transport(new URL("https://server-a.example.test/api/v0/inbox"), {
+      method: "GET",
+    });
+    expect(res.status).toBe(401);
+    expect(seen).toEqual([
+      { url: "https://server-a.example.test/api/v0/inbox", auth: "Bearer token-a" },
+    ]);
+    expect(active).toEqual(sessionB);
+  });
 });

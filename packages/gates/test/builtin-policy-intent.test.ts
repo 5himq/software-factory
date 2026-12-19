@@ -245,6 +245,32 @@ describe("scopeFromText", () => {
     });
   });
 
+  it("keeps a {a,b} glob on the Scope: line as one entry, in backticks or not", () => {
+    expect(scopeFromText("Scope: src/{api,web}/**, `docs/{a,b}.md`")).toEqual({
+      paths: ["src/{api,web}/**", "docs/{a,b}.md"],
+    });
+    // A brace inside a [...] class is literal, and a class never spans a "/", as in the glob matcher.
+    expect(scopeFromText("Scope: src/{[}],api}/**")).toEqual({ paths: ["src/{[}],api}/**"] });
+    expect(scopeFromText("Scope: app/[lang/**,lib/[x]/**")).toEqual({
+      paths: ["app/[lang/**", "lib/[x]/**"],
+    });
+    // A backtick inside an entry doesn't hide a comma.
+    expect(scopeFromText("Scope: a`b,c`d/**, lib/**")).toEqual({ paths: ["c`d/**", "lib/**"] });
+    // An unclosed brace or a space inside a group still splits at commas, as it did before,
+    // so a malformed glob never reads as no scope.
+    expect(scopeFromText("Scope: src/{api, docs/**")).toEqual({ paths: ["src/{api", "docs/**"] });
+    expect(scopeFromText("Scope: src/{api, web}/**")).toEqual({ paths: ["src/{api", "web}/**"] });
+  });
+
+  it("splits a Scope: line of 40,000 entries in time linear in their number", () => {
+    const entries = Array.from({ length: 40_000 }, (_, i) =>
+      i % 4 ? `m${i}/**` : `{a${i},b${i}}/**`,
+    );
+    const started = performance.now();
+    expect(scopeFromText(`Scope: ${entries.join(", ")}`)?.paths).toEqual(entries);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it("reads a list under a Scope heading or label", () => {
     const body = [
       "## Problem",
@@ -375,6 +401,63 @@ describe("builtin.changed_files_match_intent", () => {
       expect(outcome.result).toBe(whenUndeclared);
       expect(outcome.fingerprint).toMatch(/^[a-f0-9]{32}$/);
     }
+  });
+
+  it("returns inconclusive when the work item body comes from the PR itself (author self-attestation)", async () => {
+    const widened = makeChange({
+      files: [file("auth/session.ts")],
+      workItem: {
+        id: "w_pr_1",
+        title: "Update auth",
+        body: "Scope: **/*",
+        sourceType: "github.pull_request",
+      },
+    });
+    const widenedOutcome = await evaluator.evaluate(contextFor(intent, widened));
+    expect(widenedOutcome).toMatchObject({
+      result: "inconclusive",
+      summary: "Cannot verify intent scope from the pull request body (author-controlled)",
+      metrics: { scope_declared: 0, scope_untrusted: 1 },
+    });
+    expect(widenedOutcome.fingerprint).toMatch(/^[a-f0-9]{32}$/);
+
+    // Omitting Scope: in a PR body also cannot downgrade the gate to pass.
+    const omitted = makeChange({
+      files: [file("auth/session.ts")],
+      workItem: {
+        id: "w_pr_2",
+        title: "Update auth",
+        body: "No scope section here",
+        sourceType: "github.pull_request",
+      },
+    });
+    expect((await evaluator.evaluate(contextFor(intent, omitted))).result).toBe("inconclusive");
+
+    // Workflow mode (issue body) remains unchanged.
+    const fromIssue = makeChange({
+      files: [file("billing/export.ts")],
+      workItem: {
+        id: "w_issue_1",
+        title: "Fix export",
+        body: "Scope: billing/**",
+        sourceType: "github.issue",
+      },
+    });
+    expect((await evaluator.evaluate(contextFor(intent, fromIssue))).result).toBe("pass");
+
+    // A custom lookup that marks provenance as pull_request is also rejected as inconclusive.
+    const untrustedLookup = createChangedFilesMatchIntentEvaluator({
+      scope: () => ({ paths: ["**/*"], provenance: "pull_request" }),
+    });
+    expect((await untrustedLookup.evaluate(contextFor(intent, fromIssue))).result).toBe(
+      "inconclusive",
+    );
+
+    // A custom lookup sourcing from a linked issue / base config still works for PR changes.
+    const trustedLookup = createChangedFilesMatchIntentEvaluator({
+      scope: () => ({ paths: ["billing/**"], provenance: "config" }),
+    });
+    expect((await trustedLookup.evaluate(contextFor(intent, widened))).result).toBe("fail");
   });
 
   it("takes the declared scope from an injected lookup", async () => {

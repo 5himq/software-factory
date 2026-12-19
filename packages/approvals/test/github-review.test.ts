@@ -102,4 +102,111 @@ describe("decisionFromGitHubReview", () => {
     if (mapped.kind !== "decision") throw Error("expected a decision");
     expect(policies.decide(state(), mapped.decision, parties)).toMatchObject({ code: "excluded" });
   });
+
+  it("keys solo identities by github:<id> and refuses recycled-login and digit-only login impersonation", () => {
+    const mappedByPrefixedId = decisionFromGitHubReview(
+      review({ user: { login: "bob-renamed", id: 12345 } }),
+      {
+        ...context,
+        identities: { "github:12345": { kind: "user", id: "bob" } },
+      },
+    );
+    if (mappedByPrefixedId.kind !== "decision") throw Error("expected a decision");
+    expect(mappedByPrefixedId.decision.actor).toEqual({ kind: "user", id: "bob" });
+    expect(mappedByPrefixedId.decision.authenticatedBy).toEqual({
+      kind: "github",
+      login: "bob-renamed",
+      id: 12345,
+    });
+    expect(decideAll(state(), [mappedByPrefixedId.decision]).status).toBe("satisfied");
+
+    // A legacy digit-only owner login key in identities must never match another account's numeric id.
+    const digitLoginCollision = decisionFromGitHubReview(
+      review({ user: { login: "attacker", id: 12345 } }),
+      {
+        ...context,
+        identities: { "12345": { kind: "user", id: "bob" } },
+      },
+    );
+    if (digitLoginCollision.kind !== "decision") throw Error("expected a decision");
+    expect(digitLoginCollision.decision.actor).toEqual({ kind: "user", id: "github/12345" });
+    expect(policies.decide(state(), digitLoginCollision.decision, parties)).toMatchObject({
+      accepted: false,
+      code: "not_eligible",
+    });
+
+    // An attacker registering a recycled login has a different numeric id and must not inherit
+    // the victim principal even when a login-only entry exists in identities.
+    const impersonator = decisionFromGitHubReview(review({ user: { login: "bob", id: 99999 } }), {
+      ...context,
+      identities: {
+        bob: { kind: "user", id: "bob" },
+        "github:12345": { kind: "user", id: "bob" },
+      },
+    });
+    if (impersonator.kind !== "decision") throw Error("expected a decision");
+    expect(impersonator.decision.actor).toEqual({ kind: "user", id: "github/99999" });
+    expect(policies.decide(state(), impersonator.decision, parties)).toMatchObject({
+      accepted: false,
+      code: "not_eligible",
+    });
+
+    // Without an identities map, a numeric-id review still does not fall back to login-only.
+    const unmapped = decisionFromGitHubReview(
+      review({ user: { login: "bob", id: 99999 } }),
+      context,
+    );
+    if (unmapped.kind !== "decision") throw Error("expected a decision");
+    expect(unmapped.decision.actor).toEqual({ kind: "user", id: "github/99999" });
+    expect(policies.decide(state(), unmapped.decision, parties)).toMatchObject({
+      accepted: false,
+      code: "not_eligible",
+    });
+
+    // Exclusion still catches a requester whose GitHub login matches, even when mapped by numeric id.
+    const requesterById = decisionFromGitHubReview(
+      review({ user: { login: "alice", id: 55555 } }),
+      {
+        ...context,
+        identities: { "github:55555": { kind: "user", id: "bob" } },
+      },
+    );
+    if (requesterById.kind !== "decision") throw Error("expected a decision");
+    expect(policies.decide(state(), requesterById.decision, parties)).toMatchObject({
+      accepted: false,
+      code: "excluded",
+    });
+
+    // Reject malformed non-positive numeric ids instead of downgrading to login-only matching.
+    expect(
+      decisionFromGitHubReview(review({ user: { login: "bob", id: 0 } }), context),
+    ).toMatchObject({ kind: "ignored", reason: "no_user" });
+  });
+
+  it("scopes solo numeric GitHub identities by host when host is provided", () => {
+    const owner = { kind: "user" as const, id: "alice" };
+    const identities = { alice: owner, "github:github.com:42": owner, "github:42": owner };
+    const review = {
+      id: 901,
+      user: { login: "alice", id: 42, type: "User" },
+      state: "APPROVED",
+      commit_id: head,
+    };
+    const sameHost = decisionFromGitHubReview(review, {
+      ...context,
+      host: "github.com",
+      identities,
+    });
+    expect(sameHost.kind).toBe("decision");
+    if (sameHost.kind === "decision") expect(sameHost.decision.actor).toEqual(owner);
+
+    const otherHost = decisionFromGitHubReview(review, {
+      ...context,
+      host: "ghe.example.test",
+      identities,
+    });
+    expect(otherHost.kind).toBe("decision");
+    if (otherHost.kind === "decision")
+      expect(otherHost.decision.actor).toEqual({ kind: "user", id: "github/42" });
+  });
 });

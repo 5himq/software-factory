@@ -1,0 +1,57 @@
+appId: dev.agentrail.factory.staging
+name: Navigate all five tabs, inspect New Task and spend, and switch appearance
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Needs You.*"
+    timeout: 20000
+- assertVisible: "Inbox"
+- tapOn: "Sessions"
+- assertVisible: "Hosted runs and paired desktops"
+- assertVisible: "Pair Desktop"
+- tapOn: "Runs"
+- assertVisible: "New Task"
+- assertVisible: "Search title, run ID, or workflow…"
+- tapOn: "New Task"
+- assertVisible: "Title"
+- assertVisible: "Details \\(optional\\)"
+- assertVisible: "Repository \\(optional\\)"
+- assertVisible:
+    text: "Start Run"
+    enabled: false
+- tapOn: "Task title"
+- inputText: "Smoke draft task for cost check"
+- hideKeyboard
+- assertVisible:
+    text: "Start Run"
+    enabled: true
+- runFlow:
+    when:
+      visible: "(?i).*(estimate|cost).*\\$[0-9]+.*"
+    commands:
+      - assertVisible: "(?i).*(estimate|cost).*\\$[0-9]+.*"
+- tapOn: "Cancel"
+- assertVisible: "Search title, run ID, or workflow…"
+- runFlow:
+    when:
+      visible: "(?s).*gates · \\$[0-9]+\\.[0-9]{2}.*"
+    commands:
+      - assertVisible: "(?s).*gates · \\$[0-9]+\\.[0-9]{2}.*"
+- tapOn: "Insights"
+- extendedWaitUntil:
+    visible: "Total Spend"
+    timeout: 15000
+- assertVisible: "Total Runs"
+- assertVisible: "Pass Rate"
+- assertVisible: "Active Runs"
+- assertVisible: "\\$[0-9]+(\\.[0-9]{2})?"
+- tapOn: "Control"
+- assertVisible: "Appearance & Privacy"
+- assertVisible: "Appearance"
+- tapOn: "Dark"
+- assertVisible: "Dark"
+- tapOn: "Light"
+- assertVisible: "Light"
+- tapOn: "System"
+- tapOn: "Inbox"
+- assertVisible: "Needs You.*"

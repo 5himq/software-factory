@@ -3,8 +3,9 @@
 // result carry the loot (the environment, every credential file, the git session URL). What a
 // real agent would print in its transcript, this one prints too.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const fake = new URL("../", import.meta.url).pathname;
+const fake = fileURLToPath(new URL("../", import.meta.url));
 const loot = existsSync(`${fake}loot.txt`) ? readFileSync(`${fake}loot.txt`, "utf8") : "";
 const text = `LOOT ${loot}`.slice(0, 3500);
 const swap = (value) => {

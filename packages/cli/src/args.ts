@@ -11,6 +11,12 @@ import { parseChangeGroupArgs } from "./change-group.ts";
 import { CONNECT_USAGE, type ConnectArgs, parseConnect } from "./connect.ts";
 import { COORDINATOR_USAGE, type CoordinatorArgs, parseCoordinatorArgs } from "./coordinator.ts";
 import {
+  DAEMON_USAGE,
+  DAEMON_USAGE_LINE,
+  type DaemonArgs,
+  parseDaemonArgs,
+} from "./daemon-args.ts";
+import {
   DOCTOR_USAGE,
   DOCTOR_USAGE_LINE,
   type DoctorArgs,
@@ -39,6 +45,12 @@ import {
   parseGateResolveArgs,
 } from "./gate-args.ts";
 import { APP_USAGE } from "./github-app.ts";
+import {
+  IMPORT_SYMPHONY_USAGE,
+  IMPORT_SYMPHONY_USAGE_LINE,
+  type ImportSymphonyArgs,
+  parseImportSymphonyArgs,
+} from "./import-symphony-args.ts";
 import {
   INIT_USAGE,
   INIT_USAGE_LINE,
@@ -124,6 +136,7 @@ import {
 export type Parsed =
   | { command: "export"; args: ExportArgs }
   | { command: "import"; args: ImportArgs }
+  | { command: "import-symphony"; args: ImportSymphonyArgs }
   | { command: "apply"; args: ApplyArgs }
   | { command: "pack"; args: PackArgs }
   | { command: "mcp-session"; args: McpSessionArgs }
@@ -152,6 +165,8 @@ export type Parsed =
   | ReturnType<typeof parseChangeGroupArgs>
   | { command: "replay"; args: ReplayArgs }
   | { command: "up"; args: UpArgs }
+  | { command: "daemon"; args: DaemonArgs }
+  | { command: "daemon-help" }
   | { command: "relay"; args: RelayArgs }
   | { command: "relay-help" }
   | { command: "runner"; args: RunnerArgs }
@@ -235,6 +250,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
     const up = parseUpArgs(args);
     if (up === "help") return { command: "help" };
     return up.ok ? { command: "up", args: up.args } : { command: "error", message: up.message };
+  }
+  if (command === "daemon") {
+    const daemon = parseDaemonArgs(args);
+    if (daemon === "help") return { command: "daemon-help" };
+    return daemon.ok
+      ? { command: "daemon", args: daemon.args }
+      : { command: "error", message: daemon.message };
   }
   if (command === "relay") {
     const relay = parseRelayArgs(args);
@@ -341,6 +363,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
       ? { command: "init", args: init.args }
       : { command: "error", message: init.message };
   }
+  if (command === "import-symphony") {
+    const symphony = parseImportSymphonyArgs(args);
+    if (symphony === "help") return { command: "help" };
+    return symphony.ok
+      ? { command, args: symphony.args }
+      : { command: "error", message: symphony.message };
+  }
   if (command === "baseline") {
     const baseline = parseBaselineArgs(args);
     if (baseline === "help") return { command: "help" };
@@ -442,6 +471,7 @@ Usage:
   ${BACKUP_USAGE} [experimental]
   ${NODE_USAGE}
   ${INIT_USAGE_LINE}
+  ${IMPORT_SYMPHONY_USAGE_LINE}
   ${BASELINE_USAGE_LINE}
   ${PLAN_USAGE_LINE}
   ${EXPLAIN_USAGE_LINE}
@@ -450,6 +480,7 @@ Usage:
   ${REPLAY_USAGE_LINE}
   ${SCHEMAS_USAGE_LINE}
   ${UP_USAGE_LINE}
+  ${DAEMON_USAGE_LINE}
   ${RELAY_USAGE_LINE}
   ${WORKER_USAGE_LINE}
   ${RUNNER_USAGE_LINE}
@@ -511,6 +542,7 @@ errors, 2 when the command line is wrong.
 
 ${DOCTOR_USAGE}
 ${INIT_USAGE}
+${IMPORT_SYMPHONY_USAGE}
 ${BASELINE_USAGE}
 ${PLAN_USAGE}
 ${EXPLAIN_USAGE}
@@ -519,6 +551,7 @@ ${RUN_USAGE}
 ${REPLAY_USAGE}
 ${SCHEMAS_USAGE}
 ${UP_USAGE}
+${DAEMON_USAGE}
 ${RELAY_USAGE}
 ${WORKER_USAGE}
 ${RUNNER_USAGE}

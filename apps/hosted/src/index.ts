@@ -1,10 +1,12 @@
 import { mkdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KmsProvider } from "@agentrail/blobs";
 import {
   HOSTED_MOBILE_ROUTES,
   MOBILE_WORKSPACE_HEADER,
+  type MobileLiveActivityRegistrationRequest,
   parseMobileLoginRequest,
 } from "@agentrail/contracts";
 import { CSP, HSTS_HEADER, SECURITY_HEADERS, serveStatic, statusRoutes } from "@agentrail/server";
@@ -17,6 +19,7 @@ import {
   type Identity,
   identify,
   members,
+  removeAccount,
   separateInvitations,
 } from "./accounts.ts";
 import { credentials, type Verifier, vaultFor } from "./credentials.ts";
@@ -31,21 +34,29 @@ import {
   type Task,
 } from "./executor.ts";
 import { authenticateDelivery } from "./ingress.ts";
+import { endLiveActivities, watchActivities } from "./live-activities.ts";
 import { sessionStream } from "./live-session.ts";
 import {
   bearerAllowed,
   createMobileLoginThrottle,
   credentialExchange,
+  issueWidgetToken,
   mobileAuth,
   mobileIdentity,
   verifyMobileLoginPassword,
+  widgetPrefix,
 } from "./mobile-auth.ts";
+import { actionContext, authorizeWrite } from "./mobile-scope.ts";
 import {
   callbackPath,
   completeMobileSsoTransaction,
   exchangeMobileSso,
+  launchMobileSso,
+  launchPath,
   type MobileSsoOptions,
+  mobileSsoCookie,
   pendingMobileSso,
+  readMobileSsoCookie,
   startMobileSso,
 } from "./mobile-sso.ts";
 import {
@@ -76,6 +87,7 @@ import {
   failureThrottle,
   logoutRunner,
   pollRunnerDevice,
+  previewRunnerDevice,
   runnerPublicRoute,
   startRunnerDevice,
 } from "./runner-enrollment.ts";
@@ -90,8 +102,10 @@ import {
   type TransportPeer,
   workspaceName,
 } from "./security.ts";
+import { listSessions, revokePresented, revokeSession } from "./sessions.ts";
 import { catalogScope, kmsProvider, openStorage } from "./storage.ts";
 import { type MobileLinks, wellKnown } from "./well-known.ts";
+import { widgetSnapshot } from "./widget.ts";
 
 export { ApplyRefused, type PoolDriver } from "./executor.ts";
 export * from "./owner-authority.ts";
@@ -159,10 +173,23 @@ export async function createHostedApp(options: HostedOptions = {}) {
   if (!Number.isFinite(delay) || delay < 0) throw Error("Invalid run delay");
 
   const loginThrottle = createMobileLoginThrottle();
+  const deleteThrottle = createMobileLoginThrottle();
   const ssoThrottle = createMobileLoginThrottle();
   const runnerLoginThrottle = createMobileLoginThrottle();
   const enrollFailures = failureThrottle();
   const pollFailures = failureThrottle(100);
+  const approveFailures = failureThrottle();
+  const pendingCleanup = new Set<Promise<void>>();
+  const trackCleanup = (work: Promise<void>) => {
+    const tracked = work
+      .catch((err) => {
+        console.error("Hosted background cleanup failed", err);
+      })
+      .finally(() => {
+        pendingCleanup.delete(tracked);
+      });
+    pendingCleanup.add(tracked);
+  };
   const sinks = hostedSinks(options.placement);
   if (!options.placement) mkdirSync(dir, { recursive: true, mode: 0o700 });
   let provider = options.kms ?? (options.placement ? undefined : kmsProvider(dir));
@@ -275,6 +302,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
   function activeRuntime(w: Workspace) {
     let value = runtimes.get(w.id);
     if (!value) {
+      const live = push.liveDriver;
       value = runtime(
         w,
         storage,
@@ -299,6 +327,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
         push.notifier,
         directory,
         sinks,
+        live && ((source) => watchActivities(w.id, source, catalog, live, directory)),
       );
       runtimes.set(w.id, value);
       value.catch(() => runtimes.delete(w.id));
@@ -316,6 +345,18 @@ export async function createHostedApp(options: HostedOptions = {}) {
     readOperator: async () => ({ queueDepths: {}, incidents: [] }),
   });
   async function route(req: Request, path: string, peer?: TransportPeer) {
+    const authHeader = req.headers.get("authorization");
+    const exchange = credentialExchange(req.method, path);
+    const hostedCookie = /(?:^|[;,])\s*(?:__Host-)?sf_hosted_[^=;,\s]*\s*=/.test(
+      req.headers.get("cookie") ?? "",
+    );
+    const widget = authHeader?.slice(7).startsWith(widgetPrefix);
+    // External integrations and runners have separate credential formats.
+    // Reject device credentials before even those routes or public health checks.
+    if (hostedCookie && (exchange || widget || /^Bearer [a-z0-9_-]{43}$/i.test(authHeader ?? "")))
+      fail(400, "Hosted cookies and mobile credentials cannot be combined");
+    if (widget && !bearerAllowed(req.method, path, "widget"))
+      fail(403, "Widget credentials may only read a snapshot");
     if (path === "/healthz" && req.method === "GET") {
       return Response.json({ ok: true, version, storageMode: storage.mode, executorMode: mode });
     }
@@ -327,7 +368,6 @@ export async function createHostedApp(options: HostedOptions = {}) {
     const protocol = /^\/api\/hosted\/runner\/(heartbeat|claim|progress|report)$/.exec(path)?.[1];
     // Called by the CLI, which sends no Origin header: the host check still applies.
     const enrollment = runnerPublicRoute(req.method, path);
-    const exchange = credentialExchange(req.method, path);
     const hasAuth = req.headers.has("authorization");
     const scimRoute = directory && path.startsWith("/api/hosted/scim/v2/");
     const govExternal = Boolean(options.governance) && isGovernanceExternalRoute(req.method, path);
@@ -409,10 +449,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
       return res;
     }
     const bearer = bearerCredential(req, peer);
-    if (
-      (bearer || exchange) &&
-      /(?:^|[;,])\s*sf_hosted_[^=;,\s]*\s*=/.test(req.headers.get("cookie") ?? "")
-    )
+    if (bearer && hostedCookie)
       fail(400, "Hosted cookies and mobile credentials cannot be combined");
     if (bearer && !bearerAllowed(req.method, path))
       fail(403, "Route unavailable to device sessions");
@@ -454,18 +491,39 @@ export async function createHostedApp(options: HostedOptions = {}) {
         headers: file.headers,
       });
     }
-    const token = guard.read(req, sessionName),
-      selected = guard.read(req, workspaceName);
+    const prefixed = guard.read(req, sessionName, true);
+    const bare = guard.read(req, sessionName);
+    const presented = [...new Set([prefixed, bare].filter((v): v is string => !!v))];
+    // The bare copy of a host-marked nonce supports old servers during rollback.
+    // On this version only a signed prefixed cookie may authenticate that nonce.
+    const candidates = presented.filter((v) => v === prefixed || !v.startsWith("host-"));
+    // Every version writes the bare workspace selection, including when clearing it, so the bare
+    // value is the one a rolling deployment keeps current and it decides. The prefixed copy this
+    // version also emits is the fallback, so a browser that holds only that one keeps its
+    // selection. Membership is re-checked against the identified user either way, so a planted
+    // selection can only name a workspace that user already belongs to.
+    const selected = guard.read(req, workspaceName) ?? guard.read(req, workspaceName, true);
     const workspaceHeader = req.headers.get(MOBILE_WORKSPACE_HEADER);
     const who = (s: Catalog, tx: StoreTransaction) =>
       bearer
         ? mobileIdentity(s, bearer, workspaceHeader, directory)
-        : identify(s, tx, token, selected, directory);
+        : identify(s, tx, candidates, selected, directory);
+    if (path === launchPath && req.method === "GET") {
+      const url = new URL(req.url);
+      const transactionId = url.searchParams.get("transactionId");
+      const launchToken = url.searchParams.get("token");
+      if (!transactionId || !launchToken) fail(401, "Invalid SSO transaction");
+      return storage.catalog.transaction((tx) =>
+        launchMobileSso(tx, transactionId, launchToken, origin, sso),
+      );
+    }
     if (path === callbackPath && req.method === "GET") {
       const transactionId = new URL(req.url).searchParams.get("transactionId");
       if (!transactionId) fail(401, "Provider authentication required");
+      const binding = readMobileSsoCookie(req, origin);
+      if (!binding) fail(401, "Invalid SSO transaction");
       const pending = await storage.catalog.transaction((tx) =>
-        pendingMobileSso(tx, transactionId),
+        pendingMobileSso(tx, transactionId, binding),
       );
       const denyRedirect = () => {
         const redirect = new URL(pending.input.redirectUri);
@@ -473,7 +531,12 @@ export async function createHostedApp(options: HostedOptions = {}) {
         redirect.searchParams.set("state", pending.input.state);
         return new Response(null, {
           status: 302,
-          headers: { location: redirect.href, "referrer-policy": "no-referrer" },
+          headers: {
+            location: redirect.href,
+            "referrer-policy": "no-referrer",
+            "cache-control": "no-store",
+            "set-cookie": mobileSsoCookie("", origin),
+          },
         });
       };
       const provider = sso.providers?.find((p) => p.id === pending.input.providerId);
@@ -481,7 +544,16 @@ export async function createHostedApp(options: HostedOptions = {}) {
       const userId = await provider.authenticate(req, transactionId);
       if (!userId) return denyRedirect();
       return catalog(true, (s, tx) =>
-        completeMobileSsoTransaction(tx, s, transactionId, userId, provider.id, directory),
+        completeMobileSsoTransaction(
+          tx,
+          s,
+          transactionId,
+          userId,
+          provider.id,
+          directory,
+          binding,
+          origin,
+        ),
       );
     }
     if (path.startsWith("/api/hosted/mobile/")) {
@@ -489,7 +561,35 @@ export async function createHostedApp(options: HostedOptions = {}) {
       const pushRoute =
         path === HOSTED_MOBILE_ROUTES.pushDevices ||
         path.startsWith(`${HOSTED_MOBILE_ROUTES.pushDevices}/`);
-      const input = exchange || (pushRoute && req.method === "POST") ? await body(req) : undefined;
+      if (path === HOSTED_MOBILE_ROUTES.widgetSnapshot && bearer) {
+        const { w, user } = await catalog(false, async (s) => {
+          const { user, activeId } = mobileIdentity(s, bearer, workspaceHeader, directory);
+          if (!user) fail(401, "Invalid device session");
+          const w = s.workspaces.find((w) => w.id === activeId);
+          if (!w) fail(403, "Workspace membership required");
+          return { w, user };
+        });
+        const rt = await activeRuntime(w);
+        await rt.governance.sync();
+        const redacted = new URL(req.url).searchParams
+          .getAll("redacted")
+          .some((v) => v === "1" || v === "true");
+        return widgetSnapshot(
+          w,
+          async (path) => rt.forward(new Request(new URL(path, req.url).href), user, "mobile_push"),
+          redacted,
+        );
+      }
+      const deleted: Workspace[] = [];
+      const droppedActivities: MobileLiveActivityRegistrationRequest[] = [];
+      let follow: Workspace | undefined;
+      const input =
+        exchange ||
+        (pushRoute && req.method === "POST") ||
+        path === HOSTED_MOBILE_ROUTES.liveActivities ||
+        path === HOSTED_MOBILE_ROUTES.accountDelete
+          ? await body(req)
+          : undefined;
       let verifiedLogin: ReturnType<typeof verifyMobileLoginPassword>;
       if (path === HOSTED_MOBILE_ROUTES.login && req.method === "POST") {
         const parsedLogin = parseMobileLoginRequest(input);
@@ -501,9 +601,23 @@ export async function createHostedApp(options: HostedOptions = {}) {
         verifiedLogin = verifyMobileLoginPassword(parsedLogin, users);
         if (!verifiedLogin) return Response.json({ error: "Invalid credentials" }, { status: 401 });
       }
-      return catalog(req.method !== "GET", async (s, tx) => {
+      const result = await catalog(req.method !== "GET", async (s, tx) => {
         const identity = bearer ? mobileIdentity(s, bearer, workspaceHeader, directory) : undefined;
         if (bearer && !identity?.user) fail(401, "Invalid device session");
+        if (identity?.family) {
+          if (path === HOSTED_MOBILE_ROUTES.widgetToken) {
+            if (!identity.activeId) fail(403, "Workspace membership required");
+            return issueWidgetToken(identity.family, identity.activeId);
+          }
+          if (
+            path === HOSTED_MOBILE_ROUTES.liveActivities ||
+            path.startsWith(HOSTED_MOBILE_ROUTES.liveActivities + "/")
+          ) {
+            if (path === HOSTED_MOBILE_ROUTES.liveActivities && push.liveDriver)
+              follow = s.workspaces.find((w) => w.id === identity.activeId);
+            return push.activity(path, input, identity.family, identity.activeId, workspaceHeader);
+          }
+        }
         let handleSso: (() => Promise<Response>) | undefined;
         if (exchange && path === HOSTED_MOBILE_ROUTES.ssoStart)
           handleSso = async () => {
@@ -528,22 +642,62 @@ export async function createHostedApp(options: HostedOptions = {}) {
             input,
             clientIp(req, peer),
             tokens,
-            loginThrottle,
+            path === HOSTED_MOBILE_ROUTES.accountDelete ? deleteThrottle : loginThrottle,
             identity?.family,
             verifiedLogin,
             handleSso,
             directory,
+            (user) =>
+              removeAccount(s, tx, user, async (w) => {
+                const scoped = sinks.transaction(w, tx);
+                const vault = vaultFor(w, kms, scoped);
+                for (const key of w.keys)
+                  await vault.deleteSecret("provider-account", `model_key/${key.id}`);
+                for (const repo of w.repos)
+                  for (const prefix of ["webhook_secret/", "forge_token/"])
+                    await vault.deleteSecret("integration", prefix + repo.id);
+                await scoped.put("checkpoint", `workspace-deleted/${w.id}`, "1");
+                deleted.push(w);
+              }),
+            (rows) => droppedActivities.push(...rows),
           );
         });
       });
+      if (droppedActivities.length > 0 && push.liveDriver) {
+        trackCleanup(endLiveActivities(droppedActivities, push.liveDriver));
+      }
+      if (follow) (await activeRuntime(follow)).activities?.wake();
+      for (const w of deleted) {
+        const rt = runtimes.get(w.id);
+        runtimes.delete(w.id);
+        trackCleanup(
+          (async () => {
+            if (rt) await (await rt).close();
+            if (storage.mode === "sqlite") {
+              await rm(storage.path(w), { recursive: true, force: true });
+            }
+          })(),
+        );
+      }
+      return result;
     }
     if (path.startsWith("/api/v0/")) {
-      const { user, w, role } = await catalog(false, async (s, tx) => {
-        const { user, activeId } = await who(s, tx);
+      const { user, w, role, viewed } = await catalog(false, async (s, tx) => {
+        const identity = await who(s, tx);
+        const { user, activeId } = identity;
+        const viewed =
+          "family" in identity
+            ? identity.family?.viewed?.filter((v) => v.workspaceId === activeId).map((v) => v.hash)
+            : undefined;
         if (!user) fail(401, "Sign in first");
         const w = s.workspaces.find((v) => v.id === activeId),
           role = w?.members.find((m) => m.userId === user.id)?.role;
-        return { user, w, role: role && w && directory ? directory.role(w, user.id, role) : role };
+        return {
+          user,
+          w,
+          viewed,
+          role: role && w && directory ? directory.role(w, user.id, role) : role,
+        };
       });
       if (bearer && workspaceHeader && !role) fail(403, "Workspace membership required");
       if (!w || !role)
@@ -566,39 +720,27 @@ export async function createHostedApp(options: HostedOptions = {}) {
           },
           { status: 409 },
         );
+      const write = ["GET", "HEAD"].includes(req.method)
+        ? undefined
+        : await authorizeWrite(req, path, role, !!bearer);
+      const rt = await activeRuntime(w);
+      const response = await actionContext.run(
+        { viewed, ...(write?.feedback && { feedback: write.feedback }) },
+        () => rt.forward(write?.req ?? req, user, bearer ? "mobile_push" : "web"),
+      );
       if (
-        !["GET", "HEAD"].includes(req.method) &&
-        !(
-          req.method === "POST" &&
-          role !== "viewer" &&
-          ((role !== "reviewer" &&
-            [
-              "/api/v0/work-items",
-              "/api/v0/estimate",
-              "/api/v0/config/validate",
-              "/api/v0/config/test-filter",
-            ].includes(path)) ||
-            /^\/api\/v0\/runs\/r_\w+\/actions$/.test(path))
-        )
-      )
-        fail(403, "Workspace role cannot perform this action");
-      if (bearer && req.method === "POST") {
-        const action = await body(req);
-        if (action.kind !== "decide") fail(403, "Device sessions can only decide approvals");
-        const headers = new Headers(req.headers);
-        headers.delete("content-length");
-        req = new Request(req.url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(action),
-          signal: req.signal,
+        bearer &&
+        req.method === "GET" &&
+        response.status === 200 &&
+        path.startsWith("/api/v0/blobs/")
+      ) {
+        const hash = decodeURIComponent(path.slice("/api/v0/blobs/".length));
+        await catalog(true, async (s) => {
+          const { family, activeId } = mobileIdentity(s, bearer, workspaceHeader, directory);
+          if (!family || activeId !== w.id) fail(401, "Device session expired");
+          family.viewed = [...(family.viewed ?? []).slice(-31), { workspaceId: w.id, hash }];
         });
       }
-      const response = await (await activeRuntime(w)).forward(
-        req,
-        user,
-        bearer ? "mobile_push" : "web",
-      );
       if (response.headers.get("content-type")?.startsWith("text/event-stream")) {
         return sessionStream(
           response,
@@ -613,7 +755,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
       method = req.method;
     const b = ["POST", "PUT", "PATCH"].includes(method) ? await body(req) : {};
     const cookies: string[] = [],
-      cookie = (name: string, v: string) => cookies.push(guard.cookie(name, v, origin));
+      cookie = (name: string, v: string) => cookies.push(...guard.cookie(name, v, origin));
     if (p[0] === "workspaces" && p[2] === "governance") {
       const { w, u, role } = await catalog(false, async (s, tx) => {
         const { user: u } = await who(s, tx);
@@ -680,15 +822,51 @@ export async function createHostedApp(options: HostedOptions = {}) {
           b,
           s,
           tx,
-          token,
+          presented,
           cookie,
           session,
           directory,
           loginThrottle,
           clientIp(req, peer),
+          req.headers.get("user-agent") ?? undefined,
+          guard.secureCookie(origin),
         );
       const u = whoAmI.user;
       if (!u) fail(401, "Sign in first");
+      if (p[0] === "sessions") {
+        const active = "sessionKey" in whoAmI ? whoAmI.sessionKey : undefined;
+        if (p.length === 1 && method === "GET") {
+          const list = await listSessions(tx, u.id, Date.now(), directory);
+          return Response.json({
+            sessions: list.map((v) => ({
+              id: v.id,
+              createdAt: v.createdAt,
+              lastSeenAt: v.lastSeenAt,
+              userAgent: v.userAgent,
+              ip: v.ip,
+              current: active !== undefined && v.recordKey === active,
+            })),
+          });
+        }
+        if (p.length === 2 && method === "DELETE") {
+          const result = await revokeSession(tx, u.id, p[1]!, {
+            activeRecordKey: active,
+            directory,
+          });
+          if (!result.found) fail(404, "Unknown session");
+          if (result.wasActive) {
+            // Revoking the session the caller is signed in on also clears their cookie. A browser
+            // served by a mixed-version deployment can carry a second live nonce under the other
+            // cookie name, so revoke every presented credential this account owns rather than
+            // dropping a still-usable one from the browser alone.
+            await revokePresented(tx, u.id, presented);
+            cookie(sessionName, "");
+            cookie(workspaceName, "");
+          }
+          return new Response(null, { status: 204 });
+        }
+        fail(405, "Unsupported method");
+      }
       if (p[0] !== "workspaces") fail(404, "Unknown route");
       if (p.length === 1) {
         if (method === "POST") return createWorkspace(s, u, b, cookie, storage.provision);
@@ -721,9 +899,26 @@ export async function createHostedApp(options: HostedOptions = {}) {
             addedReviewer = w.id;
           return result;
         }
+        if (p[2] === "runners" && p[3] === "device" && p[4] === "preview" && p.length === 5) {
+          if (method !== "GET") fail(405, "Unsupported method");
+          return previewRunnerDevice(s, role, new URL(req.url).searchParams.get("userCode"));
+        }
         if (p[2] === "runners" && p[3] === "device" && p[4] === "approve" && p.length === 5) {
           if (method !== "POST") fail(405, "Unsupported method");
-          return approveRunnerDevice(s, w, role, b, u.id, directory);
+          if (!["owner", "admin", "maintainer"].includes(role)) fail(403, "Role required");
+          const ipKey = `ip/${clientIp(req, peer)}`;
+          const userKey = `user/${u.id}`;
+          if (approveFailures.blocked(ipKey) || approveFailures.blocked(userKey))
+            fail(429, "Too many attempts");
+          try {
+            return approveRunnerDevice(s, w, role, b, u.id, directory);
+          } catch (err) {
+            if (err instanceof HttpError && (err.status === 400 || err.status === 404)) {
+              approveFailures.fail(ipKey);
+              approveFailures.fail(userKey);
+            }
+            throw err;
+          }
         }
         if (p[2] === "runners")
           return manageRunners(w, role, p.slice(3), method, b, origin, u.id, directory);
@@ -804,6 +999,7 @@ export async function createHostedApp(options: HostedOptions = {}) {
     },
     async close() {
       for (const r of runtimes.values()) await (await r).close();
+      await Promise.allSettled([...pendingCleanup]);
       await storage.catalog.close();
       await storage.close();
     },

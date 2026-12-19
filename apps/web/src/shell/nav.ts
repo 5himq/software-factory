@@ -4,10 +4,12 @@
  */
 import type { Capabilities } from "../data/client.ts";
 import { maySeeNodes, type Viewer } from "../model/access.ts";
+import { desktopBridge } from "../workspace/desktop.ts";
 
 export type NavPath =
   | "/"
   | "/runs"
+  | "/workspace"
   | "/work-items"
   | "/workflows"
   | "/config"
@@ -36,14 +38,17 @@ type NavItem = {
   /** Shown in team mode too, even without `needs` */
   orTeam?: boolean;
   hosted?: boolean;
+  /** Shown in the desktop app too, even without `needs`: its terminals are local */
+  orDesktop?: boolean;
 };
 
 const NAV: NavItem[] = [
   { to: "/", label: "Needs you", count: "inbox" },
   { to: "/runs", label: "Runs", count: "runs" },
+  { to: "/workspace", label: "Workspace", needs: "agents", orDesktop: true },
   { to: "/work-items", label: "Work items", needs: "workItems" },
   { to: "/workflows", label: "Workflows", needs: "workflows" },
-  { to: "/config", label: "Config Studio", needs: "workflows" },
+  { to: "/config", label: "Config Studio", needs: "ledger" },
   { to: "/benchmarks", label: "Benchmarks", needs: "ledger" },
   { to: "/review", label: "Review queue", count: "review", needs: "catalog" },
   { to: "/insights", label: "Insights", needs: "ledger" },
@@ -68,11 +73,19 @@ const NAV: NavItem[] = [
 ];
 
 /** The nav entries this client can serve, and in team mode those this viewer may open. */
-export const navItems = (caps: Capabilities, viewer?: Viewer, hosted = false): NavItem[] =>
+export const navItems = (
+  caps: Capabilities,
+  viewer?: Viewer,
+  hosted = false,
+  desktop = desktopBridge() !== undefined,
+): NavItem[] =>
   NAV.filter(
     (n) =>
       (!n.hosted || hosted) &&
-      (n.needs === undefined || caps[n.needs] || (n.orTeam === true && viewer?.mode === "team")) &&
+      (n.needs === undefined ||
+        caps[n.needs] ||
+        (n.orTeam === true && viewer?.mode === "team") ||
+        (n.orDesktop === true && desktop)) &&
       (n.team === undefined ||
         (viewer?.mode === "team" && (n.team === "member" || maySeeNodes(viewer)))),
   );

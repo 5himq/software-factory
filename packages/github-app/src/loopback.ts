@@ -60,13 +60,19 @@ async function respond(
   incoming: IncomingMessage,
   outgoing: ServerResponse,
 ): Promise<void> {
+  let closed = false;
   let after: (() => void) | undefined;
   const runAfter = () => {
     const fn = after;
     after = undefined;
     fn?.();
   };
-  outgoing.once("close", runAfter);
+  const isClosed = () =>
+    closed || outgoing.destroyed || outgoing.writableEnded || Boolean(outgoing.socket?.destroyed);
+  outgoing.once("close", () => {
+    closed = true;
+    runAfter();
+  });
   try {
     const headers = new Headers();
     for (const [name, value] of Object.entries(incoming.headers)) {
@@ -82,7 +88,16 @@ async function respond(
     });
     const reply = await handler(request);
     after = reply.afterSend;
+    if (isClosed()) {
+      await reply.response.body?.cancel().catch(() => {});
+      runAfter();
+      return;
+    }
     const body = new Uint8Array(await reply.response.arrayBuffer());
+    if (isClosed()) {
+      runAfter();
+      return;
+    }
     const outHeaders: Record<string, string> = {};
     reply.response.headers.forEach((value, name) => {
       outHeaders[name] = value;
@@ -91,7 +106,15 @@ async function respond(
     outgoing.end(request.method === "HEAD" ? undefined : body, runAfter);
   } catch {
     // Never echo the error: it could quote a request line with a code in it.
-    if (!outgoing.headersSent) outgoing.writeHead(500, { "content-type": "text/plain" });
-    outgoing.end("internal error", runAfter);
+    if (isClosed()) {
+      runAfter();
+      return;
+    }
+    try {
+      if (!outgoing.headersSent) outgoing.writeHead(500, { "content-type": "text/plain" });
+      outgoing.end("internal error", runAfter);
+    } catch {
+      runAfter();
+    }
   }
 }

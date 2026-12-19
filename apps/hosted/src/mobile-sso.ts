@@ -8,9 +8,13 @@ import type { StoreTransaction } from "@agentrail/store";
 import { issueMobileSession } from "./mobile-auth.ts";
 import { type Catalog, fail } from "./model.ts";
 import type { HostedDirectory } from "./scim.ts";
+import { sameHash } from "./security.ts";
 import { digest } from "./storage.ts";
 
+export const launchPath = "/api/hosted/mobile/auth/sso/launch";
 export const callbackPath = "/api/hosted/mobile/auth/sso/callback";
+export const mobileSsoSecureCookieName = "__Host-sf_mobile_sso";
+export const mobileSsoLoopbackCookieName = "sf_mobile_sso";
 export interface MobileSsoOptions {
   httpsCallback?: string;
   /** The adapter verifies provider identity and transaction state before returning a hosted user ID. */
@@ -23,11 +27,39 @@ export interface MobileSsoOptions {
   }[];
 }
 
-type Pending = { input: MobileSsoStartRequest; until: number };
+type Pending = {
+  input: MobileSsoStartRequest;
+  launchTokenHash?: string | undefined;
+  bindingHash?: string | undefined;
+  until: number;
+};
 type Grant = Pending & { userId: string; generation?: string | undefined };
 type SsoIndex = { tx: Record<string, number>; code: Record<string, number> };
 const indexKey = "mobile-sso-index";
 const opaque = () => randomBytes(32).toString("base64url");
+
+export function mobileSsoCookieName(origin: string) {
+  return origin.startsWith("https:") ? mobileSsoSecureCookieName : mobileSsoLoopbackCookieName;
+}
+
+export function mobileSsoCookie(value: string, origin: string) {
+  const secure = origin.startsWith("https:");
+  const name = mobileSsoCookieName(origin);
+  return `${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${value ? 300 : 0}${secure ? "; Secure" : ""}`;
+}
+
+export function readMobileSsoCookie(req: Request, origin: string): string | undefined {
+  const raw = req.headers.get("cookie");
+  if (!raw) return undefined;
+  const name = mobileSsoCookieName(origin);
+  const matches = raw
+    .split(/;\s*/)
+    .filter((part) => part.startsWith(`${name}=`))
+    .map((part) => part.slice(name.length + 1));
+  if (matches.length !== 1) return undefined;
+  const value = matches[0];
+  return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
+}
 
 async function loadIndex(tx: StoreTransaction): Promise<{ index: SsoIndex; raw: string }> {
   const raw = (await tx.get("checkpoint", indexKey)) ?? '{"tx":{},"code":{}}';
@@ -66,25 +98,84 @@ export async function startMobileSso(
   const now = Date.now();
   const { index, raw } = await loadIndex(tx);
   const transactionId = opaque();
+  const launchToken = opaque();
   const until = now + 300_000;
   await tx.put(
     "checkpoint",
     `mobile-sso-tx/${transactionId}`,
-    JSON.stringify({ input, until } satisfies Pending),
+    JSON.stringify({ input, launchTokenHash: digest(launchToken), until } satisfies Pending),
   );
   index.tx[transactionId] = until;
   await sweepAndSaveIndex(tx, index, raw, now);
+  const launchUrl = new URL(launchPath, origin);
+  launchUrl.searchParams.set("transactionId", transactionId);
+  launchUrl.searchParams.set("token", launchToken);
+  return Response.json(
+    { authorizeUrl: launchUrl.href, transactionId, expiresAt: new Date(until).toISOString() },
+    { headers: { "cache-control": "no-store" } },
+  );
+}
+
+export async function launchMobileSso(
+  tx: StoreTransaction,
+  transactionId: string,
+  launchToken: string,
+  origin: string,
+  options: MobileSsoOptions,
+) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(transactionId) || !/^[A-Za-z0-9_-]{43}$/.test(launchToken))
+    fail(401, "Invalid SSO transaction");
+  const key = `mobile-sso-tx/${transactionId}`;
+  const raw = await tx.get("checkpoint", key);
+  const pending: Pending | undefined = raw ? JSON.parse(raw) : undefined;
+  if (
+    !pending ||
+    pending.until <= Date.now() ||
+    !pending.launchTokenHash ||
+    !sameHash(digest(launchToken), pending.launchTokenHash)
+  )
+    fail(401, "Invalid SSO transaction");
+  const provider = options.providers?.find((p) => p.id === pending.input.providerId);
+  if (!provider) fail(401, "Invalid SSO transaction");
+  const binding = opaque();
+  await tx.put(
+    "checkpoint",
+    key,
+    JSON.stringify({
+      input: pending.input,
+      bindingHash: digest(binding),
+      until: pending.until,
+    } satisfies Pending),
+  );
   const callbackUrl = new URL(callbackPath, origin);
   callbackUrl.searchParams.set("transactionId", transactionId);
   const authorizeUrl = provider.authorizeUrl(transactionId, callbackUrl.href);
-  return Response.json({ authorizeUrl, transactionId, expiresAt: new Date(until).toISOString() });
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: authorizeUrl,
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store",
+      "set-cookie": mobileSsoCookie(binding, origin),
+    },
+  });
 }
 
-export async function pendingMobileSso(tx: StoreTransaction, transactionId: string) {
+export async function pendingMobileSso(
+  tx: StoreTransaction,
+  transactionId: string,
+  binding?: string,
+) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(transactionId)) fail(401, "Invalid SSO transaction");
   const raw = await tx.get("checkpoint", `mobile-sso-tx/${transactionId}`);
   const pending: Pending | undefined = raw ? JSON.parse(raw) : undefined;
-  if (!pending || pending.until <= Date.now()) fail(401, "Invalid SSO transaction");
+  if (
+    !pending ||
+    pending.until <= Date.now() ||
+    (binding !== undefined &&
+      (!pending.bindingHash || !sameHash(digest(binding), pending.bindingHash)))
+  )
+    fail(401, "Invalid SSO transaction");
   return pending;
 }
 
@@ -96,9 +187,11 @@ export async function completeMobileSsoTransaction(
   userId: string,
   providerId?: string,
   directory?: HostedDirectory,
+  binding?: string,
+  origin = "https://",
 ) {
   const key = `mobile-sso-tx/${transactionId}`;
-  const pending = await pendingMobileSso(tx, transactionId);
+  const pending = await pendingMobileSso(tx, transactionId, binding);
   if (
     (providerId !== undefined && pending.input.providerId !== providerId) ||
     !s.users.some((u) => u.id === userId)
@@ -128,7 +221,12 @@ export async function completeMobileSsoTransaction(
   redirect.searchParams.set("state", pending.input.state);
   return new Response(null, {
     status: 302,
-    headers: { location: redirect.href, "referrer-policy": "no-referrer" },
+    headers: {
+      location: redirect.href,
+      "referrer-policy": "no-referrer",
+      "cache-control": "no-store",
+      "set-cookie": mobileSsoCookie("", origin),
+    },
   });
 }
 
@@ -157,7 +255,7 @@ export async function exchangeMobileSso(
     !user ||
     (directory && !directory.eligible(user.id, grant.generation)) ||
     grant.until <= now ||
-    grant.input.state !== input.state ||
+    !sameHash(digest(grant.input.state), digest(input.state)) ||
     grant.input.deviceId !== input.deviceId ||
     expected.length !== actual.length ||
     !timingSafeEqual(actual, expected)

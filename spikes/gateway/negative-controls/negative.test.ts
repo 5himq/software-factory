@@ -200,7 +200,8 @@ describe("the negative-control config matches the spike's constants", () => {
     expect(yaml).not.toContain("gateway-client.pem\n");
 
     const overlay = await readFile(new URL("./docker-compose.yaml", import.meta.url), "utf8");
-    expect(overlay).toContain(`"127.0.0.1:${PORTS.misconfigured}:${PORTS.misconfigured}"`);
+    // Loopback only, on whatever host port is free (run.sh reads it back).
+    expect(overlay).toContain(`"127.0.0.1::${PORTS.misconfigured}"`);
     expect(overlay).toContain("container_name: sf-p0-08-gateway-negative");
     expect(overlay).toContain("NEGATIVE_CONTROL_GATEWAY_JWKS_FILE");
   });

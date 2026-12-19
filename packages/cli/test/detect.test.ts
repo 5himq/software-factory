@@ -12,6 +12,7 @@ import {
   PIP_REPO,
   PYTHON_REPO,
   RUBY_REPO,
+  RUST_REPO,
   type TempRepo,
   tempRepo,
 } from "./repos.ts";
@@ -143,6 +144,32 @@ describe("detectStack", () => {
     expect(detect({ "go.mod": "module x\n" }).commands.lint).toBe("go vet ./...");
   });
 
+  it("reads a Cargo workspace, fetching only when locked", () => {
+    const stack = detect(RUST_REPO);
+    expect(stack.kind).toBe("rust");
+    expect(stack.packageManager).toBe("cargo");
+    expect(stack.commands).toEqual({
+      install: "cargo fetch --locked",
+      build: "cargo build",
+      test: "cargo test",
+      lint: "cargo clippy --all-targets -- -D warnings",
+      typecheck: "cargo check",
+    });
+    expect(stack.failToPass).toBe(false);
+    expect(stack.evidence).toContain("Cargo.toml and Cargo.lock (cargo)");
+    expect(stack.evidence).toContain("Cargo workspace members: crates/api, crates/core");
+
+    // A single crate without a lockfile: same verify commands, no install to bake in.
+    const unlocked = detect({
+      "Cargo.toml": '[package]\nname = "svc"\nversion = "0.1.0"\nedition = "2021"\n',
+    });
+    expect(unlocked.kind).toBe("rust");
+    expect(unlocked.commands.install).toBeUndefined();
+    expect(unlocked.commands.test).toBe("cargo test");
+    expect(unlocked.evidence).toContain("Cargo.toml (cargo)");
+    expect(unlocked.evidence.join("\n")).not.toContain("workspace members");
+  });
+
   it("reads a Maven project, preferring the wrapper", () => {
     const stack = detect(MAVEN_REPO);
     expect(stack.kind).toBe("jvm");
@@ -199,9 +226,15 @@ describe("detectStack", () => {
   });
 
   it("finds a devcontainer and lists the stacks it didn't use", () => {
-    const stack = detect({ ...BUN_REPO, ...GO_REPO, ...PYTHON_REPO, ...DEVCONTAINER });
+    const stack = detect({
+      ...BUN_REPO,
+      ...GO_REPO,
+      ...PYTHON_REPO,
+      ...RUST_REPO,
+      ...DEVCONTAINER,
+    });
     expect(stack.kind).toBe("node");
-    expect(stack.alsoFound).toEqual(["python", "go"]);
+    expect(stack.alsoFound).toEqual(["python", "go", "rust"]);
     expect(stack.devcontainer).toBe(".devcontainer/devcontainer.json");
     expect(detect({ ".devcontainer.json": "{}" }).devcontainer).toBe(".devcontainer.json");
   });

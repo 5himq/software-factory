@@ -1,5 +1,5 @@
 /**
- * Pure model for Orca-style Preview "Design Mode" visual element feedback.
+ * Pure model for "Design Mode", visual element feedback on a preview.
  *
  * Because sandbox previews enforce `frame-ancestors 'none'` (ADR-0020) and open in a separate
  * tab for security isolation, Design Mode provides a one-click copyable browser picker snippet

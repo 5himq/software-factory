@@ -116,6 +116,7 @@ export async function keySwapForwarder(target: string, token: string) {
     "transfer-encoding",
     "authorization",
     "x-api-key",
+    "x-goog-api-key",
     "accept-encoding",
   ]);
   const server = await serveProxy(
@@ -124,11 +125,13 @@ export async function keySwapForwarder(target: string, token: string) {
       if (host !== `127.0.0.1:${server.port}` && host !== `localhost:${server.port}`)
         return new Response(null, { status: 403 });
       const key = request.headers.get("x-api-key");
+      const goog = request.headers.get("x-goog-api-key");
       const auth = request.headers.get("authorization");
       const bearer = auth?.match(/^Bearer (\S+)$/i)?.[1];
       if (
-        (key === null && auth === null) ||
+        (key === null && goog === null && auth === null) ||
         (key !== null && key !== MODEL_PROXY_PLACEHOLDER_KEY) ||
+        (goog !== null && goog !== MODEL_PROXY_PLACEHOLDER_KEY) ||
         (auth !== null && bearer !== MODEL_PROXY_PLACEHOLDER_KEY)
       )
         return Response.json(
@@ -147,6 +150,7 @@ export async function keySwapForwarder(target: string, token: string) {
         if (!drop.has(name.toLowerCase())) headers.set(name, value);
       });
       headers.set("x-api-key", token);
+      headers.set("x-goog-api-key", token);
       headers.set("authorization", `Bearer ${token}`);
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
       const init: RequestInit & { duplex?: "half" } = {

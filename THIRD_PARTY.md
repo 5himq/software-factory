@@ -21,6 +21,7 @@ Code copied or adapted from other projects. Entries identify upstream revisions 
 | T3 Code `ProviderAdapterV2` interface and `OrchestrationV2ProviderCapabilities` matrix: design adapted, no code copied (rewritten in plain TypeScript, cut down) | https://github.com/pingdotgg/t3code/blob/f9b19a7f855b7e10f057cab6b4bc17ea43188623/packages/provider-core/src/server/ProviderAdapter.ts and .../packages/contracts/src/orchestrationV2.ts | f9b19a7f855b7e10f057cab6b4bc17ea43188623 | MIT | `packages/harness/src/driver.ts`, `packages/harness/src/capabilities.ts` |
 | gitleaks (container image, run by the `builtin.secret_scan` gate; not copied into the repo) | https://github.com/gitleaks/gitleaks, image `zricethezav/gitleaks` | pinned by image digest and binary SHA-256 in `packages/verifier/src/gitleaks.ts` | MIT | Pulled at run time into the verifier sandbox |
 | Electrobun 2.0.7 (the Mac app shell: launcher, core dylibs, `bspatch`, `zig-zstd`) and the Bun 1.4.4 it bundles; built by Hutch 0.30.0. Downloaded at build time with SHA-256 checks, not copied into the repo | https://github.com/blackboardsh/electrobun | release 2.0.7 (versions pinned in `apps/mac/shell/hutch.config.ts`) | MIT for the npm package and for Bun. Prebuilt Mac app bundles are not distributed yet; the downloaded release archives carry no license file, so upstream binary licensing is gated on confirmation before any Mac DMG release (ADR-0010, condition 5) | Local `apps/mac` source builds only (not committed or distributed) |
+| Electron 45.4.1 (the v2 desktop shell runtime; ADR-0030) and the Chromium/Node.js runtime it bundles. Fetched at build/package time by `bunx`, not copied into the repo | https://github.com/electron/electron (tag `v45.4.1`) and Chromium third-party notices (`LICENSES.chromium.html` shipped in Electron release artifacts) | release `45.4.1` (pinned in `apps/mac/scripts/electron-build.ts`) | MIT (Electron); BSD-3-Clause and component licenses listed in `LICENSES.chromium.html` (Chromium, V8, Blink, Skia, BoringSSL, Node.js) | Packaged `apps/mac/electron/` desktop builds only (not committed to git); release packages must ship Electron's `LICENSE` and `LICENSES.chromium.html` alongside the app bundle |
 
 ## Headscale
 
@@ -114,3 +115,34 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Electron (MIT) and Chromium third-party notices
+
+Packaged v2 desktop builds (`apps/mac/electron/`, per [ADR-0030](docs/decisions/0030-desktop-daemon-and-electron-shell.md)) bundle Electron 45.4.1 along with its upstream Chromium and Node.js components. Every distributed desktop package retains Electron's `LICENSE` and `LICENSES.chromium.html` files in the application resources directory.
+
+```text
+MIT License
+
+Copyright (c) Electron contributors
+Copyright (c) 2013-2020 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+Chromium third-party license notices (BSD-3-Clause and upstream component licenses) are provided in `LICENSES.chromium.html`, distributed in Electron release artifacts at https://github.com/electron/electron/releases/tag/v45.4.1 and https://chromium.googlesource.com/chromium/src/+/main/LICENSE.

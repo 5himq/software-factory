@@ -3,8 +3,8 @@
  * startup price warnings, and the run tokens it accepts.
  *
  * - The upstream keys come from this process's environment (`ANTHROPIC_API_KEY`,
- *   `OPENAI_API_KEY`, and the optional `*_UPSTREAM_URL`s), are held in memory by the proxy and
- *   are never written anywhere, logged or handed to a sandbox.
+ *   `OPENAI_API_KEY`, `GEMINI_API_KEY`, and the optional `*_UPSTREAM_URL`s), are held in memory
+ *   by the proxy and are never written anywhere, logged or handed to a sandbox.
  * - Each run gets one `sfrun_` token, issued the first time one of its agent attempts needs it,
  *   with the run's budget: a token cap always, and the run's `max_cost_usd` as a dollar cap when
  *   a price table is supplied. If a model has no price in the table, dollar enforcement fails open
@@ -156,7 +156,7 @@ export const ledgerMarker = (leaseFile: string) => `${leaseFile}.created`;
 
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
 const isName = (v: unknown): v is string => typeof v === "string" && v.length > 0;
-const PROVIDERS: readonly string[] = ["anthropic", "openai"];
+const PROVIDERS: readonly string[] = ["anthropic", "openai", "gemini"];
 
 /** What is wrong with a run's account in the ledger, if anything. */
 function accountProblem(value: unknown): string | undefined {
@@ -477,7 +477,16 @@ export function workflowModelGrant(
       workflow.factoryDefaults.model ??
       workflow.harnessModels?.[harness] ??
       (restricted ? undefined : defaultHarnessModel(harness));
-    if (model === undefined) continue;
+    // A harness like Gemini CLI has a fixed route even when no stage pins its model: the
+    // CLI uses its installed default, so without pinning the grant authorises the whole route
+    // with a wildcard. Under a policy that restricts models no wildcard is granted; the decider
+    // refuses the unpinned stage for the same reason (`restricted ? undefined`: above).
+    if (model === undefined) {
+      if (restricted) continue;
+      const fixedRoute = harnessModelProvider(harness);
+      if (fixedRoute !== undefined) wanted.add(`${fixedRoute}/*`);
+      continue;
+    }
     const route = harnessModelProvider(harness, model);
     if (route && model.startsWith(`${route}/`)) wanted.add(model);
   }
@@ -628,10 +637,14 @@ export async function startModelProxy(options: ModelProxyOptions): Promise<Model
       options.onUsage?.(record);
       if (!options.log) return;
       // Never log arbitrary paths, request bodies, or credentials disguised as model names.
+      // A namespaced id carries its owner ("Qwen/Qwen2.5-Coder-7B-Instruct"), so '/' is allowed
+      // between segments that each start with a letter or digit. That still admits no '..', no
+      // leading or trailing separator and nothing that could read as a path.
       const model =
         record.model === null
           ? null
-          : /^[A-Za-z0-9._:-]{1,200}$/.test(record.model)
+          : record.model.length <= 200 &&
+              /^[A-Za-z0-9][A-Za-z0-9._:-]*(?:\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/.test(record.model)
             ? guard.redact(record.model)
             : "[invalid]";
       options.log(
@@ -652,9 +665,16 @@ export async function startModelProxy(options: ModelProxyOptions): Promise<Model
   async function handler(request: Request) {
     if (!enterLane) return modelHandler(request);
     const key = request.headers.get("x-api-key");
+    const goog = request.headers.get("x-goog-api-key");
     const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-    if (key && bearer && key !== bearer) return new Response(null, { status: 401 });
-    const token = key ?? bearer;
+    // Any two forms that disagree is a bug in the client, not a credential to pick between.
+    const candidates = [key, goog, bearer].filter(
+      (v): v is string => v !== null && v !== undefined,
+    );
+    if (candidates.length > 1 && candidates.some((v) => v !== candidates[0])) {
+      return new Response(null, { status: 401 });
+    }
+    const token = candidates[0];
     const grant = token && (await registry.lookup(token));
     return grant && grant.ok && grant.lease
       ? credentialRequest(request, enterLane, grant.lease.leaseId, "model", modelHandler)

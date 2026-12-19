@@ -143,6 +143,16 @@ export type MergePermit = {
   /** Required for Bitbucket. Bound to this run, exact source ref and source SHA. */
   source?: "durably_fenced_factory_only";
 };
+/**
+ * Who can change a source branch, as the provider's own branch rules state it. `writers` is
+ * undefined when the rules don't limit pushes to a known set of accounts (no push rule, or a
+ * group that could hold anyone).
+ */
+export type SourceFence = {
+  writers?: ForgeIdentity[] | undefined;
+  forcePushBlocked: boolean;
+  deleteBlocked: boolean;
+};
 export type PrepareRevert = (
   input: {
     binding: Readonly<ForgeBinding>;

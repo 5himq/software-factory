@@ -500,12 +500,10 @@ jobs:
       - name: Pull pinned sandbox and verifier images
         shell: bash
         run: |
-          for image in \
+          bash scripts/ci/docker-pull.sh \
             "$(node --input-type=module -e 'import { PINNED_GATEWAY_IMAGE } from "./packages/mcp-gateway/src/supervisor.ts"; console.log(PINNED_GATEWAY_IMAGE)')" \
             "$(node --input-type=module -e 'import { DEFAULT_VERIFIER_IMAGE } from "./packages/verifier/src/workspace.ts"; console.log(DEFAULT_VERIFIER_IMAGE)')" \
-            "$(node --input-type=module -e 'import { GITLEAKS_DOCKER_IMAGE } from "./packages/verifier/src/gitleaks.ts"; console.log(GITLEAKS_DOCKER_IMAGE)')"; do
-            docker pull "$image"
-          done
+            "$(node --input-type=module -e 'import { GITLEAKS_DOCKER_IMAGE } from "./packages/verifier/src/gitleaks.ts"; console.log(GITLEAKS_DOCKER_IMAGE)')"
 
       - name: Run the Docker and SSH conformance suite
         shell: bash

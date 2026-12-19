@@ -38,6 +38,7 @@ export {
   type GatePlan,
   type PullRequestRef,
 } from "./gate-runner.ts";
+export { readBlobs } from "./git-blobs.ts";
 export {
   type ChangeReadRequest,
   type ChangeSource,

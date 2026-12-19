@@ -5,12 +5,13 @@ import type {
   ApprovalRequirements,
   ApprovalStage,
   Binding,
+  DiffLineComment,
   DirectoryAuthentication,
   Exclusion,
   Principal,
   RunActionRequest,
 } from "@agentrail/contracts";
-import { validateRef } from "@agentrail/contracts";
+import { parseDiffLineComments, validateRef } from "@agentrail/contracts";
 import { parseGlobs } from "@agentrail/gates";
 import { isTemplate, renderTemplate, UNKNOWN_CHANGE } from "../cel.ts";
 import type { ApprovalOpened, ApprovalState } from "../contract.ts";
@@ -161,9 +162,11 @@ export function independentApproval(m: DecisionContext, a: ApprovalRecord) {
   if (a.auto) return false;
   const eligible: Principal[] = [];
   for (const d of a.decisions) {
+    const proof =
+      d.githubLogin !== undefined ? ({ kind: "github", login: d.githubLogin } as const) : undefined;
     if (
       (d.decision === "approve" || d.decision === "edit") &&
-      !excludedReviewer(m, a, d.actor) &&
+      !excludedReviewer(m, a, d.actor, proof) &&
       (!m.directory || m.directory.can(d.actor, "approvals.decide")) &&
       !eligible.some((x) => samePrincipal(x, d.actor))
     )
@@ -530,6 +533,43 @@ const REFUSAL: Record<string, string> = {
   comment_required: "reason_required",
 };
 
+/** Inline diff comments converted to `approval.decided` line comments with file/range context. */
+function diffLineComments(
+  m: DecisionContext,
+  bindsTo: readonly Binding[],
+  given: readonly DiffLineComment[] | undefined,
+): LineComment[] {
+  if (!given?.length) return [];
+  const parsed = parseDiffLineComments(given);
+  if (parsed === undefined) {
+    refuse("invalid_decision", "Invalid inline diff comments.");
+    return [];
+  }
+  const activeHash = currentChange(m.s)?.hash;
+  for (const c of parsed) {
+    if (
+      c.artifactHash !== undefined &&
+      c.artifactHash !== activeHash &&
+      !bindsTo.some((b) => b.hash === c.artifactHash)
+    ) {
+      refuse(
+        "stale_binding",
+        "An inline diff comment references a change that is no longer current.",
+      );
+      return [];
+    }
+  }
+  return parsed.map((c) => {
+    const range = c.endLine === undefined ? `${c.line}` : `${c.line}-${c.endLine}`;
+    const side = c.side === "old" ? " (removed)" : "";
+    return {
+      text: c.body,
+      line: c.line,
+      quote: `File: ${c.path}:${range}${side}`.slice(0, 500),
+    };
+  });
+}
+
 /** Line comments as `approval.decided` carries them: trimmed, within the catalog's limits. */
 function lineComments(given: readonly LineComment[] | undefined): LineComment[] {
   const out: LineComment[] = [];
@@ -551,19 +591,26 @@ function lineComments(given: readonly LineComment[] | undefined): LineComment[] 
   return out;
 }
 
-export function excludedReviewer(m: DecisionContext, a: ApprovalRecord, actor: Principal): boolean {
+export function excludedReviewer(
+  m: DecisionContext,
+  a: ApprovalRecord,
+  actor: Principal,
+  proof?: DirectoryAuthentication,
+): boolean {
   const p = parties(m);
   const declared = m.config.approvals[a.policy]?.exclude ?? DEFAULT_EXCLUDE;
-  return (
-    p.contributors.some((x) => sameParty(m, x, actor)) ||
-    a.excluded.some((x) => sameParty(m, x, actor)) ||
-    sameParty(m, actor, p.agent) ||
-    (declared.includes("requester") && sameParty(m, actor, p.requester)) ||
-    (declared.includes("run_initiator") && sameParty(m, actor, p.initiator)) ||
+  const check = (candidate: Principal) =>
+    p.contributors.some((x) => sameParty(m, x, candidate)) ||
+    a.excluded.some((x) => sameParty(m, x, candidate)) ||
+    sameParty(m, candidate, p.agent) ||
+    (declared.includes("requester") && sameParty(m, candidate, p.requester)) ||
+    (declared.includes("run_initiator") && sameParty(m, candidate, p.initiator)) ||
     ((declared.includes("last_pusher") ||
       a.bindsTo.some((b) => m.s.artifacts[b.name]?.type === "git/change")) &&
-      sameParty(m, actor, p.lastPusher))
-  );
+      sameParty(m, candidate, p.lastPusher));
+  if (check(actor)) return true;
+  if (proof?.kind === "github") return check({ kind: "user", id: proof.login });
+  return false;
 }
 
 export function decideApproval(
@@ -593,7 +640,10 @@ export function decideApproval(
     );
   const policy = m.config.approvals[approval.policy];
   const comment = action.comment?.trim() ?? "";
-  const comments = lineComments(action.comments);
+  const comments = lineComments([
+    ...(action.comments ?? []),
+    ...diffLineComments(m, approval.bindsTo, action.diffComments),
+  ]);
   // What the policy and the agent read: the comment, then each line comment.
   const said = feedbackText(comment, comments, via);
   if ((action.decision === "request_changes" || action.decision === "reject") && said === "")
@@ -619,7 +669,7 @@ export function decideApproval(
     (m.directory ? samePrincipal(actor, p.requester) : sameAccount(actor, p.requester));
   // The workflow's own exclusions are a floor, whatever the policy implementation returned. The
   // agent (the factory's own forge account, under any kind) is always excluded.
-  if (!withdrawing && excludedReviewer(m, approval, actor))
+  if (!withdrawing && excludedReviewer(m, approval, actor, proof))
     refuse("separation_of_duties", "Separation of duties: you can't decide this approval.");
   // While a quorum is still open, a reviewer can replace their GitHub vote on the same
   // head. Keep both events in the audit log and evaluate their new request against the
@@ -634,7 +684,14 @@ export function decideApproval(
     bindsTo: approval.bindsTo,
     opened: openedOf(approval, policy),
     decisions: prior
-      .filter((d) => !p.contributors.some((c) => sameParty(m, c, d.actor)))
+      .filter(
+        (d) =>
+          !p.contributors.some(
+            (c) =>
+              sameParty(m, c, d.actor) ||
+              (d.githubLogin !== undefined && sameParty(m, c, { kind: "user", id: d.githubLogin })),
+          ),
+      )
       .map((d) => ({
         actor: d.actor,
         decision: d.decision,
@@ -663,6 +720,13 @@ export function decideApproval(
   if (!verdict.accepted) refuse(REFUSAL[verdict.code] ?? "not_eligible", verdict.message);
   const accepted = verdict as Extract<typeof verdict, { accepted: true }>;
   const group = accepted.state.decisions.at(-1)?.group;
+  const emittedComment =
+    comment !== ""
+      ? comment
+      : comments.length > 0 &&
+          (action.decision === "request_changes" || action.decision === "reject")
+        ? `See ${comments.length} inline comment${comments.length === 1 ? "" : "s"}.`
+        : "";
   emit(m, "approval.decided", {
     runId: m.s.runId,
     approvalId: approval.approvalId,
@@ -670,7 +734,7 @@ export function decideApproval(
     bindsTo: approval.bindsTo,
     ...(group === undefined ? {} : { group }),
     channel,
-    ...(comment === "" ? {} : { comment }),
+    ...(emittedComment === "" ? {} : { comment: emittedComment }),
     ...(comments.length === 0 ? {} : { comments }),
   });
   if (

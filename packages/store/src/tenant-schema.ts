@@ -53,6 +53,25 @@ export const teamTables = Object.freeze([
 const force = (name: string) => `ALTER TABLE hosted.${name} ENABLE ROW LEVEL SECURITY;
   ALTER TABLE hosted.${name} FORCE ROW LEVEL SECURITY;`;
 
+export const hostedCatalogScope = {
+  tenantId: "00000000-0000-0000-0000-000000000001",
+  teamId: "catalog",
+} as const;
+const sessionRow = `tenant_id='${hostedCatalogScope.tenantId}' AND team_id='${hostedCatalogScope.teamId}'
+  AND bucket='checkpoint' AND key LIKE 'session/sha256:%'`;
+// Stored columns let the restricted app role use ordinary indexed comparisons under RLS.
+export const hostedSessionRowsSql = `SELECT key,value FROM hosted.sf_state
+  WHERE web_session_owner=$1 AND web_session_until>$2`;
+
+/** Run as the DDL owner when upgrading an existing hosted catalog. */
+export const hostedSessionIndexDdl = `ALTER TABLE hosted.sf_state
+  ADD COLUMN IF NOT EXISTS web_session_owner text GENERATED ALWAYS AS
+    (CASE WHEN ${sessionRow} THEN value::json->>'userId' END) STORED,
+  ADD COLUMN IF NOT EXISTS web_session_until bigint GENERATED ALWAYS AS
+    (CASE WHEN ${sessionRow} THEN (value::json->>'until')::bigint END) STORED;
+CREATE INDEX IF NOT EXISTS sf_web_sessions ON hosted.sf_state
+  (web_session_owner,web_session_until) WHERE web_session_owner IS NOT NULL;`;
+
 export const hostedSchemaDdl = `
 BEGIN;
 DO $$ BEGIN
@@ -81,6 +100,7 @@ CREATE POLICY team_rows ON hosted.${name} FOR ALL TO sf_app USING (${teamPredica
 GRANT SELECT,INSERT,UPDATE,DELETE ON hosted.${name} TO sf_app;`,
   )
   .join("\n")}
+${hostedSessionIndexDdl}
 CREATE INDEX sf_due ON hosted.sf_queue (${prefix},kind,done,due,ordinal,key);
 CREATE INDEX sf_ordinal ON hosted.sf_queue (${prefix},ordinal);
 CREATE TABLE hosted.org_config (tenant_id uuid NOT NULL DEFAULT ${tenant}, id text NOT NULL,

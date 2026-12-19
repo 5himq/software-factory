@@ -3,13 +3,34 @@ import { Button } from "../components/ui/button.tsx";
 import { Card, CardContent, CardHeader } from "../components/ui/card.tsx";
 import { Select } from "../components/ui/select.tsx";
 import { TextField } from "../components/ui/text-field.tsx";
-import { canStartHostedWork, type HostedClient, type WorkspaceSummary } from "./client.ts";
+import {
+  canStartHostedWork,
+  type HostedClient,
+  type RunnerDevicePreview,
+  type WorkspaceSummary,
+} from "./client.ts";
 import { useHostedAction } from "./context.tsx";
 
-export function runnerApprovalCode(path: string, search: string) {
-  if (path === "/runner/approve" || path === "/runner/approve/") {
-    return new URLSearchParams(search).get("code") ?? "";
-  }
+/** `/runner/approve` opens the approval screen; the code itself is never read from the URL. */
+export function isRunnerApprovalPath(path: string) {
+  return path === "/runner/approve" || path === "/runner/approve/";
+}
+
+/** The form's user code, in the `XXXX-XXXX` shape the API stores. */
+export function normalizeDeviceCode(code: string) {
+  const stripped = code.replace(/[\s-]/g, "");
+  // Check the typed characters, not the uppercased ones: ß uppercases to SS, so four of them would
+  // otherwise become a valid-looking code that the approver never typed.
+  if (!/^[A-Za-z0-9]{8}$/.test(stripped)) return undefined;
+  const normalized = stripped.toUpperCase();
+  if (!/^[A-HJ-NP-Z2-9]{8}$/.test(normalized)) return undefined;
+  return `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
+}
+
+export async function previewDevice(client: HostedClient, workspaceId: string, code: string) {
+  const userCode = normalizeDeviceCode(code);
+  if (!userCode) throw new Error("Enter the device code shown in your terminal.");
+  return client.previewRunnerDevice(workspaceId, userCode);
 }
 
 export async function approveDevice(
@@ -18,25 +39,34 @@ export async function approveDevice(
   code: string,
   name: string,
 ) {
-  const normalized = code.toUpperCase().replace(/[\s-]/g, "");
-  if (!/^[A-HJ-NP-Z2-9]{8}$/.test(normalized)) {
-    throw new Error("Enter the device code shown in your terminal.");
-  }
-  const userCode = `${normalized.slice(0, 4)}-${normalized.slice(4)}`;
+  const userCode = normalizeDeviceCode(code);
+  if (!userCode) throw new Error("Enter the device code shown in your terminal.");
   return client.approveRunnerDevice(workspaceId, {
     userCode,
     ...(name.trim() && { name: name.trim() }),
   });
 }
 
+function platform(device: RunnerDevicePreview) {
+  return [device.os, device.arch].filter(Boolean).join(" ");
+}
+
+export function deviceLabel(device: RunnerDevicePreview) {
+  return device.name || platform(device) || "Unnamed device";
+}
+
+/** The platform, shown next to the name: a named device still reports os or arch alone. */
+export function platformSuffix(device: RunnerDevicePreview) {
+  const parts = platform(device);
+  return device.name && parts ? ` · ${parts}` : "";
+}
+
 export default function RunnerApproveScreen({
   client,
-  initialCode,
   workspaces,
   activeWorkspaceId,
 }: {
   client: HostedClient;
-  initialCode: string;
   workspaces: WorkspaceSummary[];
   activeWorkspaceId?: string;
 }) {
@@ -44,10 +74,18 @@ export default function RunnerApproveScreen({
   const [workspaceId, setWorkspaceId] = useState(
     eligible.find(({ id }) => id === activeWorkspaceId)?.id ?? eligible[0]?.id ?? "",
   );
-  const [code, setCode] = useState(initialCode);
+  const [code, setCode] = useState("");
+  const [device, setDevice] = useState<RunnerDevicePreview>();
+  const [confirmed, setConfirmed] = useState(false);
   const [name, setName] = useState("");
   const [approvedWorkspace, setApprovedWorkspace] = useState<string>();
   const action = useHostedAction();
+
+  const lookup = () =>
+    action.run(async () => {
+      setConfirmed(false);
+      setDevice(await previewDevice(client, workspaceId, code));
+    });
 
   return (
     <main className="sf-page sf-hosted-entry">
@@ -69,6 +107,8 @@ export default function RunnerApproveScreen({
               onSubmit={(event) => {
                 event.preventDefault();
                 if (action.busy || !workspaceId || !code.trim()) return;
+                if (!device) return void lookup();
+                if (!confirmed) return;
                 void action.run(async () => {
                   const result = await approveDevice(client, workspaceId, code, name);
                   setApprovedWorkspace(result.workspaceName);
@@ -76,13 +116,17 @@ export default function RunnerApproveScreen({
               }}
             >
               <p className="sf-muted">
-                Confirm that the code matches the one shown in your terminal.
+                Type the code printed in your terminal. Never approve a code you did not ask for.
               </p>
               <TextField
                 label="Device code"
                 placeholder="XXXX-XXXX"
                 value={code}
-                onChange={(event) => setCode(event.target.value)}
+                onChange={(event) => {
+                  setCode(event.target.value);
+                  setDevice(undefined);
+                  setConfirmed(false);
+                }}
                 autoCapitalize="characters"
                 autoComplete="off"
                 spellCheck={false}
@@ -101,6 +145,25 @@ export default function RunnerApproveScreen({
                 }))}
                 disabled={action.busy}
               />
+              {device && (
+                <div className="sf-muted" role="status">
+                  <p>
+                    Requested by <strong>{deviceLabel(device)}</strong>
+                    {platformSuffix(device)}
+                  </p>
+                  <p>Requested at {device.createdAt}</p>
+                  <p>The code stops working at {device.expiresAt}.</p>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={confirmed}
+                      onChange={(event) => setConfirmed(event.target.checked)}
+                      disabled={action.busy}
+                    />{" "}
+                    I started this login on that machine.
+                  </label>
+                </div>
+              )}
               <TextField
                 label="Runner name"
                 optional
@@ -114,8 +177,16 @@ export default function RunnerApproveScreen({
                   {action.error}
                 </p>
               )}
-              <Button type="submit" disabled={action.busy || !workspaceId || !code.trim()}>
-                Approve runner
+              <Button
+                type="submit"
+                disabled={
+                  action.busy ||
+                  !workspaceId ||
+                  !code.trim() ||
+                  (device !== undefined && !confirmed)
+                }
+              >
+                {device ? "Approve runner" : "Check device"}
               </Button>
             </form>
           )}

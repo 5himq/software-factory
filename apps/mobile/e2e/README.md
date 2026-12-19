@@ -1,6 +1,16 @@
 # Mobile smoke tests
 
-Run on a disposable iOS Simulator or Android Emulator with Maestro CLI, the platform SDK and Bun 1.4.5+. Use a staging **debug** build for HTTP loopback. The Expo build config takes a bare HTTPS origin. Maestro enters the local HTTP origin at sign-in.
+Run on a disposable iOS Simulator or Android Emulator with Maestro CLI, the platform SDK, and Bun 1.4.5+. Use a staging **debug** build for HTTP loopback. The Expo build config takes a bare HTTPS origin; Maestro enters the local HTTP origin at sign-in.
+
+## Flow index
+
+| Flow | Requires signed-in session | What it verifies |
+| --- | --- | --- |
+| [`login-inbox-approve.yaml`](login-inbox-approve.yaml) | Starts signed out | Sign in to local staging origin, open seeded low-risk approval, inspect diff, and approve end to end. |
+| [`high-risk-web-handoff.yaml`](high-risk-web-handoff.yaml) | Signed in | Open seeded high-risk approval, confirm native **Approve** is absent, and verify **Review & Approve in Web App** handoff is enabled. |
+| [`tabs-and-new-task.yaml`](tabs-and-new-task.yaml) | Signed in | Navigate all 5 v2 tabs (`Inbox`, `Sessions`, `Runs`, `Insights`, `Control`), open **+ New Task** sheet and check composer validation/cost visibility, view spend summary in **Insights**, and switch **Dark** / **Light** / **System** appearance. |
+| [`sessions-terminal-pairing.yaml`](sessions-terminal-pairing.yaml) | Signed in | Open **Sessions**, inspect **Pair Desktop** sheet (manual code guard, **Local network only** toggle, **Close**), open a seeded or paired session, toggle **Chat ↔ Terminal**, and verify terminal font controls plus desktop accessory bar (`Esc`, `Tab`, `Ctrl`, `^C`) or hosted sandbox **Take control** panel. |
+| [`account-deletion-and-widgets.yaml`](account-deletion-and-widgets.yaml) | Signed in | Open **Control**, toggle **Widget Privacy** (`Standard` ↔ `Redacted Lock Screen`), open **Danger Zone → Delete Account…**, verify **Permanently Delete Account** stays disabled on empty/mismatched email, and confirm **Cancel** exits without deleting the account. |
 
 ## Start hosted and seed two approvals
 
@@ -73,7 +83,7 @@ APP_ENV=staging APP_SERVER_ORIGIN=https://factory.example.invalid bun run androi
 
 ## Run Maestro
 
-Use zsh from the repository root. Finish the first-launch developer prompts. Start the low-risk flow on the sign-in screen (Settings → Sign out if a previous session exists). Enter the disposable reviewer's credentials. Run the second flow with that session still signed in. The high-risk screen omits native Approve and offers **Review & Approve in Web App**.
+Use zsh from the repository root. Finish the first-launch developer prompts. Start the low-risk flow on the sign-in screen (**Control → Sign out** if a previous session exists). Enter the disposable reviewer's credentials. Run the remaining four flows with that session still signed in.
 
 ```sh
 export APP_SERVER_ORIGIN=http://127.0.0.1:7347
@@ -85,7 +95,10 @@ maestro --device "$DEVICE_ID" test -e APP_SERVER_ORIGIN="$APP_SERVER_ORIGIN" \
   -e TEST_EMAIL="$TEST_EMAIL" -e TEST_PASSWORD="$TEST_PASSWORD" \
   apps/mobile/e2e/login-inbox-approve.yaml
 maestro --device "$DEVICE_ID" test apps/mobile/e2e/high-risk-web-handoff.yaml
+maestro --device "$DEVICE_ID" test apps/mobile/e2e/tabs-and-new-task.yaml
+maestro --device "$DEVICE_ID" test apps/mobile/e2e/sessions-terminal-pairing.yaml
+maestro --device "$DEVICE_ID" test apps/mobile/e2e/account-deletion-and-widgets.yaml
 unset TEST_PASSWORD
 ```
 
-For signed builds, real push delivery and verified HTTPS links, use the [physical-device checklist](../../../docs/mobile/qa-checklist.md).
+For signed builds, real push delivery, iOS WidgetKit/Live Activities, Apple HIG checks, and verified HTTPS links, use the [physical-device checklist](../../../docs/mobile/qa-checklist.md).
