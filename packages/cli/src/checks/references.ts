@@ -77,8 +77,14 @@ export function isReferenceSite(kind: Kind, path: ReadonlyArray<string | number>
   return SITES.some((site) => site.kind === kind && matchPath(site.pattern, path));
 }
 
-/** Targets that live in other files. A single file given on its own can't resolve them. */
+/**
+ * Targets that can live in other files. A single file given on its own can't resolve them: a gate
+ * or an approval policy a workflow doesn't define inline may be in .factory/gates/ or
+ * .factory/approvals/, as `factory init` writes its gates.
+ */
 const CROSS_FILE: ReadonlySet<Target> = new Set([
+  "gate",
+  "approval",
   "profile",
   "runner",
   "router",
