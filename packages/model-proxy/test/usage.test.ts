@@ -43,6 +43,19 @@ describe("extractUsage", () => {
         response: { usage: { input_tokens: 5, output_tokens: 6 } },
       }),
     ).toEqual({ inputTokens: 5, outputTokens: 6, cacheTokens: 0 });
+    // Responses shape: cached input is inside input_tokens, so it moves to cache.
+    expect(
+      extractUsage("openai", {
+        type: "response.completed",
+        response: {
+          usage: {
+            input_tokens: 105,
+            input_tokens_details: { cached_tokens: 100 },
+            output_tokens: 6,
+          },
+        },
+      }),
+    ).toEqual({ inputTokens: 5, outputTokens: 6, cacheTokens: 100, cacheReadTokens: 100 });
     expect(
       extractUsage("anthropic", { message: { usage: { input_tokens: 9, output_tokens: 1 } } }),
     ).toEqual({
