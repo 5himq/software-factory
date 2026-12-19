@@ -7,7 +7,8 @@
  * - `work`: the WorkItem, typed from work-item.schema.json (`work.params` is a dynamic map);
  * - `change`: `{ paths, lines_changed, files_changed }` of the run's current change, or empty;
  * - `risk`: `{ tier }`; `run`: `{ id, status, reason, in_change_window }`;
- * - `params`: the workflow's params merged with the run's, typed from their values;
+ * - `params`: the workflow's params merged with the run's, typed as the defaults are written
+ *   (`3` an `int`, `3.0` a `double`; `RunConfig.paramShape`), else from their values;
  * - each artifact declared with a `schema`, by name, once a stage has produced it and its JSON
  *   content is at hand.
  *
@@ -53,6 +54,11 @@ export type CelScope = {
 export type ScopeInput = {
   workItem: WorkItem;
   params?: Record<string, unknown>;
+  /**
+   * The CEL type the workflow's YAML gives its params (`RunConfig.paramShape`). A whole number
+   * where it declares an `int` is an `int`; every other value is typed from itself.
+   */
+  paramShape?: CelShape;
   risk?: RiskTier;
   run?: { id: string; status: string; reason?: string };
   change?: ChangeStats | typeof UNKNOWN_CHANGE;
@@ -73,6 +79,65 @@ function workShape(): CelShape {
 /** Names the factory binds itself; an artifact with one of these names isn't readable. */
 const RESERVED = new Set(["work", "change", "risk", "run", "params", "runner", "event"]);
 
+/**
+ * The shape a list declares for its items (`[item]`): undefined for any other shape, so a list
+ * value overriding a record default isn't typed by the record's fields.
+ */
+function itemOf(shape: CelShape | undefined): CelShape | undefined {
+  return Array.isArray(shape) && shape.length === 1 ? shape[0] : undefined;
+}
+
+/**
+ * The shape a record declares for one field (`{ field: shape }`): undefined for any other shape,
+ * so an object value overriding a list default isn't typed by the list's item.
+ */
+function fieldOf(shape: CelShape | undefined, key: string): CelShape | undefined {
+  if (shape === undefined || typeof shape === "string" || Array.isArray(shape)) return undefined;
+  return Object.hasOwn(shape, key) ? (shape as Record<string, CelShape>)[key] : undefined;
+}
+
+/**
+ * `value` with each whole number that `declared` types `int` as a `bigint`, so `fromValue` types
+ * it `int` too. The bindings keep the plain numbers: CEL binds a whole number to an `int`.
+ */
+function asDeclared(value: unknown, declared: CelShape | undefined): unknown {
+  if (declared === undefined) return value;
+  if (declared === "int")
+    return typeof value === "number" && Number.isSafeInteger(value) ? BigInt(value) : value;
+  if (Array.isArray(value)) return value.map((item) => asDeclared(item, itemOf(declared)));
+  if (value !== null && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, asDeclared(v, fieldOf(declared, k))]),
+    );
+  return value;
+}
+
+/**
+ * Where `value` holds a number that isn't a whole one (or is beyond ±2^53) at a place `declared`
+ * types `int`: its path (`retries`, `limits.max`, `steps[2]`). Undefined when there is none.
+ */
+export function inexactInteger(
+  value: unknown,
+  declared: CelShape | undefined,
+  path = "",
+): string | undefined {
+  if (declared === undefined) return undefined;
+  if (declared === "int")
+    return typeof value === "number" && !Number.isSafeInteger(value) ? path : undefined;
+  if (Array.isArray(value)) {
+    for (const [i, item] of value.entries()) {
+      const found = inexactInteger(item, itemOf(declared), `${path}[${i}]`);
+      if (found !== undefined) return found;
+    }
+  } else if (value !== null && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      const found = inexactInteger(v, fieldOf(declared, k), path === "" ? k : `${path}.${k}`);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
 export function scopeOf(input: ScopeInput): CelScope {
   const unknown = input.change === UNKNOWN_CHANGE;
   const change: ChangeStats =
@@ -83,7 +148,7 @@ export function scopeOf(input: ScopeInput): CelScope {
     change: builtinVariables.change,
     risk: builtinVariables.risk,
     run: builtinVariables.run,
-    params: fromValue(params),
+    params: fromValue(asDeclared(params, input.paramShape)),
   };
   const bindings: Record<string, unknown> = {
     work: input.workItem,

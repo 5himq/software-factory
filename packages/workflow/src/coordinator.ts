@@ -44,6 +44,7 @@ import {
 import type { Json } from "@agentrail/core";
 import { type AuditAdmission, type AuditLineages, admissionSample } from "./audit-sampling.ts";
 import { sha256Hex } from "./canonical.ts";
+import { inexactInteger } from "./cel.ts";
 import type { CompiledFactory, CompiledWorkflow, CompileError } from "./compile.ts";
 import type {
   Coordinator,
@@ -240,6 +241,13 @@ export function createCoordinator(options: CoordinatorOptions): WorkflowCoordina
         return fail(
           "invalid_params",
           `parameter ${key} must be ${jsonType(declared[key])}, not ${jsonType(value)}`,
+        );
+      // CEL types a param whose default is written as an integer `int`: a fraction can't bind.
+      const inexact = inexactInteger({ [key]: value }, config.paramShape);
+      if (inexact !== undefined)
+        return fail(
+          "invalid_params",
+          `parameter ${inexact} must be a whole number, as its default is written`,
         );
     }
     return { ok: true, value: given ?? {} };
