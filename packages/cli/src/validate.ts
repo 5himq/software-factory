@@ -224,7 +224,7 @@ export function factoryDocuments(ws: Workspace): FactoryDocument[] {
   return ws.entries
     .filter((e) => e.parsed && e.kind !== undefined && e.kind === e.dirKind && isRec(e.data))
     .filter((e) => KINDS.some((k) => k === e.kind))
-    .map((e) => ({ file: e.file, data: e.data }));
+    .map((e) => ({ file: e.file, data: e.data, typed: e.typed }));
 }
 
 /**

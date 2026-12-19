@@ -36,5 +36,7 @@ services:
       upstream-tracker: { condition: service_healthy }
       upstream-wiki: { condition: service_healthy }
     ports:
-      - "127.0.0.1:59002:59002"
+      # Any free loopback port, so a busy 59002 on the runner can't fail the start.
+      # run.sh reads it back with `docker compose port` into SF_NEGATIVE_GATEWAY_PORT.
+      - "127.0.0.1::59002"
     restart: "no"

@@ -136,6 +136,9 @@ async function runSuite() {
       if (bound?.[1] === undefined) throw new Error(`${service} was not bound to loopback`);
       ports[`SF_P2_GATEWAY_PORT_${key}`] = bound[1];
     }
+    // The spike's HOST.misconfigured reads SF_NEGATIVE_GATEWAY_PORT, not the rewrite above.
+    // Port 0 keeps the default phase's "nothing answers" probe off any real listener.
+    ports.SF_NEGATIVE_GATEWAY_PORT = ports.SF_P2_GATEWAY_PORT_misconfigured ?? "0";
     const path = negative ? "/no-rules/mcp" : "/mcp";
     const port = negative
       ? ports.SF_P2_GATEWAY_PORT_misconfigured

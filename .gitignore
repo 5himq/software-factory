@@ -14,6 +14,9 @@ coverage/
 # Private working material, kept out of the repo because it will be open-sourced
 research_notes/
 reports/
+# scripts/ci/vuln-scan.sh output when run locally
+vuln-report.md
+vuln-report.md.found
 
 # The harness-isolation canary plants Claude Code config on purpose; many developers
 # ignore these files globally, so re-include them here.

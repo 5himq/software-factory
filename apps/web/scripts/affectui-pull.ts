@@ -9,6 +9,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 type Manifest = { registry: string; outDir: string; free: string[] };
 type RegistryFile = { path: string; type?: string; target?: string; content: string };
@@ -25,7 +26,7 @@ type LockEntry = {
   registryDependencies: string[];
 };
 
-const root = join(dirname(new URL(import.meta.url).pathname), "..");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(await readFile(join(root, "affectui.json"), "utf8")) as Manifest;
 const requested = process.argv.slice(2);
 

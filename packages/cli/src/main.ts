@@ -5,10 +5,12 @@ import { applyCommand } from "./apply.ts";
 import { parseArgs, USAGE } from "./args.ts";
 import { baselineCommand } from "./baseline.ts";
 import { CHANGE_GROUP_USAGE } from "./change-group.ts";
+import { DAEMON_USAGE } from "./daemon-args.ts";
 import { defaultSeams } from "./defaults.ts";
 import { type DoctorProbes, doctor, formatDoctor } from "./doctor.ts";
 import { findingsCommand } from "./findings.ts";
 import { formatHuman, formatJson } from "./format.ts";
+import { importSymphony } from "./import-symphony.ts";
 import { init, initAsync } from "./init.ts";
 import type { StoreRuntime } from "./ledger.ts";
 import { loginCommand } from "./login.ts";
@@ -51,6 +53,8 @@ export function run(argv: readonly string[], io: Io): Outcome {
   switch (parsed.command) {
     case "help":
       return { code: 0, stdout: USAGE, stderr: "" };
+    case "daemon-help":
+      return { code: 0, stdout: DAEMON_USAGE, stderr: "" };
     case "relay-help":
       return { code: 0, stdout: RELAY_USAGE, stderr: "" };
     case "change-group-help":
@@ -74,6 +78,7 @@ export function run(argv: readonly string[], io: Io): Outcome {
         stderr: "factory: github-app runs only from the factory binary\n",
       };
     case "up":
+    case "daemon":
     case "change-group":
     case "run":
     case "relay":
@@ -106,6 +111,7 @@ export function run(argv: readonly string[], io: Io): Outcome {
       const code = parsed.command === "init" ? init(parsed.args, rt) : schemas(parsed.args, rt);
       return { code, stdout, stderr };
     }
+    case "import-symphony":
     case "baseline":
     case "pack":
     case "apply":
@@ -267,6 +273,8 @@ export async function runAsync(argv: readonly string[], io: AsyncIo): Promise<Ou
     }
     case "init":
       return { code: await initAsync(parsed.args, rt), stdout, stderr };
+    case "import-symphony":
+      return { code: await importSymphony(parsed.args, rt), stdout, stderr };
     case "baseline":
       return { code: await baselineCommand(parsed.args, rt), stdout, stderr };
     case "simulate":

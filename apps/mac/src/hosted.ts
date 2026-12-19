@@ -24,6 +24,8 @@ import type { Transport } from "./auth.ts";
 const LOGIN_ROUTE: (typeof HOSTED_MOBILE_ROUTES)["login"] = "/api/hosted/mobile/auth/login";
 const REFRESH_ROUTE: (typeof HOSTED_MOBILE_ROUTES)["refresh"] = "/api/hosted/mobile/auth/refresh";
 const LOGOUT_ROUTE: (typeof HOSTED_MOBILE_ROUTES)["logout"] = "/api/hosted/mobile/auth/logout";
+const WEB_LOGIN_ROUTE = "/api/hosted/auth/login";
+const WEB_LOGOUT_ROUTE = "/api/hosted/auth/logout";
 const WORKSPACE_HEADER: typeof MOBILE_WORKSPACE_HEADER = "x-factory-workspace";
 const SESSION_ROUTE = "/api/hosted/session";
 const WORKSPACES_ROUTE = "/api/hosted/workspaces";
@@ -77,7 +79,7 @@ export function normalizeHostedOrigin(raw: string): string {
     url.hash ||
     url.pathname !== "/"
   ) {
-    throw new Error("Hosted URL must be a plain origin such as https://app.agentrail.co");
+    throw new Error("Hosted URL must be a plain origin such as https://factory.agentrail.co");
   }
   if (url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
     throw new Error("Hosted HTTP is only allowed on localhost; use HTTPS for remote servers.");
@@ -312,6 +314,84 @@ export async function hostedLogout(
   }
 }
 
+/**
+ * Establishes the hosted browser cookie session (`POST /api/hosted/auth/login`) using the caller's
+ * cookie-aware `fetchFn` (e.g., Electron's `session.defaultSession.fetch`).
+ */
+export async function hostedWebLogin(
+  options: { origin: string; email: string; password: string },
+  fetchFn: FetchFn = fetch,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let origin: string;
+  try {
+    origin = normalizeHostedOrigin(options.origin);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Invalid hosted URL" };
+  }
+  try {
+    const res = await fetchFn(new URL(WEB_LOGIN_ROUTE, origin).href, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        origin,
+      },
+      body: JSON.stringify({ email: options.email.trim(), password: options.password }),
+      signal: AbortSignal.timeout(15_000),
+      redirect: "error",
+    });
+    if (!res.ok) {
+      let message = `Browser sign-in failed (HTTP ${res.status})`;
+      try {
+        const errBody = (await res.json()) as { error?: unknown; message?: unknown };
+        const text = typeof errBody.error === "string" ? errBody.error : errBody.message;
+        if (typeof text === "string" && text.length <= 160) message = text;
+      } catch {
+        // Ignore parse failure on error body.
+      }
+      return { ok: false, error: message };
+    }
+    await res.body?.cancel();
+    return { ok: true };
+  } catch {
+    return { ok: false, error: `Could not reach ${origin}` };
+  }
+}
+
+/**
+ * Revokes the hosted browser cookie session (`POST /api/hosted/auth/logout`).
+ * Sends an explicit JSON `{}` body because `apps/hosted` parses every POST body as JSON.
+ */
+export async function hostedWebLogout(
+  rawOrigin: string,
+  fetchFn: FetchFn = fetch,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let origin: string;
+  try {
+    origin = normalizeHostedOrigin(rawOrigin);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Invalid hosted URL" };
+  }
+  try {
+    const res = await fetchFn(new URL(WEB_LOGOUT_ROUTE, origin).href, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        origin,
+      },
+      body: "{}",
+      signal: AbortSignal.timeout(10_000),
+      redirect: "error",
+    });
+    await res.body?.cancel();
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: `Could not reach ${origin}` };
+  }
+}
+
 /** Refreshes the user's hosted workspace memberships using the active transport. */
 export async function hostedWorkspaces(
   origin: string,
@@ -336,10 +416,10 @@ export async function hostedWorkspaces(
   }
 }
 
-/** Reads a persisted hosted session if valid and matching `expectedOrigin` (when given). */
-export function readHostedSession(path: string, expectedOrigin?: string): HostedSession | null {
+/** Checks a persisted hosted session, and that it is for `expectedOrigin` (when given). */
+export function parseHostedSession(value: unknown, expectedOrigin?: string): HostedSession | null {
   try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const raw = value as Record<string, unknown>;
     if (
       typeof raw.origin !== "string" ||
       typeof raw.deviceId !== "string" ||
@@ -370,6 +450,15 @@ export function readHostedSession(path: string, expectedOrigin?: string): Hosted
       ...(workspaceId ? { workspaceId } : {}),
       workspaces: raw.workspaces,
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a hosted session from the plaintext file that `keychain-session.ts` replaces. */
+export function readHostedSession(path: string, expectedOrigin?: string): HostedSession | null {
+  try {
+    return parseHostedSession(JSON.parse(readFileSync(path, "utf8")), expectedOrigin);
   } catch {
     return null;
   }
@@ -409,21 +498,37 @@ export function hostedTransport(options: HostedTransportOptions): Transport {
   const fetchFn = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   let refreshing: Promise<HostedSession | null> | undefined;
+  let refreshingKey: string | undefined;
+
+  const sessionKey = (s: HostedSession) => `${new URL(s.origin).origin}::${s.deviceSessionId}`;
+
+  const sameSession = (a: HostedSession | null | undefined, b: HostedSession) =>
+    a != null && sessionKey(a) === sessionKey(b);
 
   async function refreshOnce(stale: HostedSession): Promise<HostedSession | null> {
     const current = options.getSession();
+    // Never reuse or replace a session belonging to a different server or device session.
+    if (!sameSession(current, stale)) return null;
     if (current && current.accessToken !== stale.accessToken) return current;
-    if (!refreshing) {
-      refreshing = (async () => {
+    const key = sessionKey(stale);
+    if (!refreshing || refreshingKey !== key) {
+      const pending = (async () => {
         const updated = await hostedRefresh(stale, fetchFn);
+        if (!sameSession(options.getSession(), stale)) return null;
         if (updated) options.onSessionChange(updated);
         else options.onSessionExpired?.();
         return updated;
       })().finally(() => {
-        refreshing = undefined;
+        if (refreshing === pending) {
+          refreshing = undefined;
+          refreshingKey = undefined;
+        }
       });
+      refreshing = pending;
+      refreshingKey = key;
     }
-    return refreshing;
+    const result = await refreshing;
+    return result && sameSession(result, stale) ? result : null;
   }
 
   function buildHeaders(base: RequestInit["headers"], session: HostedSession): Headers {
@@ -443,9 +548,16 @@ export function hostedTransport(options: HostedTransportOptions): Transport {
         headers: { "content-type": "application/json" },
       });
     }
+    const targetOrigin = new URL(url).origin;
+    if (new URL(session.origin).origin !== targetOrigin) {
+      return new Response(JSON.stringify({ error: "Session origin mismatch" }), {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      });
+    }
     if (Date.parse(session.expiresAt) <= now() + REFRESH_SKEW_MS) {
       session = await refreshOnce(session);
-      if (!session) {
+      if (!session || new URL(session.origin).origin !== targetOrigin) {
         return new Response(JSON.stringify({ error: "Session expired" }), {
           status: 401,
           headers: { "content-type": "application/json" },
@@ -459,7 +571,11 @@ export function hostedTransport(options: HostedTransportOptions): Transport {
     if (res.status === 401) {
       await res.body?.cancel();
       const updated = await refreshOnce(session);
-      if (!updated) {
+      if (
+        !updated ||
+        !sameSession(updated, session) ||
+        new URL(updated.origin).origin !== targetOrigin
+      ) {
         return new Response(JSON.stringify({ error: "Session expired" }), {
           status: 401,
           headers: { "content-type": "application/json" },

@@ -118,3 +118,12 @@ it("allows an existing fixture import only from its listed test file", () => {
   expect(result.stderr).toContain("packages/agent-stage/test/other.test.ts:1");
   expect(result.stderr).toContain("packages/agent-stage/src/executor.test.ts:1");
 });
+
+it("exits 0 when only an allowlisted fixture import is present", () => {
+  write("packages/agent-stage/package.json", '{"name":"@agentrail/agent-stage"}');
+  write("packages/workflow/package.json", '{"name":"@agentrail/workflow"}');
+  write("packages/agent-stage/test/executor.test.ts", 'import "../../workflow/test/fixture.ts";');
+  const result = check();
+  expect(result.stderr).toBe("");
+  expect(result.status).toBe(0);
+});

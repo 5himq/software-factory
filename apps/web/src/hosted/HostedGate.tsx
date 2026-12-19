@@ -6,14 +6,17 @@ import { type Connected, connectHostedWorkspace, type HttpClient } from "@/data/
 import { FactoryProvider, NodeProvider } from "@/data/react";
 import type { SelectEnv } from "@/data/select";
 import { router } from "../router.tsx";
+import { desktopBridge } from "../workspace/desktop.ts";
 import { createHostedClient, type HostedSessionResponse, missingSetupSteps } from "./client.ts";
 import { HostedContext, type ResourceCount, useHostedAction } from "./context.tsx";
 import { parseWebRunHandoff, resolveWebRunHandoff } from "./handoff.ts";
-import RunnerApproveScreen, { runnerApprovalCode } from "./RunnerApproveScreen.tsx";
+import { landingVisible } from "./landing.ts";
+import RunnerApproveScreen, { isRunnerApprovalPath } from "./RunnerApproveScreen.tsx";
 import "./hosted.css";
 
 const HostedAuthScreen = lazy(() => import("./HostedAuthScreen.tsx"));
 const CreateWorkspaceScreen = lazy(() => import("./CreateWorkspaceScreen.tsx"));
+const HostedLanding = lazy(() => import("./HostedLanding.tsx"));
 
 type FactoryEnv = Pick<SelectEnv, "fetch" | "EventSource">;
 
@@ -24,10 +27,11 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
   const [client] = useState(() => createHostedClient(env.fetch));
   const [workspace, setWorkspace] = useState(initial.activeWorkspace);
   const [creating, setCreating] = useState(false);
-  const [handoff] = useState(() => parseWebRunHandoff(window.location.pathname));
-  const [approvalCode] = useState(() =>
-    runnerApprovalCode(window.location.pathname, window.location.search),
+  // The landing's own sign-in action opens the auth screen in place instead of navigating.
+  const [showSignIn, setShowSignIn] = useState(
+    () => !landingVisible(window.location.pathname, window.location.search),
   );
+  const [handoff] = useState(() => parseWebRunHandoff(window.location.pathname));
   const [handoffError, setHandoffError] = useState<string | null>(null);
   const updateCount = useCallback((kind: ResourceCount, count: number) => {
     setWorkspace((current) =>
@@ -40,6 +44,11 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
   };
   const signOut = async () => {
     await client.logout();
+    const desktop = desktopBridge();
+    if (desktop) {
+      await desktop.hosted.signOut();
+      return;
+    }
     openApp("/");
   };
 
@@ -67,26 +76,33 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
   }, [client, handoff, initial.user, initial.workspaces, workspace?.id]);
 
   if (!initial.user) {
+    // The approval route always needs a session first, even when the landing heuristic changes.
+    if (showSignIn || isRunnerApprovalPath(window.location.pathname)) {
+      return (
+        <Suspense fallback={<HostedLoading />}>
+          <HostedAuthScreen
+            client={client}
+            providers={initial.ssoProviders.filter(
+              ({ startUrl }) => typeof startUrl === "string" && startUrl.length > 0,
+            )}
+            onSignedIn={() => {
+              // Keep the current URL across sign-in, including a runner approval query.
+              window.location.reload();
+            }}
+          />
+        </Suspense>
+      );
+    }
     return (
       <Suspense fallback={<HostedLoading />}>
-        <HostedAuthScreen
-          client={client}
-          providers={initial.ssoProviders.filter(
-            ({ startUrl }) => typeof startUrl === "string" && startUrl.length > 0,
-          )}
-          onSignedIn={() => {
-            // Keep the current URL across sign-in, including a runner approval query.
-            window.location.reload();
-          }}
-        />
+        <HostedLanding onSignIn={() => setShowSignIn(true)} />
       </Suspense>
     );
   }
-  if (approvalCode !== undefined) {
+  if (isRunnerApprovalPath(window.location.pathname)) {
     return (
       <RunnerApproveScreen
         client={client}
-        initialCode={approvalCode}
         workspaces={initial.workspaces}
         activeWorkspaceId={workspace?.id}
       />

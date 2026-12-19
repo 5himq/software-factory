@@ -1,6 +1,10 @@
 // The Mac app's logic, kept free of the shell's APIs so it runs and is tested on Bun and Node.
-// The Electrobun main process (../shell/src/bun/index.ts) wires it to the window, the menu bar
-// and notifications.
+// The Electron main process (../electron/main.ts) and, until it is removed, the Electrobun one
+// (../shell/src/bun/index.ts) wire it to windows, the menu bar and notifications.
+
+export * from "./bridge.ts";
+export * from "./daemon-client.ts";
+export * from "./daemon-supervisor.ts";
 export {
   type DeepLink,
   dispatchDeepLink,
@@ -20,6 +24,8 @@ export {
   hostedLogout,
   hostedRefresh,
   hostedTransport,
+  hostedWebLogin,
+  hostedWebLogout,
   hostedWindowPath,
   hostedWorkspaces,
   normalizeHostedOrigin,
@@ -35,6 +41,7 @@ export {
   type WatchState,
   watchInbox,
 } from "./inbox.ts";
+export * from "./keychain-session.ts";
 export { type LogFile, logFile } from "./log-file.ts";
 export {
   type LoginItemApi,
@@ -43,15 +50,10 @@ export {
   loginItemStatus,
   reconcileLoginItem,
 } from "./login-item.ts";
-export {
-  type NotificationRouter,
-  type NotificationRouterOptions,
-  notificationRouter,
-  type SavedTarget,
-  safePath,
-} from "./notifications.ts";
+export * from "./notifications.ts";
 export { engineLine, menuTitle, type Notice, noticeFor, notificationFor } from "./present.ts";
 export { runnerEnrollment } from "./runner-enrollment.ts";
+export * from "./shortcuts.ts";
 export { type SseMessage, sseParser } from "./sse.ts";
 export {
   type ChildLike,
@@ -66,3 +68,6 @@ export {
   type SupervisorOptions,
   superviseEngine,
 } from "./supervisor.ts";
+export * from "./tray-popover.ts";
+export * from "./updater.ts";
+export * from "./window-manager.ts";

@@ -1,4 +1,9 @@
-import type { ActionRefusal, RunActionRequest, WorkItemCreateRequest } from "@agentrail/contracts";
+import {
+  type ActionRefusal,
+  parseDiffLineComments,
+  type RunActionRequest,
+  type WorkItemCreateRequest,
+} from "@agentrail/contracts";
 
 const IDENTIFIER = /^[a-z][a-z0-9_]{0,62}$/;
 const NAME = /^[a-z0-9](?:[a-z0-9._-]{0,61}[a-z0-9])?$/;
@@ -49,6 +54,8 @@ const commentFields: Fields = {
   quote: optional((v) => typeof v === "string" && v.length >= 1 && v.length <= 500),
   path: optional((v) => typeof v === "string" && v.length >= 1 && v.length <= 512),
 };
+/** Comments on lines of a diff: at most 100, each on a path inside the repository. */
+const diffComments = optional((value) => parseDiffLineComments(value) !== undefined);
 const gateBinding = { gate: matches(IDENTIFIER), artifactHash: matches(SHA256), reason: text };
 const actionFields: Record<RunActionRequest["kind"], Fields> = {
   rerun_gate: { gate: optional(matches(IDENTIFIER)) },
@@ -62,12 +69,14 @@ const actionFields: Record<RunActionRequest["kind"], Fields> = {
         Array.isArray(value) &&
         value.every((item) => isRecord(item) && !validateFields(item, commentFields)),
     ),
+    diffComments,
   },
   answer: { questionId: matches(ID), text },
   // With `live` (ADR-0020): guidance for the attempt running now, into its session.
   guide: {
     message: text,
     live: optional((value) => value === "interrupt" || value === "next_turn"),
+    diffComments,
   },
   // With `effect`: re-request that effect under its own key, after its outcome was unknown (H4).
   // With `overBudget` (ADR-0019): admit a run refused at admission past that window, with a

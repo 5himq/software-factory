@@ -5,7 +5,7 @@
  */
 import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -151,6 +151,76 @@ describe("factory gate run", () => {
       const none = await gateRunJson(bare);
       expect(none.code).toBe(GATE_EXIT.usage);
       expect(none.io.errors()).toContain("has no .factory/ directory");
+    } finally {
+      local.dispose();
+    }
+  }, 30_000);
+
+  it("runs gates in a remote-less repo whose folder name has spaces, and explains one it can't fetch", async () => {
+    const local = tempRepo(
+      { "package.json": '{"name":"demo","scripts":{"test":"exit 0"}}' },
+      "my repo ",
+    );
+    try {
+      local.init();
+      expect(run(["init", "--verify-only", "--no-editor"], { cwd: local.dir }).code).toBe(0);
+      const base = local.commit();
+      // Run from the folder renamed with `suffix`, then put it back for dispose().
+      const gate = async (suffix: string) => {
+        const dir = local.dir + suffix;
+        renameSync(local.dir, dir);
+        try {
+          const io = runtime("", { cwd: dir, env: {} });
+          const parsed = parseGateArgs(["run", "--base", base, "--isolation", "local", "--json"]);
+          if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
+          await gateRun(parsed.args, io.rt);
+          return io;
+        } finally {
+          renameSync(dir, local.dir);
+        }
+      };
+      expect(JSON.parse((await gate("")).text()).repo).toMatch(/^local\/my-repo-\w+$/);
+      expect(JSON.parse((await gate(" ")).text()).repo).toMatch(/^local\/my-repo-\w+-$/);
+      // `::` reads as a Git remote helper, so the fetch is refused: with its reason, not [object Object].
+      expect((await gate("::x")).errors()).toContain(
+        "only local paths and HTTPS clone URLs are fetched",
+      );
+    } finally {
+      local.dispose();
+    }
+  }, 30_000);
+
+  it("runs a gate on a container-only secondary runner with --isolation local, as baseline does", async () => {
+    const local = tempRepo({ "package.json": '{"name":"demo","scripts":{"test":"exit 0"}}' });
+    try {
+      local.init();
+      expect(run(["init", "--verify-only", "--no-editor"], { cwd: local.dir }).code).toBe(0);
+      const workflow = ".factory/workflows/verify.pull-request.yaml";
+      local.write({
+        ".factory/runners/lint.yaml": `apiVersion: factory/v1beta1
+kind: Runner
+metadata: { name: lint }
+spec: { isolation: [container] }
+`,
+        ".factory/gates/lint.yaml": `apiVersion: factory/v1beta1
+kind: Gate
+metadata: { name: lint }
+spec: { kind: command, runner: lint, run: "exit 0", timeout: 1m, enforcement: hard_mandatory }
+`,
+        [workflow]: readFileSync(join(local.dir, workflow), "utf8").replace(
+          "        - tests",
+          "        - tests\n        - lint",
+        ),
+      });
+      const base = local.commit();
+      local.write({ "README.md": "change" });
+      local.commit();
+      const io = runtime("", { cwd: local.dir, env: {} });
+      const parsed = parseGateArgs(["run", "--base", base, "--isolation", "local", "--json"]);
+      if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
+      await gateRun(parsed.args, io.rt);
+      const gates: { gate: string; result: string }[] = JSON.parse(io.text()).gates;
+      expect(gates.find((g) => g.gate === "lint")?.result).toBe("pass");
     } finally {
       local.dispose();
     }
@@ -452,6 +522,41 @@ spec:
     }
   });
 
+  it("verifies a merged-results MR by its source tip, not the merge commit (GitLab template)", async () => {
+    // docs/examples/gitlab-ci/.gitlab-ci.yml passes CI_MERGE_REQUEST_SOURCE_BRANCH_SHA as --head when
+    // set: the diff is base..head as trees, so a merge commit also carries the target's changes.
+    const source = await repo.commit({ "src/app.txt": "two\n" });
+    await repo.checkout(base);
+    const target = await repo.commit({ ".github/workflows/x.yml": "on: push\n" });
+    await repo.checkout(source);
+    await repo.git([
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.test",
+      "merge",
+      "--no-ff",
+      "-m",
+      "merged result",
+      target,
+    ]);
+    const merge = (await repo.git(["rev-parse", "HEAD"])).trim();
+    const local = async (head: string) => {
+      const parsed = parseGateArgs(["run", "--base", base, "--head", head, "--isolation", "local"]);
+      if (parsed === "help" || !parsed.ok) throw new Error("bad test args");
+      const io = runtime("", { cwd: repo.dir });
+      return { code: await gateRun(parsed.args, io.rt), text: io.text() };
+    };
+
+    const merged = await local(merge);
+    expect(merged.code).toBe(GATE_EXIT.failed);
+    expect(merged.text).toMatch(/fail\s+protected_paths/);
+
+    const tip = await local(source);
+    expect(tip.text).toMatch(/pass\s+protected_paths/);
+    expect(tip.code).toBe(GATE_EXIT.satisfied);
+  }, 20_000);
+
   it("takes the repo from the origin remote, and authenticates as a stored GitHub App", async () => {
     expect(repoFromRemote("https://github.com/acme/widgets.git")).toBe("acme/widgets");
     expect(repoFromRemote("git@github.com:acme/widgets.git")).toBe("acme/widgets");
@@ -577,6 +682,8 @@ describe("gate run mode-specific flags", () => {
       ],
       ["run", "--pr", "3", "--head", sha],
       ["run", "--base", "main", "--head", "HEAD", "--repo", "acme/widgets"],
+      // docs/examples/gitlab-ci/.gitlab-ci.yml
+      ["run", "--base", sha, "--head", sha, "--isolation", "docker", "--json"],
     ];
     for (const argv of valid) {
       const parsed = parseGateArgs(argv);

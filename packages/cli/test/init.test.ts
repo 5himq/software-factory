@@ -26,6 +26,7 @@ import {
   PIP_REPO,
   PYTHON_REPO,
   RUBY_REPO,
+  RUST_REPO,
   type TempRepo,
   tempRepo,
 } from "./repos.ts";
@@ -76,6 +77,7 @@ const STACKS: Array<[string, Files]> = [
   ["python (uv)", PYTHON_REPO],
   ["python (pip)", PIP_REPO],
   ["go", GO_REPO],
+  ["rust", RUST_REPO],
   ["jvm (maven)", MAVEN_REPO],
   ["jvm (gradle)", GRADLE_REPO],
   ["ruby", RUBY_REPO],
@@ -84,6 +86,29 @@ const STACKS: Array<[string, Files]> = [
 ];
 
 describe("factory init", () => {
+  // `factory validate <file>` on each file on its own: names that live in other files (gates,
+  // approval policies, runners) are skipped, so what init writes passes one file at a time too.
+  for (const [name, files] of [STACKS[0], STACKS[2], STACKS[9]] as Array<[string, Files]>) {
+    for (const flags of [["--verify-only"], []]) {
+      it(`${name}, ${flags[0] ?? "full"}: writes files that each validate on their own`, () => {
+        const repo = repoOf(files);
+        expect(init(repo, ...flags).code).toBe(0);
+        const written = tree(join(repo.dir, ".factory")).filter((f) => f.endsWith(".yaml"));
+        expect(written).toContain("workflows/verify.pull-request.yaml");
+        for (const file of written) {
+          const out = run(["validate", join(".factory", file)], { cwd: repo.dir });
+          expect({ file, code: out.code, stdout: out.stdout }).toEqual({
+            file,
+            code: 0,
+            stdout: expect.stringContaining(
+              "factory validate: ok. 0 errors, 0 warnings in 1 file.",
+            ),
+          });
+        }
+      });
+    }
+  }
+
   for (const [name, files] of STACKS) {
     for (const mode of ["--verify-only", "full"] as const) {
       it(`${name}, ${mode}: writes a configuration that validates with no warnings`, async () => {
@@ -269,6 +294,34 @@ describe("factory init", () => {
     expect(out.stdout.indexOf("factory github-app create")).toBeLessThan(
       out.stdout.indexOf("Start the factory with agents: `factory up --agents`"),
     );
+  });
+
+  it("writes Cargo commands and gates for a Rust workspace", () => {
+    const repo = repoOf(RUST_REPO);
+    const out = init(repo, "--verify-only");
+    expect(out.code).toBe(0);
+    expect(out.stdout).toContain("detected: rust (cargo)");
+    const runner = read(repo, ".factory/runners/default.yaml");
+    expect(runner).toContain("#   Cargo.toml and Cargo.lock (cargo)");
+    expect(runner).toContain("#   Cargo workspace members: crates/api, crates/core");
+    expect(runner).toContain("cargo fetch --locked");
+    expect(runner).toContain('build: "cargo build"');
+    expect(runner).toContain('test: "cargo test"');
+    expect(runner).toContain('lint: "cargo clippy --all-targets -- -D warnings"');
+    expect(runner).toContain('typecheck: "cargo check"');
+    for (const gate of ["tests", "typecheck", "lint"])
+      expect(existsSync(join(repo.dir, ".factory", "gates", `${gate}.yaml`))).toBe(true);
+    // Cargo tests aren't a runner the fail_to_pass gate knows.
+    expect(existsSync(join(repo.dir, ".factory", "gates", "fail_to_pass.yaml"))).toBe(false);
+
+    // Without a Cargo.lock the runner says how to get one instead of naming a fetch.
+    const unlocked = repoOf({
+      "Cargo.toml": '[package]\nname = "svc"\nversion = "0.1.0"\nedition = "2021"\n',
+    });
+    expect(init(unlocked, "--verify-only").code).toBe(0);
+    const unlockedRunner = read(unlocked, ".factory/runners/default.yaml");
+    expect(unlockedRunner).toContain("no Cargo.lock was found");
+    expect(unlockedRunner).toContain("cargo generate-lockfile");
   });
 
   it("never overwrites an edited agent without --force, and restores a deleted one", async () => {

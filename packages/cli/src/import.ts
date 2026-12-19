@@ -14,7 +14,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Sha256 } from "@agentrail/contracts";
 import { canonical } from "@agentrail/core";
 import type { SqliteOpen, TeamScope, TenantScopedStore } from "@agentrail/store";
-import { type ImportReport, importMigration, migrationIdentity } from "@agentrail/sync";
+import { type ImportReport, importMigration, migrationIdentity, syncPath } from "@agentrail/sync";
 import { directoryBlobStore } from "@agentrail/verify";
 import { type BlobStore, hashBytes } from "@agentrail/workflow";
 import { readInventory } from "./coordinator.ts";
@@ -38,14 +38,6 @@ export type HostedMigrationTarget = {
   stagingParent: string;
   node: string;
 };
-async function syncPath(path: string) {
-  const f = await openFile(path, "r");
-  try {
-    await f.sync();
-  } finally {
-    await f.close();
-  }
-}
 // One successor installation may retry an adopted cut only at its original location.
 async function claim(dir: string, digest: Sha256, target: string | TeamScope, epoch: number) {
   const path = join(dir, "migration-epoch-" + epoch),

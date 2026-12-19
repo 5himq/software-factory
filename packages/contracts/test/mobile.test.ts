@@ -8,6 +8,10 @@ import {
   MOBILE_WEB_HANDOFF_PREFIX,
   MOBILE_WORKSPACE_HEADER,
   type OpaqueMobilePushPayload,
+  parseDiffLineComments,
+  parseMobileAccountDeleteRequest,
+  parseMobileDeepLink,
+  parseMobileLiveActivityRegistrationRequest,
   parseMobileLoginRequest,
   parseMobilePushDeviceRegistrationRequest,
   parseMobileRefreshRequest,
@@ -36,6 +40,11 @@ describe("hosted mobile contract", () => {
       session: "/api/hosted/mobile/sessions/:id",
       pushDevices: "/api/hosted/mobile/push/devices",
       pushDevice: "/api/hosted/mobile/push/devices/:deviceId",
+      widgetSnapshot: "/api/hosted/mobile/widget-snapshot",
+      widgetToken: "/api/hosted/mobile/widget-token",
+      liveActivities: "/api/hosted/mobile/live-activities",
+      liveActivity: "/api/hosted/mobile/live-activities/:id",
+      accountDelete: "/api/hosted/mobile/account",
     });
     expect(MOBILE_WORKSPACE_HEADER).toBe("x-factory-workspace");
     expect(MOBILE_URL_SCHEME).toBe("dev.agentrail.factory");
@@ -253,4 +262,128 @@ it("requires S256 and an exact configured callback URI", () => {
   expect(
     parseMobileSsoExchangeRequest({ ...input, codeVerifier: "x".repeat(129) }),
   ).toBeUndefined();
+});
+
+it("accepts only closed live activity registrations", () => {
+  const request = {
+    activityId: "activity-1",
+    runId: payload.runId,
+    workspaceId: payload.workspaceId,
+    pushToken: "test-token-1234567890",
+    environment: "production",
+  };
+  expect(parseMobileLiveActivityRegistrationRequest(request)).toEqual(request);
+  for (const redacted of [true, false]) {
+    const body = { ...request, redacted };
+    expect(parseMobileLiveActivityRegistrationRequest(body)).toEqual(body);
+  }
+  for (const change of [
+    { activityId: "../x" },
+    { workspaceId: "" },
+    { runId: "bad" },
+    { environment: "test" },
+    { pushToken: "short" },
+    { pushToken: "test-token-1234567890 " },
+    { redacted: undefined },
+    { redacted: 1 },
+    { extra: true },
+  ])
+    expect(parseMobileLiveActivityRegistrationRequest({ ...request, ...change })).toBeUndefined();
+});
+
+it("normalizes the confirmation email and preserves the password exactly", () => {
+  const body = { confirmEmail: " Owner@Example.com " };
+  const expected = { confirmEmail: "owner@example.com" };
+  expect(parseMobileAccountDeleteRequest(body)).toEqual(expected);
+  const extra = { password: " test-password ", reason: "Closing account" };
+  expect(parseMobileAccountDeleteRequest({ ...body, ...extra })).toEqual({ ...expected, ...extra });
+  for (const change of [
+    { confirmEmail: "bad" },
+    { password: " " },
+    { password: undefined },
+    { reason: null },
+    { reason: "x".repeat(4001) },
+    { force: true },
+  ])
+    expect(parseMobileAccountDeleteRequest({ ...body, ...change })).toBeUndefined();
+});
+
+it("limits non-run destinations to exact custom scheme paths and run links to trusted origins", () => {
+  const origin = "https://factory.test";
+  const prefix = `${MOBILE_URL_SCHEME}://`;
+  for (const [path, target] of [
+    ["inbox", { kind: "inbox" }],
+    ["sessions", { kind: "sessions" }],
+    ["sessions/pty-1", { kind: "session", sessionId: "pty-1" }],
+    ["new-task", { kind: "new_task" }],
+  ] as const) {
+    expect(parseMobileDeepLink(prefix + path, origin)).toEqual(target);
+    expect(parseMobileRunLink(prefix + path, origin)).toBeUndefined();
+    expect(parseMobileDeepLink(`${origin}/${path}`, origin)).toBeUndefined();
+  }
+  for (const base of [prefix, `${origin}/`]) {
+    expect(parseMobileDeepLink(`${base}runs/r_1`, origin)).toEqual({ kind: "run", runId: "r_1" });
+    expect(parseMobileDeepLink(`${base}workspaces/ws/runs/r_1`, origin)).toEqual({
+      kind: "run",
+      workspaceId: "ws",
+      runId: "r_1",
+    });
+  }
+  for (const path of [
+    "sessions/",
+    "sessions/..",
+    "sessions/%2f",
+    "sessions/a/b",
+    "sessions/a?x",
+    "inbox#x",
+    "/new-task",
+    "runs/r_1?x",
+  ])
+    expect(parseMobileDeepLink(prefix + path, origin)).toBeUndefined();
+  expect(parseMobileDeepLink("https://other.test/runs/r_1", origin)).toBeUndefined();
+  expect(parseMobileDeepLink("http://localhost/runs/r_1", "http://localhost")).toBeUndefined();
+});
+
+it("validates diff anchors, hashes and limits without accepting partial comment lists", () => {
+  const comment = { path: "src/index.ts", side: "new", line: 1, body: "Check this" };
+  const range = {
+    ...comment,
+    side: "old",
+    endLine: 2,
+    artifactHash: `sha256:${"a".repeat(64)}`,
+    body: "a".repeat(4000),
+  };
+  expect(parseDiffLineComments([comment, range])).toEqual([comment, range]);
+  expect(parseDiffLineComments([])).toEqual([]);
+  expect(parseDiffLineComments(Array(100).fill(comment))).toHaveLength(100);
+  for (const value of [
+    null,
+    comment,
+    Array(101).fill(comment),
+    Array(1),
+    [Object.create(comment)],
+    [
+      Object.defineProperty({ ...comment }, "body", {
+        get() {
+          throw new Error("unexpected read");
+        },
+      }),
+    ],
+  ])
+    expect(parseDiffLineComments(value)).toBeUndefined();
+  for (const path of ["", "..", "../a", "a/../b", "/x", "C:/x", "a\\b", "a\0b", "./a", "a//b"])
+    expect(parseDiffLineComments([{ ...comment, path }])).toBeUndefined();
+  for (const change of [
+    { side: "left" },
+    { line: 0 },
+    { line: 1.5 },
+    { line: 2, endLine: 1 },
+    { endLine: undefined },
+    { endLine: 1.2 },
+    { artifactHash: "bad" },
+    { body: " " },
+    { body: "a".repeat(4001) },
+    { extra: true },
+  ])
+    expect(parseDiffLineComments([comment, { ...comment, ...change }])).toBeUndefined();
 });

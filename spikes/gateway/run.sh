@@ -143,7 +143,10 @@ bun test ./test
 step "6/10 add the negative controls (a second gateway that is wrong on purpose)"
 bun negative-controls/setup.ts
 docker compose "${TEST_STACK[@]}" up -d --quiet-pull
-wait_for http://127.0.0.1:59002/no-rules/mcp "the negative-control gateway"
+# The overlay publishes on any free loopback port; the tests and the mutation check read it here.
+negative_port="$(docker compose "${TEST_STACK[@]}" port gateway-negative 59002)"
+export SF_NEGATIVE_GATEWAY_PORT="${negative_port##*:}"
+wait_for "http://127.0.0.1:$SF_NEGATIVE_GATEWAY_PORT/no-rules/mcp" "the negative-control gateway"
 wait_for http://127.0.0.1:59000/mcp "the gateway"
 # The broker was recreated to learn the negative-control client: let it reconnect.
 for _ in $(seq 1 60); do

@@ -6,7 +6,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type CommandGroup, CommandMenu } from "@/components/ui/command-menu";
 import { toast } from "@/components/ui/toaster";
 import { useFactory, useMe, usePeople, useRuns, useViewer } from "@/data/react";
+import { useHosted } from "@/hosted/context";
 import { usePrefs } from "@/theme/prefs";
+import { type DesktopState, desktopBridge } from "@/workspace/desktop";
 import { type NavPath, navItems } from "./Shell";
 
 export function CommandPalette({
@@ -22,8 +24,29 @@ export function CommandPalette({
   const me = useMe();
   const viewer = useViewer();
   const { client, controls } = useFactory();
+  const hosted = useHosted();
+  const desktop = desktopBridge();
   const { toggleTheme, scope, setScope } = usePrefs();
   const [quickCommands, setQuickCommands] = useState<QuickCommandView[]>([]);
+  const [desktopState, setDesktopState] = useState<DesktopState>();
+
+  useEffect(() => {
+    if (!desktop || hosted) return;
+    let active = true;
+    void desktop.state().then(
+      (next) => {
+        if (active) setDesktopState(next);
+      },
+      () => {},
+    );
+    const stop = desktop.onState((next) => {
+      if (active) setDesktopState(next);
+    });
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [desktop, hosted]);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,6 +75,32 @@ export function CommandPalette({
           { id: "go:/runs", label: "Open the runs board" },
           { id: "theme", label: "Toggle light / dark" },
           { id: "scope", label: scope === "team" ? "Show only mine" : "Show the whole team" },
+          ...(desktop && !hosted
+            ? desktopState?.hosted.signedIn && desktop.hosted.switchMode
+              ? [
+                  {
+                    id: "desktop:hosted",
+                    label: "Open Hosted",
+                    keywords: "hosted cloud workspace switch account",
+                  },
+                ]
+              : [
+                  {
+                    id: "desktop:signin",
+                    label: "Sign in to Hosted…",
+                    keywords: "login account hosted cloud connect",
+                  },
+                ]
+            : []),
+          ...(desktop?.hosted.switchMode && hosted
+            ? [
+                {
+                  id: "desktop:local",
+                  label: "Switch to Local Solo",
+                  keywords: "local solo disconnect",
+                },
+              ]
+            : []),
         ],
       },
       {
@@ -132,7 +181,19 @@ export function CommandPalette({
       });
     }
     return g;
-  }, [runs.data, people, me.id, controls, scope, client.capabilities, viewer, quickCommands]);
+  }, [
+    runs.data,
+    people,
+    me.id,
+    controls,
+    scope,
+    client.capabilities,
+    viewer,
+    quickCommands,
+    desktop,
+    desktopState?.hosted.signedIn,
+    hosted,
+  ]);
 
   const run = (id: string) => {
     const [kind, arg] = id.split(/:(.*)/s) as [string, string | undefined];
@@ -141,6 +202,9 @@ export function CommandPalette({
     if (kind === "run" && arg) return navigate(`/runs/${arg}`);
     if (kind === "theme") toggleTheme();
     if (kind === "scope") setScope(scope === "team" ? "mine" : "team");
+    if (kind === "desktop" && arg === "signin") void desktop?.hosted.signIn();
+    if (kind === "desktop" && arg === "hosted") void desktop?.hosted.switchMode?.("hosted");
+    if (kind === "desktop" && arg === "local") void desktop?.hosted.switchMode?.("local");
     if (kind === "sim" && arg && controls) {
       controls.simulateNewVersion(arg);
       toast.info("New artifact version pushed", {

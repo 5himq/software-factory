@@ -6,7 +6,13 @@ export {
 } from "./pre-scope.ts";
 export { verifyRlsCatalog } from "./tenant-catalog.ts";
 export type { TenantTransaction } from "./tenant-postgres.ts";
-export { hostedRoleDdl, hostedSchemaDdl, sideStateTables } from "./tenant-schema.ts";
+export {
+  hostedCatalogScope,
+  hostedRoleDdl,
+  hostedSchemaDdl,
+  hostedSessionIndexDdl,
+  sideStateTables,
+} from "./tenant-schema.ts";
 export {
   deriveTeamLockKey,
   provisionHostedTeam,
@@ -33,7 +39,7 @@ const nextOrdinal = sql<number>`(select coalesce(max(ordinal), 0) + 1 from sf_qu
 /** How many due rows `next` reads at a time while it passes excluded keys over. */
 const EXCEPT_PAGE = 1024;
 
-function operations(db: Kysely<Tables>): StoreTransaction {
+function operations(db: Kysely<Tables>, hostedCatalog: boolean): StoreTransaction {
   async function due(kind: Queue, through: number, limit: number, offset: number) {
     const rows = await db
       .selectFrom("sf_queue")
@@ -178,6 +184,16 @@ function operations(db: Kysely<Tables>): StoreTransaction {
       // Postgres returns `due` (double precision) as a number; so does SQLite.
       return rows.map((row) => ({ ...row, due: Number(row.due) }));
     },
+    ...(hostedCatalog && {
+      webSessions: async (userId: string, now: number) =>
+        (
+          await sql<{ key: string; value: string }>`SELECT key,value FROM sf_state
+          WHERE bucket='checkpoint' AND key GLOB 'session/*'
+          AND json_extract(value,'$.userId')=${userId} AND json_extract(value,'$.until')>${now}`.execute(
+            db,
+          )
+        ).rows,
+    }),
     entries: (bucket) =>
       db
         .selectFrom("sf_state")
@@ -211,6 +227,7 @@ async function initialize(
   db: Kysely<Tables>,
   postgres: boolean,
   readOnly = false,
+  hostedCatalog = false,
 ): Promise<EventStore> {
   try {
     if (!postgres) {
@@ -222,6 +239,11 @@ async function initialize(
       await sql`commit`.execute(db);
     }
     await migrate(db, postgres);
+    // A read-only store runs no DDL: the index is the writer's to create.
+    if (hostedCatalog && !readOnly)
+      await sql`CREATE INDEX IF NOT EXISTS sf_web_sessions ON sf_state
+        (json_extract(value,'$.userId'),json_extract(value,'$.until'))
+        WHERE bucket='checkpoint' AND key GLOB 'session/*'`.execute(db);
     return {
       readOnly,
       ...(!postgres
@@ -234,7 +256,7 @@ async function initialize(
       transaction: (work) =>
         db.transaction().execute(async (tx) => {
           await lock(tx, postgres);
-          return work(operations(tx));
+          return work(operations(tx, hostedCatalog));
         }),
       close: () => db.destroy(),
     };
@@ -265,12 +287,13 @@ export type SqliteOpen = (path: string, options?: SqliteOpenOptions) => SqliteDa
 export async function openSqlite(
   open: SqliteOpen,
   path: string,
-  options: SqliteOpenOptions = {},
+  options: SqliteOpenOptions & { hostedCatalog?: boolean } = {},
 ): Promise<EventStore> {
   return initialize(
     new Kysely<Tables>({ dialect: new SqliteDialect({ database: open(path, options) }) }),
     false,
     options.readOnly,
+    options.hostedCatalog,
   );
 }
 

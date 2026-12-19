@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@agentrail/contracts": "workspace:*",
+    "@agentrail/design-tokens": "workspace:*",
+    "@agentrail/relay": "workspace:*",
     "@agentrail/sdk": "workspace:*",
     "@expo/metro-runtime": "58.0.18",
     "expo": "58.1.1",
@@ -27,6 +29,7 @@
     "react-native-screens": "4.30.1"
   },
   "devDependencies": {
+    "@agentrail/daemon": "workspace:*",
     "@types/react": "19.3.3"
   },
   "expo": {

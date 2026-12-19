@@ -1,0 +1,71 @@
+# Version updates for the pins the repo keeps by hand: SHA-pinned actions, digest-pinned base
+# images, Go modules and the Bun lockfile. Weekly, one grouped PR per ecosystem, so a week's bumps
+# land together. Security updates are separate and are not grouped or limited here.
+# The scheduled scan in .github/workflows/vuln-scan.yml reports known vulnerabilities.
+version: 2
+updates:
+  # Workflows, the composite setup action and the published GitHub Action. Dependabot keeps the
+  # full-SHA pin and rewrites the version comment after it.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup-workspace
+      - /action
+      - /action/config
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(ci)
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Every directory with a Dockerfile. Base images are pinned by tag and digest, and updates
+  # keep the digest.
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /action/runner
+      - /go/factory-net
+      - /packages/agent-stage/test
+      - /packages/redteam/runner
+      - /packages/sandbox/fixtures
+      - /packages/verifier/test
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(docker)
+    groups:
+      docker:
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
+    directories:
+      - /go/factory-net
+      - /go/cel-wasm
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(go)
+    groups:
+      go:
+        patterns: ["*"]
+
+  # bun.lock (the text lockfile). Minor and patch bumps share one PR; majors come one at a time.
+  - package-ecosystem: bun
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      bun-minor-and-patch:
+        update-types: [minor, patch]

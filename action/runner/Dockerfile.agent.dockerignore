@@ -18,6 +18,8 @@
 !packages/context/package.json
 !packages/contracts/package.json
 !packages/core/package.json
+!packages/daemon/package.json
+!packages/design-tokens/package.json
 !packages/directory/package.json
 !packages/effectors/package.json
 !packages/evals/package.json

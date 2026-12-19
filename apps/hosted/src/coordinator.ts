@@ -27,6 +27,7 @@ import {
   simulatedApply,
   type Task,
 } from "./executor.ts";
+import { actionContext } from "./mobile-scope.ts";
 import { fail, field, id, runnerStatus, type Workspace } from "./model.ts";
 import { approvalEligible, runOwnerEligible } from "./owner-authority.ts";
 import type { HostedGovernanceOptions } from "./phase5-governance.ts";
@@ -387,7 +388,7 @@ export function coordinator(
         if (!executor) throw Error("Missing executor adapter");
         const task = taskOf(w, r);
         if (status === "running") {
-          const feedback = feedbackFor(r);
+          const feedback = await feedbackFor(r, tx);
           const request = { ...task, ...(feedback && { feedback }) };
           if (withdrawal) {
             if (preparing.has(runId)) return;
@@ -912,8 +913,7 @@ export function coordinator(
     existingTx?: StoreTransaction,
   ) {
     const channel = context?.channel ?? "web";
-    if (channel === "mobile_push" && action.kind !== "decide")
-      return refuse("channel_not_allowed", "Mobile sessions may only submit approval decisions.");
+    const { feedback, viewed } = actionContext.getStore() ?? {};
     const w = await workspace(),
       member = w.members.find((m) => m.userId === caller.id);
     if (
@@ -928,7 +928,7 @@ export function coordinator(
       : command;
     const result = await transact(async (writer, tx) => {
       const receipt = `hosted-action/${digest(JSON.stringify([runId, caller.id, channel, key]))}`,
-        sig = digest(JSON.stringify(action));
+        sig = digest(JSON.stringify(feedback ? { ...action, ...feedback } : action));
       // Before channel attribution all hosted receipts came from the web.
       const seen =
         (await tx.get("checkpoint", receipt)) ??
@@ -947,13 +947,29 @@ export function coordinator(
       const b = batch(runId),
         actor = { kind: "user" as const, id: caller.id },
         status = r.run.status;
-      if (action.kind === "decide") {
-        const a = r.approvals?.at(-1);
-        if (channel === "mobile_push" && (!r.run.riskTier || r.run.riskTier === "high"))
+      const a = r.approvals?.at(-1);
+      const change = a?.bindsTo.find((binding) => binding.name === "change")?.hash;
+      if (
+        channel === "mobile_push" &&
+        ["decide", "waive_gate", "resolve_gate", "revert"].includes(action.kind)
+      ) {
+        if (r.run.riskTier !== "low" && r.run.riskTier !== "medium")
           return refuse(
             "channel_not_allowed",
-            "High-risk or unclassified runs must be decided on the web.",
+            "High-risk or unclassified decisions and overrides require the web.",
           );
+        if (r.run.riskTier === "medium" && (!change || !viewed?.includes(change)))
+          return refuse("channel_not_allowed", "Open the current diff before deciding.");
+      }
+      if (
+        feedback?.diffComments?.some(
+          (c) => c.artifactHash !== undefined && c.artifactHash !== change,
+        )
+      )
+        return refuse("stale_binding", "The commented artifact has changed.");
+      // Preserve closed v1 events and pass the additions to the runner as quoted data.
+      const quoted = feedback ? "\nReview data (JSON): " + JSON.stringify(feedback) : "";
+      if (action.kind === "decide") {
         const channels = a?.rules?.channels;
         if (
           (channels && !channels.includes(channel)) ||
@@ -991,7 +1007,17 @@ export function coordinator(
           }
         }
         const { kind: _, ...decision } = action;
-        b.add("approval.decided", { runId, ...decision, group: "reviewers", channel }, actor);
+        b.add(
+          "approval.decided",
+          {
+            runId,
+            ...decision,
+            ...(quoted && { comment: (decision.comment ?? "") + quoted }),
+            group: "reviewers",
+            channel,
+          },
+          actor,
+        );
         if (action.decision === "approve")
           b.add("approval.satisfied", { runId, approvalId: a.approvalId, bindsTo: a.bindsTo });
         b.add("run.status_changed", {
@@ -1032,14 +1058,24 @@ export function coordinator(
               "Hosted agents take guidance before starting. Request changes during review instead.",
             );
           const revision = (r.approvals?.at(-1)?.stage.attempt ?? 0) + 1;
+          const guidanceId = id();
+          let message = action.message + quoted;
+          if (message.length > 4000) {
+            if (action.message.length > 4000)
+              return refuse("not_applicable", "Guidance exceeds 4000 characters.");
+            // v1 guidance messages are capped at 4000 characters. Bind larger
+            // feedback to the event and persist it in the same transaction.
+            await tx.put("checkpoint", "guidance/" + guidanceId, message);
+            message = action.message.slice(0, 3900) + "\nReview data " + digest(message);
+          }
           b.add(
             "session.guidance_sent",
             {
               runId,
               stage: stage("implement", revision),
-              guidanceId: id(),
+              guidanceId,
               mode: "next_turn",
-              message: action.message,
+              message,
             },
             actor,
           );
@@ -1107,6 +1143,8 @@ export function coordinator(
         });
     }
     for (const r of runs) {
+      // The demo shows a fixed running attempt without scheduling a worker.
+      if (r.id === "r_demoreviewrunning" && (await workspace()).appReviewDemo) continue;
       if (event) {
         if (!["running", "approved", "awaiting_approval", "applying", "queued"].includes(r.status))
           continue;
@@ -1314,7 +1352,7 @@ export function coordinator(
             key,
             JSON.stringify({ owner: runnerId, leaseId, revision, until, started: true }),
           );
-          const feedback = feedbackFor(detail);
+          const feedback = await feedbackFor(detail, tx);
           return {
             runId,
             title,

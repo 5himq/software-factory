@@ -2,6 +2,91 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.4.0 — 2026-12-17
+
+This release introduces the local `factory daemon` (`@agentrail/daemon`), desktop `/workspace` IDE and macOS Electron shell, mobile v2 parity with iOS widgets and Live Activities, end-to-end encrypted QR desktop pairing, Rust stack detection in `factory init`, and a batch of security and reliability fixes across verification, installers, forges, hosted mode, and the workflow engine.
+
+### Added
+
+- Add `factory daemon` (`@agentrail/daemon`) with a persistent PTY multiplexer, git worktree manager, Session Vault search, and single-use QR pairing host (#193).
+- Add X25519/AES-256-GCM end-to-end encrypted pairing and ciphertext-only relay broker in `@agentrail/relay` (#193).
+- Add the `/workspace` desktop IDE route in the web app with split-pane layout, worktree sidebar, hybrid terminal/chat pane, code/diff pane with inline diff comments, multi-agent compare, Browser Preview and Design Mode, Fleet Launcher, Session Vault search, and Skills/Hooks/Plugin Studio (#193).
+- Accept, validate, and persist inline `diffComments` on `decide` and `guide` actions across the server, workflow, and SDK (#193).
+- Add the macOS Electron desktop shell (multi-window manager, menu-bar popover, Keychain store, daemon/updater controllers) and macOS Notification Center WidgetKit target (#193).
+- Overhaul the mobile app with a 5-tab Apple HIG navigation shell, unified Live Sessions with QR pairing and ANSI terminal, multi-tab Run Detail with inline diff/plan comments, Insights/Budgets/Benchmarks/Workflows/Runners views, iOS WidgetKit widgets and Dynamic Island Live Activities (with APNs push driver and hosted widget/Live Activity APIs), and in-app Delete Account (#193).
+- Add `@agentrail/design-tokens` with shared palette, typography, and layout tokens plus Swift/CSS generators (#193).
+- Detect Rust (Cargo) stacks in `factory init` (#213).
+- Support multi-segment model IDs in `@agentrail/model-proxy` (#191).
+- Show a static landing page to logged-out visitors in the web app (#203).
+
+### Changed
+
+- Price namespaced models in `@agentrail/model-proxy` by their resolved route rather than guessing (#193).
+- Pin dependency ranges, align Go toolchain versions, and add a non-root `USER` to starter verifier images (#229).
+
+### Fixed
+
+- Allow direct execution on every runner in `factory gate run --isolation local` (#186).
+- Resolve script paths with `fileURLToPath` instead of `URL.pathname` for Windows and encoded path safety (#162).
+- Return `inconclusive` from intent scope gates when the scope comes from the PR body (#158).
+- Fence hosted sink calls with the currently resolved generation (#218).
+- Attach the workflow scheduler's stop listener once rather than once per idle poll (#219).
+- Clamp execution gate timeouts to the maximum value a timer can hold (#220).
+- Protect dirty git worktrees from automatic stale pruning (#193).
+- Look up pending hosted device logins by user-code hash (#241), map expired device codes on the web device preview route, and omit the request body on device preview GET (#217).
+- Handle unavailable review previews gracefully, expose Config Studio in web navigation, and forward `previewGatewayImage` from `factory up` (#278).
+
+### Security
+
+- Verify release provenance attestations before installing (#223).
+- Carry a full 128-bit verification pass key instead of 48 bits (#150).
+- Keep the runner device code out of the approval URL to prevent device-approval phishing (#217).
+- Verify Bitbucket source-branch restrictions before merging (#167).
+- Harden hosted mobile SSO binding, constant-time digest comparisons, device user-codes, and approval throttling (#165).
+- Key solo-mode GitHub review identities by numeric user ID instead of mutable login (#164).
+- Harden hosted Live Activities and authorization, daemon state locks and caches, Electron transport/lifecycle, web Design Mode, and mobile ANSI/privacy redaction (#193).
+
+## 0.3.0 — 2026-12-16
+
+All proprietary affectUI Pro UI restrictions are gone: the repository now ships under OSI-approved open-source licenses (Apache-2.0, with MIT and permissive third-party notices in `THIRD_PARTY.md`). This release also adds `factory doctor`, broadens stack detection in `factory init`, and closes a set of security findings in merging, gates, the GitHub Action and hosted mode.
+
+### Added
+
+- Run `factory doctor` for preflight diagnostics of the local toolchain and setup (#152).
+- Detect JVM (Maven, Gradle) and Ruby (Bundler) projects in `factory init` (#137).
+- Ship a starter offline verifier Dockerfile for Rust projects with the GitHub Action (#143).
+- Use Agentrail simulation verdicts as Factory gates (#90).
+- Support operator-configured PostHog session replay for hosted deployments (enabled via project token) (#88).
+- Prepare TestFlight, Android APK and notarized Mac release builds (#161).
+- Walk new contributors through their first pull request in the contributing guide (#142).
+- Add SEO metadata, Open Graph tags, `robots.txt`, a sitemap and `llms.txt` to the web app (#139).
+- Add `.github/CODEOWNERS` and link the live interactive browser demo from the README (#185).
+
+### Changed
+
+- Replace the 14 affectUI Pro UI components with our own clean-room Apache-2.0 implementations, removing all non-OSI affectUI Pro restrictions while retaining MIT/permissive notices in `THIRD_PARTY.md` (#184).
+- Route OpenCode and Pi by model provider (`openai/*` goes to `/openai/v1`) and normalize a trailing `/v1` on upstream proxy URLs (#183).
+- Reject gate flags that the selected mode would silently ignore (#78, #108).
+- Leave out frozen-lockfile installs when the repository has no lockfile (#80, #84, #106).
+- Enforce the JSONL line limit in UTF-8 bytes rather than characters (#83, #107).
+- Document the Phase 4 operator commands in `factory --help` (#185).
+
+### Security
+
+- Recheck the live GitHub review quorum before merging or enqueuing, so a dismissed review blocks the merge. Ambiguous legacy votes are invalidated and merge resumption is cleared on rework (#113, #182).
+- Read `.factory/` from the base revision in a local `factory gate run --base` (#153).
+- Pin Docker base images by digest and drop `curl | bash` from `Dockerfile.runner` (#155).
+- Key cached gate results by the digest of the runner environment they ran in (#154).
+- Enforce multiset equality for workflow bindings and check `simpleApprovalPolicies` (#156).
+- Send HSTS on HTTPS responses and require Secure cookies in production (#157).
+- Refuse Docker disk quotas that the containerd image store would ignore (#159).
+- Scrub runner credentials from the preisolated agent environment (#109).
+- Harden the GitHub Action under `pull_request_target`, stop persisting checkout credentials, and pass the config fetch token through the environment rather than argv or git config (#111).
+- Throttle hosted web login and registration, equalize unknown-account timing, and reject malformed stored password hashes (#110).
+- Enforce restricted-content authorization in hosted forwarding (#140).
+- Render external links in the web app only for `http` and `https` URLs (#151).
+- Remove backtracking regexes from CODEOWNERS matching (#149), SCIM filters and authorization header redaction (#120).
+
 ## 0.2.1 — 2026-12-13
 
 This is the first public release. The 0.2.0 build stopped during Windows packaging, before any release was published. This version fixes Windows archive checks and adds a native Windows build and smoke test to pull request CI.

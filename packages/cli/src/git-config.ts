@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { isolatedGitEnv } from "@agentrail/verify";
+import { isolatedGitEnv, readBlobs } from "@agentrail/verify";
 
 const run = promisify(execFile);
 
@@ -121,6 +121,7 @@ export async function readTreeAt(
   try {
     let files = 0;
     let bytes = 0;
+    const wanted: { inside: string; oid: string; size: number }[] = [];
     for (const entry of entries) {
       // "<mode> <type> <object> <size>\t<path>"
       const tab = entry.indexOf("\t");
@@ -133,14 +134,14 @@ export async function readTreeAt(
       bytes += Number(size);
       if (files > MAX_FILES || bytes > MAX_BYTES)
         throw new Error(`${rel} is larger than ${MAX_FILES} files or ${MAX_BYTES} bytes`);
-      const blob = await run("git", ["-C", top, "cat-file", "blob", object], {
-        env: isolatedGitEnv(),
-        encoding: "buffer",
-        maxBuffer: MAX_BYTES,
-      });
+      wanted.push({ inside, oid: object, size: Number(size) });
+    }
+    // One git process for all of them, not one each (#261).
+    const blobs = await readBlobs(top, wanted, { env: isolatedGitEnv() });
+    for (const [i, { inside }] of wanted.entries()) {
       const file = join(target, inside);
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, blob.stdout);
+      await writeFile(file, blobs[i] as Buffer);
     }
     if (files === 0) {
       await dispose();

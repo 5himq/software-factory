@@ -44,6 +44,7 @@ import {
 import type { Json } from "@agentrail/core";
 import { type AuditAdmission, type AuditLineages, admissionSample } from "./audit-sampling.ts";
 import { sha256Hex } from "./canonical.ts";
+import { inexactInteger } from "./cel.ts";
 import type { CompiledFactory, CompiledWorkflow, CompileError } from "./compile.ts";
 import type {
   Coordinator,
@@ -241,6 +242,13 @@ export function createCoordinator(options: CoordinatorOptions): WorkflowCoordina
           "invalid_params",
           `parameter ${key} must be ${jsonType(declared[key])}, not ${jsonType(value)}`,
         );
+      // CEL types a param whose default is written as an integer `int`: a fraction can't bind.
+      const inexact = inexactInteger({ [key]: value }, config.paramShape);
+      if (inexact !== undefined)
+        return fail(
+          "invalid_params",
+          `parameter ${inexact} must be a whole number, as its default is written`,
+        );
     }
     return { ok: true, value: given ?? {} };
   }
@@ -425,17 +433,23 @@ export function createCoordinator(options: CoordinatorOptions): WorkflowCoordina
         };
         const before = await engine.view(runId);
         if (!before) return fail("not_applicable", `There is no run ${runId}.`);
+        const githubLogin =
+          via?.channel === "github_review" && via.authenticatedBy?.kind === "github"
+            ? via.authenticatedBy.login
+            : undefined;
+        const correlationId =
+          via?.channel === "github_review" &&
+          (via.githubReviewId !== undefined || githubLogin !== undefined)
+            ? `github-review:${via.githubReviewId ?? ""}${githubLogin !== undefined ? `:${githubLogin}` : ""}`
+            : undefined;
         const command = {
           key: `act:${runId}:${key}`,
-          ...(via?.channel === "github_review" &&
-            via.githubReviewId !== undefined && {
-              correlationId: `github-review:${via.githubReviewId}`,
-            }),
+          ...(correlationId !== undefined && { correlationId }),
           stream: runStream(runId),
           actor: envelope,
           body: body as unknown as Json,
         };
-        const preview = await engine.preview(runId, body, envelope);
+        const preview = await engine.preview(runId, body, envelope, correlationId);
         if ("refusal" in preview) {
           // A retried submission of an action that already landed is answered by its receipt.
           const replay = await engine.core.handle(command);
@@ -451,7 +465,7 @@ export function createCoordinator(options: CoordinatorOptions): WorkflowCoordina
               : result.error,
           );
         if (result.ids.length === 0) {
-          const again = await engine.preview(runId, body, envelope);
+          const again = await engine.preview(runId, body, envelope, correlationId);
           return "refusal" in again
             ? fail(again.refusal.code, again.refusal.message)
             : fail("not_applicable", "The action was refused when it was first submitted.");

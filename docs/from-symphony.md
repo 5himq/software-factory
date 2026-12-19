@@ -1,6 +1,6 @@
 # Moving from Symphony, Attractor, or Custom Agent Loops
 
-Start with the [README](../README.md) and [Solo Quickstart](quickstart.md). Install the CLI with `curl -fsSL https://get.agentrail.co | sh` (macOS and Linux), `irm https://get.agentrail.co/install.ps1 | iex` (Windows) or `npm i -g agentrail-factory`, or try it first with `npx agentrail-factory@0.2.1 up --demo`.
+Start with the [README](../README.md) and [Solo Quickstart](quickstart.md). Install the CLI with `curl -fsSL https://get.agentrail.co | sh` (macOS and Linux), `irm https://get.agentrail.co/install.ps1 | iex` (Windows) or `npm i -g agentrail-factory`, or try it first with `npx agentrail-factory@0.3.0 up --demo`.
 
 If you have experimented with **OpenAI Symphony**, **StrongDM Attractor**, **Mastra's factory template**, **Vercel Eve**, or custom Claude Code / Codex scripts, you already know the outer loop: turn issues into isolated agent runs and pull requests.
 
@@ -13,6 +13,17 @@ When you move from a single-developer experiment to a team, four problems show u
 See [`CHANGELOG.md`](../CHANGELOG.md) for what is verified live today vs. code-complete on fixtures.
 
 ---
+
+## Import a `WORKFLOW.md`
+
+From the repository you want to set up:
+
+```sh
+factory import-symphony path/to/WORKFLOW.md --dry-run   # show the files and warnings
+factory import-symphony path/to/WORKFLOW.md             # write .factory/ and validate it
+```
+
+The command carries over the prompt, the intake label, the concurrency and turn limits, and the Codex model. It prints a warning for every other setting, so you can decide what to do with it. Issues come from GitHub after the import; Linear needs [team mode](team-quickstart.md). The [CLI reference](../packages/cli/README.md#factory-import-symphony) lists the mapping.
 
 ## Concept mapping (`WORKFLOW.md` → `.factory/`)
 

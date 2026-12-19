@@ -1,6 +1,6 @@
+import { typedYaml } from "@agentrail/workflow";
 import {
   type Document,
-  isAlias,
   isMap,
   isNode,
   isPair,
@@ -89,32 +89,11 @@ function documentProblems(src: SourceFile): ParseProblem[] {
 /**
  * The document as plain data, with integers written as integers (`5`) turned into `bigint` and
  * decimals (`5.0`, `0.03`, `1e3`) left as `number`. CEL types `int` and `double` apart, so this is
- * what the CEL scope reads for params and runner config.
+ * what the CEL scope reads for params and runner config. `compileFactory` reads the same twin
+ * (`typedYaml` from @agentrail/workflow), so the engine types params as these checks do.
  */
 export function typedData(src: SourceFile): unknown {
-  const go = (node: unknown, depth: number): unknown => {
-    if (depth > 64) return undefined;
-    if (isAlias(node)) return go(node.resolve(src.doc), depth + 1);
-    if (isMap(node)) {
-      const out: Record<string, unknown> = {};
-      for (const pair of node.items) {
-        const key = isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
-        out[key] = go(pair.value, depth + 1);
-      }
-      return out;
-    }
-    if (isSeq(node)) return node.items.map((n) => go(n, depth + 1));
-    if (isScalar(node)) {
-      const v = node.value;
-      if (typeof v === "number" && Number.isSafeInteger(v)) {
-        const written = typeof node.source === "string" ? node.source : String(v);
-        return /[.eE]|inf|nan/i.test(written) ? v : BigInt(v);
-      }
-      return v;
-    }
-    return undefined;
-  };
-  return go(src.doc.contents, 0);
+  return typedYaml(src.doc);
 }
 
 function firstLine(s: string): string {

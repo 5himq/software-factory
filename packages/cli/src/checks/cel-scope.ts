@@ -203,7 +203,10 @@ function addRunner(
 ) {
   const found = runnerNames.map((n) => (n === undefined ? undefined : runnerShape(ws, n)));
   if (found.length === 0 || found.some((s) => s === undefined)) {
-    hints.set("runner", NO_RUNNER);
+    // A file on its own sees no runner (they live in .factory/runners/, and factory.yaml picks
+    // the default): what reads `runner` is checked without knowing its fields.
+    if (ws.single) shapes.runner = "dyn";
+    else hints.set("runner", NO_RUNNER);
     return;
   }
   const all = found as CelShape[];
@@ -318,6 +321,10 @@ function gateScope(
   } else if (own) {
     shapes.params = paramsShape(own);
     addRunner(shapes, hints, world.ws, [runnerName(world.ws, own, undefined)]);
+  } else if (world.ws.single) {
+    // A gate file on its own: the workflows that use it, and so its params, are in other files.
+    shapes.params = "dyn";
+    addRunner(shapes, hints, world.ws, []);
   } else {
     hints.set("params", "this gate isn't used by any workflow here, so its params aren't known");
     const d = factorySpec(world.ws)?.defaults;
@@ -360,6 +367,9 @@ function approvalScope(
     });
     Object.assign(shapes, common);
     shapes.params = users.map(paramsShape).reduce(intersect);
+  } else if (world.ws.single) {
+    // A policy file on its own: the workflows that use it, and so its params, are in other files.
+    shapes.params = "dyn";
   } else {
     hints.set("params", "this approval policy isn't used by any workflow here");
   }

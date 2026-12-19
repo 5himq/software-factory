@@ -110,6 +110,11 @@ export function projectionStore<S extends Views>(
     }
     return structuredClone(definitions[name].initial);
   }
+  /** One projection's row for `stream`, as `state` gives it, with no other row read or parsed. */
+  function row<K extends keyof S & string>(tx: StoreTransaction, name: K, stream: string) {
+    if (!Object.hasOwn(definitions, name)) throw new Error(`unknown projection: ${name}`);
+    return readRow(tx, name, stream);
+  }
   async function state(tx: StoreTransaction, stream: string): Promise<S> {
     return Object.fromEntries(
       await Promise.all(names.map(async (name) => [name, await readRow(tx, name, stream)])),
@@ -166,5 +171,5 @@ export function projectionStore<S extends Views>(
     }
     return { rebuilt, matches };
   }
-  return { transaction, state, apply, replay };
+  return { transaction, state, row, apply, replay };
 }

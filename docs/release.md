@@ -39,28 +39,41 @@ These are separate publishing steps. The GitHub release alone does not enable th
 
 `get.agentrail.co` serves [install/install.sh](../install/install.sh) at `/` and [install/install.ps1](../install/install.ps1) at `/install.ps1`, from a reviewed snapshot of the installers and schemas. [deploy/agentrail-get](../deploy/agentrail-get/README.md) has the Vercel config, which also serves the JSON Schemas at `schemas.agentrail.co`.
 
-`install.sh` is POSIX `sh`. It detects the OS, architecture (an x64 shell under Rosetta gets the arm64 build) and, on Linux, musl versus glibc. It downloads the archive and `SHA256SUMS` with `curl` or `wget`, verifies the archive with `sha256sum`, `shasum -a 256` or `openssl`, and stops before touching the install directories if the checksum does not match. It unpacks to `$FACTORY_PREFIX_DIR/versions/<archive directory>`, points `$FACTORY_PREFIX_DIR/current` at it and links `factory` and `factory-net` into `$FACTORY_INSTALL_DIR`, then prints the `PATH` line to add if that directory is not on `PATH`.
+`install.sh` is POSIX `sh`. It detects the OS, architecture (an x64 shell under Rosetta gets the arm64 build) and, on Linux, musl versus glibc. It downloads the archive and `SHA256SUMS` with `curl` or `wget`, verifies the archive with `sha256sum`, `shasum -a 256` or `openssl`, then verifies the build provenance GitHub attests for the release with `gh attestation verify`. Both checks have to pass before it touches the install directories: `SHA256SUMS` comes from the same origin as the archive, so on its own it catches a corrupted download but not a substituted one. Without `gh` it stops and asks for it, unless you pass `--allow-unverified`. It unpacks to `$FACTORY_PREFIX_DIR/versions/<archive directory>`, points `$FACTORY_PREFIX_DIR/current` at it and links `factory` and `factory-net` into `$FACTORY_INSTALL_DIR`, then prints the `PATH` line to add if that directory is not on `PATH`.
 
 | Setting | Default |
 | --- | --- |
-| `--version <v>` or `FACTORY_VERSION` | `latest`, resolved from the GitHub Releases redirect |
+| `--version <v>` or `FACTORY_VERSION` | the release the installer was staged for (`deploy/agentrail-get/stage.ts` pins it); a source checkout falls back to `latest`, resolved from the GitHub Releases redirect |
 | `FACTORY_RELEASE_BASE_URL` | `https://github.com/agentrail-co/software-factory/releases/download` (HTTPS only, except a server on `127.0.0.1` or `localhost`) |
 | `FACTORY_INSTALL_DIR` | `$HOME/.local/bin` |
 | `FACTORY_PREFIX_DIR` | `$HOME/.local/share/agentrail` |
-| `--enroll <url> <token>`, or `FACTORY_ENROLL_URL` and `FACTORY_ENROLL_TOKEN` | After installing, run `factory runner enroll --url <url> --token <token>` |
+| `FACTORY_ENROLL_URL` and `FACTORY_ENROLL_TOKEN` (preferred), or `--enroll <url> <token>` | After installing, run `factory runner enroll --url <url> --token <token>`. Prefer the environment variables so the single-use token stays out of shell history and the process list. |
 | `--service` | After installing (and enrolling), run `factory runner service install` |
+| `--allow-unverified` | Install without the provenance check when `gh` is not installed |
 
 ```sh
-curl -fsSL https://get.agentrail.co | sh -s -- --enroll https://factory.example.com sfe_... --service
+FACTORY_ENROLL_URL=https://factory.example.com \
+  FACTORY_ENROLL_TOKEN="$(cat enroll.token)" \
+  sh -c "$(curl -fsSL https://get.agentrail.co)" -- --service
 ```
 
-`install.ps1` runs on Windows PowerShell 5.1 and PowerShell 7. It detects x64 or arm64, verifies `factory-<version>-windows-<arch>.zip` with `Get-FileHash -Algorithm SHA256`, extracts it to `%LOCALAPPDATA%\Agentrail\current` and adds `current\bin` to the user `PATH` if it is missing. It takes `-Version`, `-ReleaseBaseUrl`, `-EnrollUrl`, `-Token` and `-InstallService` (or the `FACTORY_*` variables above, plus `FACTORY_PREFIX_DIR`). To pass parameters through `irm`, build a script block:
+The token is read from a file into the environment before the installer runs, so it never lands in shell history or a parent process's argv. The installer passes it to `factory runner enroll` through the environment as well, keeping it off the child's `/proc/<pid>/cmdline`. `--enroll <url> <token>` still works for non-interactive automation.
+
+`install.ps1` runs on Windows PowerShell 5.1 and PowerShell 7. It detects x64 or arm64, verifies `factory-<version>-windows-<arch>.zip` with `Get-FileHash -Algorithm SHA256` and its build provenance with `gh attestation verify`, extracts it to `%LOCALAPPDATA%\Agentrail\current` and adds `current\bin` to the user `PATH` if it is missing. It takes `-Version`, `-ReleaseBaseUrl`, `-EnrollUrl`, `-Token`, `-InstallService` and `-AllowUnverified` (or the `FACTORY_*` variables above, plus `FACTORY_PREFIX_DIR`). To pass parameters through `irm`, build a script block:
 
 ```powershell
-& ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -EnrollUrl https://factory.example.com -Token sfe_... -InstallService
+$env:FACTORY_ENROLL_URL = 'https://factory.example.com'
+$env:FACTORY_ENROLL_TOKEN = (Get-Content enroll.token -Raw).Trim()
+try {
+  & ([scriptblock]::Create((irm https://get.agentrail.co/install.ps1))) -InstallService
+} finally {
+  Remove-Item Env:\FACTORY_ENROLL_URL, Env:\FACTORY_ENROLL_TOKEN -ErrorAction SilentlyContinue
+}
 ```
 
-Enrollment tokens are single use and short lived. Prefer the environment variables on shared machines so the token stays out of shell history.
+The `finally` clears both variables from the session even if the download or install fails before enrollment: the token so a later process started from that session can't inherit a still-usable one, and the URL with it, since the installer requires the pair and a leftover URL alone would fail a later plain install instead of letting it proceed without enrolling. (The POSIX example above already scopes both to the installer process, so neither enters the calling shell.)
+
+Enrollment tokens are single use and short lived, but argv is visible in shell history and in `/proc/<pid>/cmdline` while the installer runs. Prefer `FACTORY_ENROLL_TOKEN` (kept in a file the shell reads, not pasted inline); `-Token <value>` and `--enroll <url> <token>` remain available for scripted non-interactive installs.
 
 The Docker gateway image is built once per machine from the installed release:
 
@@ -91,14 +104,14 @@ The smoke test extracts the archive into a fresh directory outside the checkout.
 Download `SHA256SUMS` alongside the archives. From that directory, run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS. If you downloaded a single archive, check just its line.
 
 ```sh
-grep '  factory-0.2.1-darwin-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -
+grep '  factory-0.3.0-darwin-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c -
 ```
 
-On Windows, compare the line for your archive with `(Get-FileHash -Algorithm SHA256 factory-0.2.1-windows-x64.zip).Hash`. The installers do this check for you.
+On Windows, compare the line for your archive with `(Get-FileHash -Algorithm SHA256 factory-0.3.0-windows-x64.zip).Hash`. The installers do this check for you.
 
-Each archive also has a build provenance attestation. With the GitHub CLI, run `gh attestation verify factory-0.2.1-linux-x64.tar.gz --repo agentrail-co/software-factory`.
+Each archive also has a build provenance attestation. With the GitHub CLI, run `gh attestation verify factory-0.3.0-linux-x64.tar.gz --repo agentrail-co/software-factory`.
 
-Darwin builds are signed ad hoc. After verifying a downloaded archive, clear its quarantine attribute before extraction with `xattr -d com.apple.quarantine factory-0.2.1-darwin-arm64.tar.gz`.
+Darwin builds are signed ad hoc. After verifying a downloaded archive, clear its quarantine attribute before extraction with `xattr -d com.apple.quarantine factory-0.3.0-darwin-arm64.tar.gz`.
 
 ## Runtime sources and rebuilding
 

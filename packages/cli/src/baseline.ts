@@ -44,7 +44,7 @@ import {
 import { BASELINE_EXIT, type BaselineArgs } from "./baseline-args.ts";
 import { defaultSeams } from "./defaults.ts";
 import { detectStack } from "./detect.ts";
-import { loadFactoryConfig } from "./gate-config.ts";
+import { allowDirect, loadFactoryConfig } from "./gate-config.ts";
 import type { CommandRuntime } from "./schemas-cmd.ts";
 import type { Seams } from "./seams.ts";
 
@@ -318,20 +318,7 @@ export async function runBaseline(
             settings: { isolation: args.isolation, containerPrefix: "agentrail-baseline" },
             evidence,
             runner: plan.runner,
-            runners:
-              args.isolation === "local"
-                ? Object.fromEntries(
-                    Object.entries(config.runners).map(([name, spec]) => [
-                      name,
-                      {
-                        ...spec,
-                        isolation: spec.isolation?.includes("direct")
-                          ? spec.isolation
-                          : [...(spec.isolation ?? []), "direct" as const],
-                      },
-                    ]),
-                  )
-                : config.runners,
+            runners: args.isolation === "local" ? allowDirect(config.runners) : config.runners,
           }),
         reader: {
           patch: async () => "",

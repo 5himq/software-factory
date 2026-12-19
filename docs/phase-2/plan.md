@@ -6,7 +6,7 @@
 
 **Exit still open:** live checks (Phase 0/1/2 real services, two machines on a tailnet, Slack app reinstall with `channels:history`/`groups:history`/`im:history`) and the 4-week design-partner pilot (3–5 teams). All Phase 2 carry-over fixes, missing wires, and technical debt are tracked in [docs/phase-3/plan.md](../phase-3/plan.md).
 
-The goal, scope and exit criteria are in [architecture-plan §9, Phase 2](../architecture-plan.md#phase-2-team-on-peer-machines-release-02-8-weeks). The design behind them is in §5.2, §5.3, §5.6–§5.9, §2.5, §3.3 and §5.12. This file is the task board.
+The goal, scope and exit criteria are in [architecture-plan §9, Phase 2](../architecture-plan.md#phase-2-team-on-peer-machines-release-02-8-weeks--code-built-on-fixtures-prs-1922-merged-pr-23-ready-live-checks--pilot-still-open). The design behind them is in §5.2, §5.3, §5.6–§5.9, §2.5, §3.3 and §5.12. This file is the task board.
 
 The lead (Opus 5.5) owns this board:
 

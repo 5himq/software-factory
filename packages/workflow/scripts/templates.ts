@@ -7,10 +7,11 @@
  */
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 
-const dir = new URL("../templates/", import.meta.url).pathname;
+const dir = fileURLToPath(new URL("../templates/", import.meta.url));
 const check = process.argv.includes("--check");
 let stale = 0;
 for (const file of readdirSync(dir).filter((f) => f.endsWith(".yaml"))) {

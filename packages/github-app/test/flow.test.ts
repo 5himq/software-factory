@@ -1,5 +1,8 @@
+import { createConnection } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createAppFromManifest } from "../src/index.ts";
+import { listenLoopback } from "../src/loopback.ts";
+import { unescapeHtml } from "../src/testing/browser.ts";
 import { type FakeGitHub, startFakeGitHub, visitAsOwner } from "../src/testing/index.ts";
 import { getWithHost, isClosed, runFlow } from "./support.ts";
 
@@ -255,6 +258,111 @@ describe("createAppFromManifest", () => {
       });
       expect(result.ok ? "ok" : result.error.code).toBe("invalid_options");
       expect(opened).toBe(false);
+    }
+  });
+
+  it("finishes the flow even if the browser disconnects during code exchange", async () => {
+    let markExchangeStarted!: () => void;
+    const exchangeStarted = new Promise<void>((resolve) => {
+      markExchangeStarted = resolve;
+    });
+    let releaseExchange!: () => void;
+    const allowExchange = new Promise<void>((resolve) => {
+      releaseExchange = resolve;
+    });
+
+    const run = await runFlow(
+      fake,
+      {
+        fetch: async (input, init) => {
+          markExchangeStarted();
+          await allowExchange;
+          return fetch(input, init);
+        },
+      },
+      async (startUrl) => {
+        const start = await fetch(startUrl);
+        const startPage = await start.text();
+        const action = /<form[^>]*\saction="([^"]*)"/.exec(startPage)?.[1];
+        const value = /<input type="hidden" name="manifest" value="([^"]*)">/.exec(startPage)?.[1];
+        if (action === undefined || value === undefined) throw new Error("missing manifest form");
+
+        const redirectRes = await fetch(unescapeHtml(action), {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ manifest: unescapeHtml(value) }).toString(),
+          redirect: "manual",
+        });
+        const location = redirectRes.headers.get("location");
+        if (!location) throw new Error("missing redirect location");
+        const callbackUrl = new URL(location);
+
+        const sock = createConnection(Number(callbackUrl.port), "127.0.0.1", () => {
+          sock.write(
+            `GET ${callbackUrl.pathname}${callbackUrl.search} HTTP/1.1\r\nHost: 127.0.0.1:${callbackUrl.port}\r\n\r\n`,
+          );
+        });
+        sock.on("error", () => {});
+        await exchangeStarted;
+        await new Promise<void>((resolve) => {
+          sock.once("close", () => resolve());
+          sock.destroy();
+        });
+        // Give the server a tick to process the peer disconnect before the exchange finishes.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        releaseExchange();
+        throw new Error("browser disconnected");
+      },
+    );
+
+    if (!run.result.ok) throw new Error(run.result.error.message);
+    expect(run.result.value.credentials.id).toBe(fake.apps[0]?.id);
+    expect(await isClosed(run.startUrl ?? "")).toBe(true);
+  });
+
+  it("invokes loopback afterSend once if the client drops before the handler returns", async () => {
+    let markEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      markEntered = resolve;
+    });
+    let releaseHandler!: () => void;
+    const allowReturn = new Promise<void>((resolve) => {
+      releaseHandler = resolve;
+    });
+    let afterCalls = 0;
+    let markAfter!: () => void;
+    const afterDone = new Promise<void>((resolve) => {
+      markAfter = resolve;
+    });
+
+    const server = await listenLoopback(async () => {
+      markEntered();
+      await allowReturn;
+      return {
+        response: new Response("ok"),
+        afterSend: () => {
+          afterCalls++;
+          markAfter();
+        },
+      };
+    });
+
+    try {
+      const sock = createConnection(server.port, "127.0.0.1", () => {
+        sock.write(`GET /callback HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\n\r\n`);
+      });
+      sock.on("error", () => {});
+      await entered;
+      await new Promise<void>((resolve) => {
+        sock.once("close", () => resolve());
+        sock.destroy();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      releaseHandler();
+      await afterDone;
+      expect(afterCalls).toBe(1);
+    } finally {
+      await server.close();
     }
   });
 });

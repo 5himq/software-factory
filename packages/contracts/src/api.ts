@@ -70,6 +70,7 @@ import type {
   User,
   WorkItem,
 } from "./generated/index.ts";
+import { isBoundedText, isClosedArray, isPlainClosedRecord } from "./mobile.ts";
 
 export const API_PREFIX = "/api/v0";
 
@@ -200,6 +201,48 @@ export type ApprovalView = {
 /** A comment on a plan, anchored to a line of the plan's Markdown when it has one. */
 export type PlanComment = NonNullable<ApprovalDecidedPayload["comments"]>[number];
 
+export type DiffLineComment = {
+  /** Repository-relative path (validated: no traversal, no NUL). */
+  path: string;
+  side: "old" | "new";
+  line: number;
+  endLine?: number;
+  body: string;
+  artifactHash?: Sha256;
+};
+
+export function isRepositoryRelativePath(path: unknown): path is string {
+  return (
+    isBoundedText(path, 4096) &&
+    !/^[A-Za-z]:/.test(path) &&
+    !path.includes("\\") &&
+    !path.includes("\0") &&
+    path.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+  );
+}
+
+function isDiffLineComment(value: unknown): value is DiffLineComment {
+  if (!isPlainClosedRecord(value, ["path", "side", "line", "body"], ["endLine", "artifactHash"]))
+    return false;
+  const { path, side, line, body, endLine, artifactHash } = value;
+  return (
+    isRepositoryRelativePath(path) &&
+    (side === "old" || side === "new") &&
+    typeof line === "number" &&
+    Number.isSafeInteger(line) &&
+    line > 0 &&
+    (!Object.hasOwn(value, "endLine") ||
+      (typeof endLine === "number" && Number.isSafeInteger(endLine) && endLine >= line)) &&
+    isBoundedText(body, 4000) &&
+    (!Object.hasOwn(value, "artifactHash") ||
+      (typeof artifactHash === "string" && /^sha256:[a-f0-9]{64}$/.test(artifactHash)))
+  );
+}
+
+export function parseDiffLineComments(value: unknown): DiffLineComment[] | undefined {
+  if (isClosedArray(value, 100, isDiffLineComment)) return value;
+}
+
 export type QuestionView = {
   questionId: string;
   stage: StageInstance;
@@ -257,6 +300,7 @@ export type RunActionRequest =
       comment?: string;
       /** Plan review: comments anchored to lines of the plan. */
       comments?: PlanComment[];
+      diffComments?: DiffLineComment[];
     }
   /** Answer the question the agent asked. */
   | { kind: "answer"; questionId: string; text: string }
@@ -267,7 +311,17 @@ export type RunActionRequest =
    * ends). Live guidance needs a running attempt (otherwise 409 `not_applicable`), comes only from
    * the run's steerers, and is at most 4,000 characters. Without `live`, as before.
    */
-  | { kind: "guide"; message: string; live?: "interrupt" | "next_turn" }
+  | {
+      kind: "guide";
+      message: string;
+      live?: "interrupt" | "next_turn";
+      diffComments?: DiffLineComment[];
+      attachments?: {
+        mediaType: "image/png" | "image/jpeg" | "image/webp" | "text/markdown";
+        label?: string;
+        dataBase64: string;
+      }[];
+    }
   /**
    * Try again after a block or a failed stage. Phase 2 (ADR-0018): with `effect`, re-request that
    * effect under its own idempotency key, after its outcome was unknown (`outcome_unknown`): its

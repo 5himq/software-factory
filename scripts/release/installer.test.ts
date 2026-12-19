@@ -1,5 +1,6 @@
 import { execFile, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -8,12 +9,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { checksums, writeTarGz, writeZipArchive } from "./build.ts";
 import { homebrewFormula } from "./homebrew.ts";
@@ -47,7 +49,9 @@ async function syntheticRelease(target: Target, out: string): Promise<string> {
   mkdirSync(join(stage, name, "share/factory/web"), { recursive: true });
   writeFileSync(
     join(stage, name, `bin/factory${exe}`),
-    `#!/bin/sh\nif [ "$1" = --version ]; then echo ${VERSION}; else echo "$*" >> "$FACTORY_TEST_LOG"; fi\n`,
+    // Logs each invocation's argv; for `runner enroll` it also records the enrollment token it
+    // received in the environment, so a test can prove the token travels by env and not on argv.
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo ${VERSION}; else echo "$*" >> "$FACTORY_TEST_LOG"; if [ "$1 $2" = "runner enroll" ]; then echo "env FACTORY_ENROLL_TOKEN=\${FACTORY_ENROLL_TOKEN:-}" >> "$FACTORY_TEST_LOG"; fi; fi\n`,
   );
   writeFileSync(join(stage, name, `bin/factory-net${exe}`), "#!/bin/sh\necho factory-net\n");
   writeFileSync(join(stage, name, "share/factory/web/index.html"), "<!doctype html>\n");
@@ -74,6 +78,77 @@ async function serve(root: string): Promise<{ server: Server; url: string; reque
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return { server, url: `http://127.0.0.1:${port}`, requests };
+}
+
+/**
+ * A `gh` stub first on PATH that records its arguments and exits with `code`, so a test can decide
+ * whether provenance verification passes without reaching GitHub.
+ */
+function stubGh(code: number): { dir: string; log: string } {
+  const stub = join(dir, `gh-${code}`);
+  mkdirSync(stub, { recursive: true });
+  const log = join(stub, "gh.log");
+  if (process.platform === "win32") {
+    // Windows runs a gh.cmd, not an extensionless script.
+    writeFileSync(join(stub, "gh.cmd"), `@echo off\r\n>>"${log}" echo %*\r\nexit /b ${code}\r\n`);
+  } else {
+    writeFileSync(join(stub, "gh"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit ${code}\n`);
+    chmodSync(join(stub, "gh"), 0o755);
+  }
+  return { dir: stub, log };
+}
+
+/** The current PATH with the stub first; the stub shadows any real `gh`. */
+const pathWithGh = (stub: string) => [stub, process.env.PATH ?? ""].join(delimiter);
+
+/** The current PATH with every directory that ships a gh removed. */
+function withoutGh(): string {
+  const names = ["gh", "gh.exe", "gh.cmd", "gh.bat"];
+  return (process.env.PATH ?? "")
+    .split(delimiter)
+    .filter((entry) => entry && !names.some((name) => existsSync(join(entry, name))))
+    .join(delimiter);
+}
+
+/**
+ * A PATH whose tools are the ones the sh installer needs, with no `gh` in it. On Linux the real gh
+ * sits in the same directory as the core utilities, so dropping that directory is not an option.
+ */
+function posixPathWithoutGh(): string {
+  const bin = join(dir, "bin-nogh");
+  mkdirSync(bin, { recursive: true });
+  const tools = [
+    "sh",
+    "pwsh",
+    "curl",
+    "wget",
+    "tar",
+    "gzip",
+    "sha256sum",
+    "shasum",
+    "openssl",
+    "awk",
+    "mktemp",
+    "uname",
+    "ls",
+    "ldd",
+    "sed",
+    "tr",
+    "rm",
+    "mv",
+    "ln",
+    "mkdir",
+    "chmod",
+    "cat",
+  ];
+  for (const tool of tools) {
+    const found = (process.env.PATH ?? "")
+      .split(":")
+      .map((entry) => join(entry, tool))
+      .find((candidate) => existsSync(candidate));
+    if (found) symlinkSync(found, join(bin, tool));
+  }
+  return bin;
 }
 
 interface Run {
@@ -107,7 +182,9 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
     const installDir = join(home, "bin");
     const prefixDir = join(home, "agentrail");
     const env = {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      // The installer verifies the release provenance; these fixtures are not attested, so the
+      // default run gets a gh that accepts them. The provenance tests below supply their own.
+      PATH: pathWithGh(stubGh(0).dir),
       HOME: home,
       FACTORY_VERSION: VERSION,
       FACTORY_RELEASE_BASE_URL: served.url,
@@ -149,6 +226,33 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
     }
   });
 
+  it("installs the staged pinned version by default, without resolving `latest`", async () => {
+    const { target, served, env } = await setup();
+    try {
+      // Mimic the staging step replacing the placeholder with a pinned release.
+      const pinned = join(dir, "install-pinned.sh");
+      writeFileSync(
+        pinned,
+        readFileSync(INSTALL_SH, "utf8").replaceAll("__FACTORY_PINNED_VERSION__", VERSION),
+      );
+      // No FACTORY_VERSION, and a latest URL that would fail if it were consulted: a pinned
+      // installer must go straight to the staged version.
+      const { FACTORY_VERSION: _drop, ...rest } = env;
+      const result = await run("sh", [pinned], {
+        ...rest,
+        FACTORY_LATEST_URL: "https://127.0.0.1:1/never",
+      });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain(`installing factory ${VERSION} for ${target}`);
+      expect(served.requests).toEqual([
+        `/v${VERSION}/SHA256SUMS`,
+        `/v${VERSION}/factory-${VERSION}-${target}.tar.gz`,
+      ]);
+    } finally {
+      served.server.close();
+    }
+  });
+
   it("enrolls the runner and installs the service when asked", async () => {
     const { served, env } = await setup();
     try {
@@ -158,9 +262,15 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
         env,
       );
       expect(result.code).toBe(0);
-      expect(readFileSync(env.FACTORY_TEST_LOG, "utf8")).toBe(
-        "runner enroll --url https://factory.example.test --token sfe_test-token\nrunner service install\n",
+      const log = readFileSync(env.FACTORY_TEST_LOG, "utf8");
+      // The token reaches `factory runner enroll` through the environment, never its argv, so it
+      // stays out of the process list; the enroll argv carries only the public URL.
+      expect(log).toBe(
+        "runner enroll --url https://factory.example.test\n" +
+          "env FACTORY_ENROLL_TOKEN=sfe_test-token\n" +
+          "runner service install\n",
       );
+      expect(log).not.toContain("--token");
     } finally {
       served.server.close();
     }
@@ -176,6 +286,55 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
       expect(existsSync(installDir)).toBe(false);
       expect(existsSync(prefixDir)).toBe(false);
       expect(existsSync(env.FACTORY_TEST_LOG)).toBe(false);
+    } finally {
+      served.server.close();
+    }
+  });
+
+  it("verifies the release provenance, and refuses a release it cannot verify", async () => {
+    const { served, installDir, prefixDir, env } = await setup();
+    try {
+      const failing = stubGh(1);
+      const refused = await run("sh", [INSTALL_SH], { ...env, PATH: pathWithGh(failing.dir) });
+      expect(refused.code).not.toBe(0);
+      expect(refused.stderr).toContain("provenance");
+      expect(existsSync(prefixDir)).toBe(false);
+
+      const passing = stubGh(0);
+      const result = await run("sh", [INSTALL_SH], { ...env, PATH: pathWithGh(passing.dir) });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("provenance verified");
+      expect(readFileSync(passing.log, "utf8").trim()).toMatch(
+        /^attestation verify \S*factory-9\.9\.9-\S+\.tar\.gz --repo agentrail-co\/software-factory --source-ref refs\/tags\/v9\.9\.9 --signer-workflow agentrail-co\/software-factory\/\.github\/workflows\/release\.yml$/,
+      );
+      expect(existsSync(join(installDir, "factory"))).toBe(true);
+    } finally {
+      served.server.close();
+    }
+  });
+
+  it("refuses to install without gh, and installs unverified only when asked", async () => {
+    const { served, installDir, prefixDir, env } = await setup();
+    const PATH = posixPathWithoutGh();
+    try {
+      const refused = await run("sh", [INSTALL_SH], { ...env, PATH });
+      expect(refused.code).not.toBe(0);
+      expect(refused.stderr).toContain("gh");
+      expect(existsSync(prefixDir)).toBe(false);
+
+      const asked = await run("sh", [INSTALL_SH, "--allow-unverified"], { ...env, PATH });
+      expect(asked.code).toBe(0);
+      expect(asked.stdout).toContain("provenance was not verified");
+      expect(existsSync(join(installDir, "factory"))).toBe(true);
+
+      // The flag only covers a missing gh: it does not waive a verification that ran and failed.
+      const failing = stubGh(1);
+      const bypass = await run("sh", [INSTALL_SH, "--allow-unverified"], {
+        ...env,
+        PATH: pathWithGh(failing.dir),
+      });
+      expect(bypass.code).not.toBe(0);
+      expect(bypass.stderr).toContain("provenance");
     } finally {
       served.server.close();
     }
@@ -215,24 +374,35 @@ describe.skipIf(process.platform === "win32")("install.sh", () => {
 const pwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status === 0;
 
 describe.skipIf(!pwsh)("install.ps1", () => {
-  it("installs the verified Windows archive and fails closed on a bad checksum", async () => {
+  async function setupPs1() {
     const arch = process.arch === "arm64" ? "arm64" : "x64";
     const target: Target = `windows-${arch}`;
     const releases = join(dir, "releases");
     const out = join(releases, `v${VERSION}`);
     const archive = await syntheticRelease(target, out);
     const sums = await checksums(out, [archive]);
+    writeFileSync(join(out, "SHA256SUMS"), sums);
     const served = await serve(releases);
     const prefixDir = join(dir, "Agentrail");
     // Windows PowerShell needs SystemRoot and friends, so keep the rest of the environment.
     const env = {
       ...(process.env as Record<string, string>),
+      PATH: pathWithGh(stubGh(0).dir),
       HOME: dir,
       FACTORY_VERSION: VERSION,
       FACTORY_RELEASE_BASE_URL: served.url,
       FACTORY_PREFIX_DIR: prefixDir,
     };
-    const install = () => run("pwsh", ["-NoProfile", "-NonInteractive", "-File", INSTALL_PS1], env);
+    const install = (PATH = env.PATH, extra: string[] = []) =>
+      run("pwsh", ["-NoProfile", "-NonInteractive", "-File", INSTALL_PS1, ...extra], {
+        ...env,
+        PATH,
+      });
+    return { sums, out, served, prefixDir, install, env, current: join(prefixDir, "current") };
+  }
+
+  it("installs the verified Windows archive and fails closed on a bad checksum", async () => {
+    const { sums, out, served, install, current } = await setupPs1();
     try {
       writeFileSync(
         join(out, "SHA256SUMS"),
@@ -241,15 +411,75 @@ describe.skipIf(!pwsh)("install.ps1", () => {
       const tampered = await install();
       expect(tampered.code).not.toBe(0);
       expect(`${tampered.stdout}${tampered.stderr}`).toContain("checksum mismatch");
-      expect(existsSync(join(prefixDir, "current"))).toBe(false);
+      expect(existsSync(current)).toBe(false);
 
       writeFileSync(join(out, "SHA256SUMS"), sums);
       const result = await install();
       expect(result.code).toBe(0);
       expect(result.stdout).toContain("checksum verified");
       for (const binary of ["factory.exe", "factory-net.exe"])
-        expect(existsSync(join(prefixDir, "current/bin", binary))).toBe(true);
-      expect(existsSync(join(prefixDir, "current/share/factory/web/index.html"))).toBe(true);
+        expect(existsSync(join(current, "bin", binary))).toBe(true);
+      expect(existsSync(join(current, "share/factory/web/index.html"))).toBe(true);
+    } finally {
+      served.server.close();
+    }
+  }, 30_000);
+
+  it("installs the staged pinned version by default, without resolving `latest`", async () => {
+    const { served, env, current } = await setupPs1();
+    try {
+      const pinned = join(dir, "install-pinned.ps1");
+      writeFileSync(
+        pinned,
+        readFileSync(INSTALL_PS1, "utf8").replaceAll("__FACTORY_PINNED_VERSION__", VERSION),
+      );
+      // No FACTORY_VERSION: a pinned installer must install the staged version on its own. The
+      // fixture serves only v9.9.9, so installing it confirms the baked pin drove the version and
+      // the GitHub `latest` redirect was never consulted.
+      const { FACTORY_VERSION: _drop, ...rest } = env;
+      const result = await run("pwsh", ["-NoProfile", "-NonInteractive", "-File", pinned], rest);
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain(`installing factory ${VERSION} for windows-`);
+      for (const binary of ["factory.exe", "factory-net.exe"])
+        expect(existsSync(join(current, "bin", binary))).toBe(true);
+    } finally {
+      served.server.close();
+    }
+  }, 30_000);
+
+  it("verifies the release provenance, and refuses a release it cannot verify", async () => {
+    const { served, install, current } = await setupPs1();
+    try {
+      const failing = stubGh(1);
+      const refused = await install(pathWithGh(failing.dir));
+      expect(refused.code).not.toBe(0);
+      expect(`${refused.stdout}${refused.stderr}`).toContain("provenance");
+      expect(existsSync(current)).toBe(false);
+
+      // On Windows the real PATH minus every directory that ships a gh; on POSIX the minimal
+      // toolset above, which has pwsh but no gh (pwsh's own directory can sit next to gh).
+      const noGh = process.platform === "win32" ? withoutGh() : posixPathWithoutGh();
+      const missing = await install(noGh);
+      expect(missing.code).not.toBe(0);
+      expect(`${missing.stdout}${missing.stderr}`).toContain("gh");
+      expect(existsSync(current)).toBe(false);
+
+      // -AllowUnverified covers a missing gh, and does not waive a verification that failed.
+      const asked = await install(noGh, ["-AllowUnverified"]);
+      expect(asked.code).toBe(0);
+      expect(asked.stdout).toContain("provenance was not verified");
+      const bypass = await install(pathWithGh(failing.dir), ["-AllowUnverified"]);
+      expect(bypass.code).not.toBe(0);
+      expect(`${bypass.stdout}${bypass.stderr}`).toContain("provenance");
+
+      const passing = stubGh(0);
+      const result = await install(pathWithGh(passing.dir));
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("provenance verified");
+      expect(readFileSync(passing.log, "utf8").trim()).toMatch(
+        /attestation verify .*\.zip --repo agentrail-co\/software-factory --source-ref refs\/tags\/v9\.9\.9 --signer-workflow agentrail-co\/software-factory\/\.github\/workflows\/release\.yml$/,
+      );
+      expect(existsSync(join(current, "bin/factory.exe"))).toBe(true);
     } finally {
       served.server.close();
     }

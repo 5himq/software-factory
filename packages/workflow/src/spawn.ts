@@ -26,6 +26,8 @@
  * Everything the decider reads is pure and here; what reads other runs is asynchronous and runs
  * in the engine, before or beside the transaction that decides.
  */
+
+import type { CelShape } from "@agentrail/cel";
 import {
   type RiskTier,
   type SpawnStage,
@@ -35,6 +37,7 @@ import {
 } from "@agentrail/contracts";
 import type { Json } from "@agentrail/core";
 import { canonical, sha256Hex } from "./canonical.ts";
+import { inexactInteger } from "./cel.ts";
 import type { CompiledWorkflow } from "./compile.ts";
 import type {
   BlobStore,
@@ -132,15 +135,23 @@ export type ParamTypes = Record<string, string>;
 export const paramTypes = (declared: Record<string, unknown> | undefined): ParamTypes =>
   Object.fromEntries(Object.entries(declared ?? {}).map(([k, v]) => [k, jsonType(v)]));
 
-/** Why `params` don't fit a workflow's declared ones; undefined when they do. */
+/**
+ * Why `params` don't fit a workflow's declared ones; undefined when they do. With the workflow's
+ * `paramShape`, a fraction where a default is written as an integer doesn't fit either, as the
+ * coordinator refuses it when the child is submitted (`paramsFor`).
+ */
 export function paramProblem(
   params: Record<string, unknown> | undefined,
   declared: ParamTypes,
+  shape?: CelShape,
 ): string | undefined {
   for (const [key, value] of Object.entries(params ?? {})) {
     if (!Object.hasOwn(declared, key)) return `the child workflow declares no parameter ${key}`;
     if (jsonType(value) !== declared[key])
       return `parameter ${key} must be ${declared[key]}, not ${jsonType(value)}`;
+    const inexact = inexactInteger({ [key]: value }, shape);
+    if (inexact !== undefined)
+      return `parameter ${inexact} must be a whole number, as its default is written`;
   }
   return undefined;
 }
@@ -199,6 +210,7 @@ export function checkTaskList(
   content: unknown,
   cap: number = SPAWN_LIMITS.maxChildren,
   declared?: ParamTypes,
+  shape?: CelShape,
 ): { ok: true; tasks: SpawnTask[] } | { ok: false; problems: string[] } {
   if (content === undefined)
     return { ok: false, problems: ["the task list couldn't be read as JSON"] };
@@ -234,7 +246,7 @@ export function checkTaskList(
     problems.push(`the list has ${tasks.length} tasks, and this stage creates at most ${cap}`);
   if (declared)
     for (const t of tasks) {
-      const bad = paramProblem(t.params, declared);
+      const bad = paramProblem(t.params, declared, shape);
       if (bad) problems.push(`task ${t.id}: ${bad}`);
     }
   return problems.length > 0 ? { ok: false, problems: problems.slice(0, 10) } : { ok: true, tasks };
@@ -636,7 +648,7 @@ export async function plannedTasks(
   } catch {
     content = undefined;
   }
-  const checked = checkTaskList(content, childCap(stage), target?.params);
+  const checked = checkTaskList(content, childCap(stage), target?.params, target?.paramShape);
   if (!checked.ok) return no("invalid_tasks", checked.problems.join("; "), false);
   return { ok: true, stage, tasks: checked.tasks, destinations };
 }

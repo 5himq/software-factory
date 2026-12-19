@@ -1,0 +1,78 @@
+// Installers for the Electron shell. `bun run --cwd apps/mac electron:package` builds what they
+// contain first. Every path is relative to apps/mac.
+{
+  appId: "co.agentrail.factory",
+  productName: "Agentrail Factory",
+  copyright: "Apache-2.0",
+  electronVersion: "45.4.1",
+  directories: { app: "electron/dist", output: "build/electron", buildResources: "." },
+  // Everything is bundled. Left to itself the packager adds the workspace's node_modules.
+  files: ["**/*", "!**/node_modules/**"],
+  asar: true,
+  // Nothing here is compiled for Electron, so there is nothing to rebuild.
+  npmRebuild: false,
+  publish: null,
+  protocols: [{ name: "AgentRail link", schemes: ["agentrail"] }],
+
+  // The engine is the compiled `factory`, for the machine this runs on: build each platform's
+  // installer on that platform.
+  extraResources: [
+    { from: "../web/dist", to: "web" },
+    { from: "build/release.json", to: "release.json" },
+  ],
+
+  electronFuses: {
+    // The packaged app can't be turned into a plain Node by its environment or arguments.
+    runAsNode: false,
+    enableNodeOptionsEnvironmentVariable: false,
+    enableNodeCliInspectArguments: false,
+    enableEmbeddedAsarIntegrityValidation: true,
+    onlyLoadAppFromAsar: true,
+  },
+
+  // macOS, Apple silicon. Signed with the Developer ID in the Keychain (CSC_NAME) and notarized
+  // with APPLE_KEYCHAIN_PROFILE. Without them, pass `-c.mac.identity=- -c.mac.notarize=false`
+  // for an ad-hoc build that runs on this Mac only.
+  // The hardened runtime's exceptions are the ones the shipped app has (Bun's JIT, native
+  // addons), and the bundled engine gets the same.
+  mac: {
+    category: "public.app-category.developer-tools",
+    icon: "shell/icon.iconset/icon_512x512@2x.png",
+    target: [
+      { target: "dmg", arch: ["arm64"] },
+      // The updater installs the zip.
+      { target: "zip", arch: ["arm64"] },
+    ],
+    extraResources: [{ from: "../../packages/cli/dist/factory", to: "engine/factory" }],
+    binaries: ["Contents/Resources/engine/factory"],
+    hardenedRuntime: true,
+    gatekeeperAssess: false,
+    entitlements: "scripts/entitlements.plist",
+    entitlementsInherit: "scripts/entitlements.plist",
+    notarize: true,
+    minimumSystemVersion: "14.0",
+    // In the menu bar, and in the Dock while it runs.
+    extendInfo: { LSUIElement: false },
+  },
+
+  // Windows and Linux are configured but have never been built or run. Both need a `factory`
+  // and a `factoryd` for the platform, a signing identity (Windows), and an update path: the
+  // in-app updater is macOS only. On Linux, safeStorage needs a Secret Service (GNOME Keyring,
+  // KWallet); without one the app keeps logins in memory.
+  win: {
+    icon: "shell/icon.iconset/icon_256x256.png",
+    target: [{ target: "nsis", arch: ["x64"] }],
+    extraResources: [{ from: "../../packages/cli/dist/factory.exe", to: "engine/factory.exe" }],
+  },
+  nsis: { oneClick: false, perMachine: false },
+  linux: {
+    category: "Development",
+    icon: "shell/icon.iconset",
+    target: [
+      { target: "AppImage", arch: ["x64"] },
+      { target: "deb", arch: ["x64"] },
+    ],
+    maintainer: "AgentRail",
+    extraResources: [{ from: "../../packages/cli/dist/factory", to: "engine/factory" }],
+  },
+}

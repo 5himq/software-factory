@@ -12,6 +12,16 @@ The event catalog adds iteration selection, durable waits, calendar evidence, au
 
 Intake accepts Azure DevOps and Forgejo sources with origin-scoped identities. SCIM synchronization, tombstone and revocation facts are tenant- and connection-scoped. Deactivation and the revocation generation advance must commit atomically. The legacy directory reader refuses these facts until SCIM replay is available.
 
+## Unreleased (namespaced upstream model ids)
+
+Additive, so every selector that validated before still does. `common.schema.json`'s `ModelSelector`
+and `ConcreteModel` accept further `/`-separated segments after the vendor, because OpenRouter,
+Together, Fireworks and Hugging Face-backed vLLM servers name a model with its own owner:
+`openai/Qwen/Qwen2.5-Coder-7B-Instruct`, `openai/meta-llama/llama-3.3-70b-instruct:free`. Each
+segment still starts with a letter or digit, so an empty segment, a `.` or a `..` is not a model,
+and whitespace and control characters remain refused. Everything after the first `/` is the id the
+upstream is asked for.
+
 ## Phase 3 Wave 1c
 
 Run limits accept an optional nonnegative integer `max_tokens`. Workflow approval overrides

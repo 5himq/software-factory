@@ -22,6 +22,12 @@ import {
   sessionName,
   workspaceName,
 } from "./security.ts";
+import {
+  cleanUserAgent,
+  makeSessionRoom,
+  type SessionRecord,
+  sessionLifetime,
+} from "./sessions.ts";
 import { digest } from "./storage.ts";
 export type Identity = { user?: User; activeId?: string };
 export type Session = (state: Catalog, identity: Identity) => unknown;
@@ -29,19 +35,45 @@ export type Cookie = (name: string, value: string) => void;
 export async function identify(
   state: Catalog,
   tx: StoreTransaction,
-  token: string | undefined,
+  tokens: readonly string[],
   selected: string | undefined,
   directory?: HostedDirectory,
-): Promise<Identity> {
-  if (!token) return {};
-  const record = JSON.parse((await tx.get("checkpoint", `session/${digest(token)}`)) ?? "null");
-  const user =
-    record && record.until > Date.now()
-      ? state.users.find((u) => u.id === record.userId)
-      : undefined;
-  if (!user || (directory && !directory.eligible(user.id, record.generation))) return {};
+): Promise<Identity & { sessionKey?: string }> {
+  // The caller's order decides, and it presents the `__Host-` credential first. Recency must not:
+  // only a host-marked cookie is beyond a sibling or parent host's reach, so letting a newer
+  // unmarked bare cookie outrank a live prefixed one would let a subdomain that can set a
+  // `Domain=` cookie fix the session of whoever it targets — the very thing the prefix prevents.
+  // A mixed-version deployment still resolves: this version mirrors each nonce it issues to the
+  // bare name, so an older server's sign-in or logout revokes the prefixed nonce too, and the
+  // first live credential is then the newer bare one.
+  let chosen: { user: User; sessionKey: string; record: SessionRecord } | undefined;
+  for (const token of tokens) {
+    const sessionKey = digest(token);
+    const record: SessionRecord | null = JSON.parse(
+      (await tx.get("checkpoint", `session/${sessionKey}`)) ?? "null",
+    );
+    const user =
+      record && record.until > Date.now()
+        ? state.users.find((u) => u.id === record.userId)
+        : undefined;
+    if (!record || !user || (directory && !directory.eligible(user.id, record.generation)))
+      continue;
+    chosen = { user, sessionKey, record };
+    break;
+  }
+  if (!chosen) return {};
+  const { user, sessionKey, record } = chosen;
+  const issuedAt = record.createdAt ?? record.until - sessionLifetime;
+  const seen = Date.now();
+  if (seen - (record.lastSeenAt ?? issuedAt) >= 60_000)
+    await tx.put(
+      "checkpoint",
+      `session/${sessionKey}`,
+      JSON.stringify({ ...record, lastSeenAt: seen }),
+    );
   return {
     user,
+    sessionKey,
     ...(selected &&
       state.workspaces.some(
         (w) => w.id === selected && w.members.some((m) => m.userId === user.id),
@@ -53,15 +85,17 @@ export async function auth(
   b: Record<string, unknown>,
   state: Catalog,
   tx: StoreTransaction,
-  token: string | undefined,
+  tokens: readonly string[],
   cookie: Cookie,
   session: Session,
   directory?: HostedDirectory,
   throttle?: MobileLoginThrottle,
   ip?: string,
+  userAgent?: string,
+  secureSession = false,
 ) {
   if (route === "logout") {
-    if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
+    for (const token of tokens) await tx.put("checkpoint", `session/${digest(token)}`, "null");
     cookie(sessionName, "");
     cookie(workspaceName, "");
     return Response.json({ ok: true });
@@ -96,16 +130,23 @@ export async function auth(
   // Rotate the session: a login/register burns the presented session record
   // instead of leaving a possibly fixed or stolen token valid alongside the
   // fresh one (same revocation as logout).
-  if (token) await tx.put("checkpoint", `session/${digest(token)}`, "null");
-  const nonce = id(),
-    active = state.workspaces.find((w) => w.members.some((m) => m.userId === user.id));
+  for (const token of tokens) await tx.put("checkpoint", `session/${digest(token)}`, "null");
+  const nonce = secureSession ? `host-${id()}` : id(),
+    active = state.workspaces.find((w) => w.members.some((m) => m.userId === user.id)),
+    createdAt = Date.now(),
+    until = createdAt + sessionLifetime;
+  await makeSessionRoom(tx, user.id, createdAt, directory);
   await tx.put(
     "checkpoint",
     `session/${digest(nonce)}`,
     JSON.stringify({
       userId: user.id,
       generation: directory?.capture(user.id),
-      until: Date.now() + 604800000,
+      until,
+      createdAt,
+      lastSeenAt: createdAt,
+      ip,
+      userAgent: cleanUserAgent(userAgent),
     }),
   );
   cookie(sessionName, nonce);
@@ -154,7 +195,10 @@ export async function createWorkspace(
 // Older catalogs placed passwordless invitation placeholders directly in membership.
 // Demo workspaces deliberately have a synthetic passwordless requester.
 export function separateInvitations(state: Catalog) {
-  const placeholders = new Map(state.users.filter((u) => !u.passwordHash).map((u) => [u.id, u]));
+  const authenticated = new Set(state.deviceFamilies?.map((f) => f.userId));
+  const placeholders = new Map(
+    state.users.filter((u) => !u.passwordHash && !authenticated.has(u.id)).map((u) => [u.id, u]),
+  );
   if (!placeholders.size) return;
   for (const w of state.workspaces) {
     if (w.appReviewDemo) continue;
@@ -225,4 +269,47 @@ export function members(
   const member = { userId: user.id, role, joinedAt: now() };
   w.members.push(member);
   return Response.json({ member: view(member) }, { status: 201 });
+}
+
+// Run after confirming ownership, under the same catalog lock as family revocation.
+export async function removeAccount(
+  state: Catalog,
+  tx: StoreTransaction,
+  user: User,
+  dropWorkspace: (w: Workspace) => Promise<void>,
+) {
+  const removed = new Set<string>();
+  for (const w of state.workspaces) {
+    if (w.invitations)
+      w.invitations = w.invitations.filter(
+        (i) => i.id !== user.id && i.email.toLowerCase() !== user.email.toLowerCase(),
+      );
+    if (!w.members.some((m) => m.userId === user.id)) continue;
+    w.members = w.members.filter((m) => m.userId !== user.id);
+    if (w.runners) w.runners = w.runners.filter((r) => r.ownerId !== user.id);
+    if (!w.members.length) {
+      removed.add(w.id);
+      await dropWorkspace(w);
+    }
+  }
+  state.workspaces = state.workspaces.filter((w) => !removed.has(w.id));
+  state.users = state.users.filter((u) => u.id !== user.id);
+  if (state.runnerDevices)
+    state.runnerDevices = state.runnerDevices.filter(
+      (d) =>
+        !d.approved ||
+        state.workspaces.some(
+          (w) =>
+            w.id === d.approved?.workspaceId &&
+            w.runners?.some((r) => r.id === d.approved?.runnerId),
+        ),
+    );
+  for (const { key, value } of (await tx.entries?.("checkpoint")) ?? []) {
+    if (
+      (key.startsWith("session/") || key.startsWith("mobile-sso-code/")) &&
+      value &&
+      JSON.parse(value)?.userId === user.id
+    )
+      await tx.put("checkpoint", key, key.startsWith("session/") ? "null" : "");
+  }
 }

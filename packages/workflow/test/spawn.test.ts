@@ -8,7 +8,7 @@
  * The workflow engine, its coordinator and its scheduler run in one process with a scripted
  * executor; the "planner" agent's task list is what each test gives it.
  */
-import type { FactoryEvent, Principal } from "@agentrail/contracts";
+import type { EventEnvelope, FactoryEvent, Principal } from "@agentrail/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   type AgentStageExecutor,
@@ -17,8 +17,10 @@ import {
   type DomainDeps,
   decideRun,
   type FactoryDocument,
+  foldLog,
   foldRun,
   inDependencyOrder,
+  integersAsBigint,
   type Lineage,
   loadLineage,
   memoryBlobStore,
@@ -49,6 +51,20 @@ const PRIYA: Principal = { kind: "user", id: "priya" };
 const ofType = (events: FactoryEvent[], type: string) => events.filter((e) => e.type === type);
 const payloads = <T>(events: FactoryEvent[], type: string) =>
   ofType(events, type).map((e) => e.payload as T);
+
+/** The envelope fields a redelivered event needs to look like a later event of the same stream. */
+function later(events: readonly EventEnvelope[], event: EventEnvelope): EventEnvelope {
+  const last = events.at(-1);
+  if (!last) throw new Error("the run wrote no events");
+  const at = Date.parse(last.occurredAt) + 1000;
+  return {
+    ...event,
+    id: `${last.node}:${last.seq + 1}` as EventEnvelope["id"],
+    seq: last.seq + 1,
+    hlc: `${String(at).padStart(16, "0")}-0000000000-${last.node}`,
+    occurredAt: new Date(at).toISOString(),
+  };
+}
 
 /** Triage (so the parent has a risk tier), a planner that writes the task list, then the spawn. */
 const planFlow = (spawn: Record<string, unknown> = {}): FactoryDocument => ({
@@ -96,6 +112,16 @@ const taskFlow: FactoryDocument = {
     },
   },
 };
+
+/**
+ * The task workflow with an integer param, as its YAML reader gives it: `retries: 3` keeps its
+ * integer type in the typed twin, so CEL and the coordinator type it `int`.
+ */
+const intTaskFlow: FactoryDocument = (() => {
+  const data = taskFlow.data as { spec: Record<string, unknown> };
+  const withRetries = { ...data, spec: { ...data.spec, params: { area: "", retries: 3 } } };
+  return { ...taskFlow, data: withRetries, typed: integersAsBigint(withRetries) };
+})();
 
 const THREE = {
   tasks: [
@@ -1076,6 +1102,28 @@ describe("a list that can't be planned creates nothing", () => {
     await nothingSpawned(w, parent);
   });
 
+  it("a fraction for a child's integer param is refused before any child exists", async () => {
+    // The first child would be created and the second refused by the coordinator (`paramsFor`)
+    // if planning checked only the JSON type.
+    const list = {
+      tasks: [
+        { id: "one", title: "Fine", params: { retries: 2 } },
+        { id: "two", title: "Not fine", params: { retries: 2.5 } },
+      ],
+    };
+    const w = await world({ list, docs: [planFlow(), intTaskFlow] });
+    const parent = await w.start();
+    expect((await w.t.view(parent)).status).toBe("blocked");
+    const blocked = payloads<{ detail?: string }>(
+      await w.t.events(parent),
+      "run.status_changed",
+    ).at(-1);
+    expect(blocked?.detail).toContain(
+      "task two: parameter retries must be a whole number, as its default is written",
+    );
+    await nothingSpawned(w, parent);
+  });
+
   it("depth is refused: a run three spawns deep can't spawn", async () => {
     const link = (n: number, template: string): FactoryDocument => ({
       file: `.factory/workflows/d${n}.yaml`,
@@ -1230,6 +1278,30 @@ describe("one spawn.planned, and children not created twice", () => {
   });
 });
 
+describe("a plan delivered twice", () => {
+  it("keeps the creation request its children are asked for", async () => {
+    const w = await world();
+    // No coordinator: the stage plans its children and asks for them, then blocks.
+    w.t.engine.spawnThrough(undefined);
+    const parent = await w.start();
+    const events = (await w.t.events(parent)) as EventEnvelope[];
+    const planned = events.find((e) => e.type === "spawn.planned");
+    if (!planned) throw new Error("missing spawn.planned in the log");
+
+    const once = foldLog(events).get(parent);
+
+    if (!once) throw new Error("no state for the run");
+    expect(once.spawned?.fan?.request).toBeDefined();
+
+    // The plan recorded again, as a commit replayed into another node or an event merged back
+    // would: the creation the outbox was asked for is the one it must still find.
+    const twice = foldLog([...events, later(events, planned)]).get(parent);
+
+    if (!twice) throw new Error("no state for the run");
+    expect(twice.spawned?.fan?.request).toEqual(once.spawned?.fan?.request);
+  }, 60_000);
+});
+
 describe("compile: spawn stages", () => {
   const compile = (docs: FactoryDocument[]) =>
     compileFactory([factoryYaml(), runnerYaml, ...docs], { loadAgent });
@@ -1288,6 +1360,27 @@ describe("compile: spawn stages", () => {
     ]);
     expect(await errorsOf([planFlow({ params: { owner: "x" } }), taskFlow])).toEqual([
       [".factory/workflows/plan.yaml", "/spec/stages/2/params", "spawn-params"],
+    ]);
+  });
+
+  it("pins a child's integer params, and refuses a fraction for one in the stage's own params", async () => {
+    const compiled = await compile([planFlow(), intTaskFlow]);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.error));
+    expect(compiled.value.get("acme.plan")?.spawns).toEqual({
+      fan: {
+        workflow: "acme.task@1",
+        params: { area: "string", retries: "number" },
+        paramShape: { area: "string", retries: "int" },
+      },
+    });
+    expect(await errorsOf([planFlow({ params: { retries: 2 } }), intTaskFlow])).toEqual([]);
+    const refused = await compile([planFlow({ params: { retries: 2.5 } }), intTaskFlow]);
+    expect(refused.ok ? [] : refused.error.map((e) => [e.path, e.code, e.message])).toEqual([
+      [
+        "/spec/stages/2/params",
+        "spawn-params",
+        "acme.task@1 is spawned with params: parameter retries must be a whole number, as its default is written",
+      ],
     ]);
   });
 
@@ -1366,6 +1459,19 @@ describe("the pure parts", () => {
     const typed = checkTaskList(THREE, 50, { area: "number" });
     expect(typed.ok ? [] : typed.problems).toEqual([
       "task api: parameter area must be number, not string",
+    ]);
+    // With the child's paramShape, a fraction where it declares an int, as the coordinator.
+    const steps = {
+      tasks: [
+        { id: "a", title: "A", params: { retries: 2, limits: { max: 4 } } },
+        { id: "b", title: "B", params: { retries: 1, limits: { max: 4.5 } } },
+      ],
+    };
+    const declared = { retries: "number", limits: "object" };
+    expect(checkTaskList(steps, 50, declared).ok).toBe(true);
+    const shaped = checkTaskList(steps, 50, declared, { retries: "int", limits: { max: "int" } });
+    expect(shaped.ok ? [] : shaped.problems).toEqual([
+      "task b: parameter limits.max must be a whole number, as its default is written",
     ]);
   });
 

@@ -18,6 +18,7 @@
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   claudeCodeProtocol,
   codexProtocol,
@@ -39,7 +40,7 @@ if (process.env.FACTORY_ALLOW_LIVE_AGENT_RUNS !== "1") {
   process.exit(0);
 }
 
-const outDir = new URL("./results/live/", import.meta.url).pathname;
+const outDir = fileURLToPath(new URL("./results/live/", import.meta.url));
 mkdirSync(outDir, { recursive: true });
 
 /** Wraps a runner so every stdout byte is also appended to a file. */

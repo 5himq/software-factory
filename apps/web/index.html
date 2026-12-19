@@ -56,7 +56,64 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="landing" class="sf-page sf-hosted-landing">
+        <header class="sf-hosted-landing__brand">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 203 32" height="26" fill="currentColor" style="display:block">
+            <title>AgentRail</title>
+          </svg>
+        </header>
+        <section class="sf-hosted-landing__hero">
+          <h1>Software Factory</h1>
+          <p>
+            The open-source, local-first software factory for AI coding agents. Run Claude Code,
+            Codex, Copilot, Cursor, Gemini CLI, OpenCode, or Pi in sandboxes that hold zero write
+            credentials, verify every proposed change with offline deterministic gates, and approve
+            the exact commit before it merges.
+          </p>
+        </section>
+        <nav aria-label="Get started" class="sf-hosted-landing__actions">
+          <a class="sf-linkbutton" href="/runs/r_v913?data=fixtures&amp;tab=gates">Try the live demo</a>
+          <a
+            class="sf-hosted-landing__secondary"
+            href="https://github.com/agentrail-co/software-factory"
+          >
+            View on GitHub
+          </a>
+          <a
+            class="sf-hosted-landing__secondary"
+            href="/?signin"
+            rel="nofollow"
+          >
+            Sign in
+          </a>
+        </nav>
+        <section class="sf-hosted-landing__installs">
+          <h2>Install</h2>
+          <dl class="sf-hosted-landing__install-list">
+            <div>
+              <dt>Install the CLI</dt>
+              <dd>
+                <code>curl -fsSL https://get.agentrail.co | sh</code>
+              </dd>
+            </div>
+            <div>
+              <dt>Start the local demo</dt>
+              <dd><code>npx agentrail-factory up --demo</code></dd>
+            </div>
+            <div>
+              <dt>Verify pull requests with the GitHub Action</dt>
+              <dd>
+                <code>uses: agentrail-co/software-factory/action@v0.3.0</code>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </div>
+    <!-- Pre-paint guard (CSP is script-src 'self', so it ships from public/): drops the landing
+         shell for non-home routes and ?signin, in lockstep with landingVisible(). -->
+    <script src="/hosted-landing-guard.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

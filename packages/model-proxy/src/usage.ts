@@ -17,10 +17,13 @@ function num(v: unknown): number {
  *   in `message_start.message.usage` and `message_delta.usage` (cumulative) when streaming.
  * - OpenAI chat completions: `usage.{prompt_tokens, completion_tokens}`.
  * - OpenAI responses: `usage.{input_tokens, output_tokens}` inside `response.completed`.
+ * - Gemini: `usageMetadata.{promptTokenCount, cachedContentTokenCount, candidatesTokenCount,
+ *   toolUsePromptTokenCount, thoughtsTokenCount}`. See `geminiUsage`.
  */
-export function extractUsage(_provider: Provider, value: unknown): Usage | undefined {
+export function extractUsage(provider: Provider, value: unknown): Usage | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const obj = value as Record<string, unknown>;
+  if (provider === "gemini") return geminiUsage(pickObject(obj.usageMetadata));
   const candidate =
     pickObject(obj.usage) ??
     pickObject((obj.message as Record<string, unknown> | undefined)?.usage) ??
@@ -39,6 +42,45 @@ export function extractUsage(_provider: Provider, value: unknown): Usage | undef
 
 function pickObject(v: unknown): Record<string, unknown> | undefined {
   return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : undefined;
+}
+
+/**
+ * Gemini's `usageMetadata`, mapped onto `Usage` without charging a token twice.
+ *
+ * The vendor documents `promptTokenCount` as "the total effective prompt size meaning this
+ * includes the number of tokens in the cached content", so the cached part is subtracted out of
+ * the input and reported as cache-read instead: `totalTokens` adds `cacheTokens` back, and
+ * `usageCostUsd` bills it at the cache-read rate. `totalTokenCount` is documented as
+ * "prompt + tool-use prompt + thoughts + response candidates", which is why the tool-use prompt
+ * counts as input and a thinking model's thoughts count as output. There is no cache-write
+ * figure here: a Gemini context cache is created by a separate request.
+ */
+function geminiUsage(meta: Record<string, unknown> | undefined): Usage | undefined {
+  if (!meta) return undefined;
+  const prompt = num(meta.promptTokenCount);
+  // Never more than the prompt it is part of, so the subtraction below cannot go negative.
+  const cacheReadTokens = Math.min(num(meta.cachedContentTokenCount), prompt);
+  return {
+    inputTokens: prompt - cacheReadTokens + num(meta.toolUsePromptTokenCount),
+    outputTokens: num(meta.candidatesTokenCount) + num(meta.thoughtsTokenCount),
+    cacheTokens: cacheReadTokens,
+    ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
+  };
+}
+
+/**
+ * Whether a streamed Gemini chunk is the one that stops the response. A candidate's
+ * `finishReason` is documented as empty until "the model stopped generating tokens", except for
+ * `CONTINUATION`, which means it stopped at a per-request token limit with the response "not yet
+ * complete". Anything else is treated as the end.
+ */
+function geminiFinished(event: unknown): boolean {
+  const candidates = (event as { candidates?: unknown }).candidates;
+  if (!Array.isArray(candidates)) return false;
+  return candidates.some((c) => {
+    const reason = pickObject(c)?.finishReason;
+    return typeof reason === "string" && reason !== "" && reason !== "CONTINUATION";
+  });
 }
 
 /** Vendors report cumulative counts, so the largest value seen for each field is the total. */
@@ -61,6 +103,11 @@ export class SseUsageTracker {
    * True once the provider's closing usage report has passed: Anthropic's `message_delta`
    * (`message_start` only carries the input count and a placeholder for output), or any usage
    * object from OpenAI, which reports once at the end. Until then `usage` is a lower bound.
+   *
+   * Gemini publishes no guarantee about which streamed chunks carry `usageMetadata`, so a chunk
+   * counts as closing only when it also carries a finish reason. Where it never does, the figure
+   * stays a lower bound and the caller charges the request's reservation instead, which can
+   * overcharge but never undercharges.
    */
   final = false;
   #provider: Provider;
@@ -92,7 +139,11 @@ export class SseUsageTracker {
       if (!u) return;
       this.usage = mergeUsage(this.usage, u);
       const type = (event as { type?: unknown }).type;
-      if (this.#provider !== "anthropic" || type === "message_delta") this.final = true;
+      if (this.#provider === "gemini") {
+        if (geminiFinished(event)) this.final = true;
+      } else if (this.#provider !== "anthropic" || type === "message_delta") {
+        this.final = true;
+      }
     } catch {
       // Not JSON: ignore. The bytes still reach the client unchanged.
     }

@@ -8,10 +8,12 @@
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
     "./hosted": "./src/hosted.ts",
-    "./customer": "./src/customer.ts"
+    "./customer": "./src/customer.ts",
+    "./e2e-pairing": "./src/e2e-pairing.ts"
   },
   "dependencies": {
     "@agentrail/blobs": "workspace:*",
+    "@agentrail/contracts": "workspace:*",
     "@agentrail/intake": "workspace:*",
     "@agentrail/server": "workspace:*",
     "@agentrail/store": "workspace:*",

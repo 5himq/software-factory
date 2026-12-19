@@ -48,9 +48,11 @@ export interface StreamOptions {
   onEnd?: () => void;
 }
 export type LedgerQuery = { from?: string; to?: string; group?: string | readonly string[] };
-type Decision = Extract<Api.RunActionRequest, { kind: "decide" }>;
+type Decision = Extract<Api.RunActionRequest, { kind: "decide" }> &
+  Pick<Extract<Api.RunActionRequest, { kind: "guide" }>, "attachments">;
 export type RunAction =
   | Api.RunActionRequest
+  | Decision
   | (Omit<Decision, "kind" | "decision"> & { kind: Decision["decision"] });
 const newIdempotencyKey = (): string => {
   if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
@@ -106,11 +108,17 @@ export class FactoryClient {
       const workspace = typeof workspaceId === "function" ? workspaceId() : workspaceId;
       if (workspace) headers.set(MOBILE_WORKSPACE_HEADER, workspace);
       if (!(sendOriginHeader ?? !cookieFreeBearer)) headers.delete("origin");
+      if (
+        (init.body !== undefined || init.method === "DELETE") &&
+        (sendOriginHeader ?? !cookieFreeBearer)
+      )
+        headers.set("origin", this.origin);
       if (init.body !== undefined) {
-        if (sendOriginHeader ?? !cookieFreeBearer) headers.set("origin", this.origin);
         headers.set("content-type", "application/json");
       }
       for (const [key, value] of new Headers(init.headers)) headers.set(key, value);
+      if (cookieFreeBearer && init.method === "POST" && !headers.has("idempotency-key"))
+        headers.set("idempotency-key", newIdempotencyKey());
       const send = (bearer: string | undefined) => {
         if (init.signal?.aborted) throw new Error("Request aborted");
         const attemptHeaders = new Headers(headers);
@@ -172,6 +180,22 @@ export class FactoryClient {
   getRunPreviews(id: string) {
     return this.json<Api.RunPreviewsResponse>(byId(routes.runPreviews, id));
   }
+  async requestRunPreview(runId: string, input: Api.StartReview) {
+    return decodeResponse<Api.ReviewView>(
+      await this.request(byId(routes.runPreviews, runId), {
+        method: "POST",
+        body: JSON.stringify(input),
+        headers: { "idempotency-key": input.key },
+      }),
+    );
+  }
+  async stopRunPreview(runId: string, reviewId: string): Promise<Result<{ ok: true }>> {
+    const result = await this.request(
+      byId(routes.runPreviews, runId) + "/" + encodeURIComponent(reviewId),
+      { method: "DELETE" },
+    );
+    return result.ok ? { ok: true, value: { ok: true } } : result;
+  }
   async actOnRun(id: string, action: RunAction, options?: { idempotencyKey?: string }) {
     const body =
       action.kind === "approve" || action.kind === "reject" || action.kind === "request_changes"
@@ -212,7 +236,7 @@ export class FactoryClient {
   }
   /** Reports containing a finding linked to the run. The list route returns report references. */
   async getFindings(runId?: string): Promise<Result<Api.FindingsReportsResponse>> {
-    const reports = await this.json<Api.FindingsReportsResponse>(routes.findingsReports);
+    const reports = await this.listFindingsReports();
     if (!runId || !reports.ok) return reports;
     const matching: Api.FindingsReportsResponse = [];
     for (const report of reports.value) {
@@ -242,6 +266,12 @@ export class FactoryClient {
   }
   listNodes() {
     return this.json<Api.NodesResponse>(routes.nodes);
+  }
+  getBudgets() {
+    return this.json<Api.BudgetsResponse>(routes.budgets);
+  }
+  listFindingsReports() {
+    return this.json<Api.FindingsReportsResponse>(routes.findingsReports);
   }
   getTeamPolicy() {
     return this.json<Api.TeamPolicyResponse>(routes.teamPolicy);
@@ -329,6 +359,9 @@ export class FactoryClient {
       routes.benchmarkCases.replace(":suite", encodeURIComponent(suite)),
       request,
     );
+  }
+  listResources() {
+    return this.getResources();
   }
   getResources() {
     return this.json<Api.ResourcesResponse>(routes.resources);

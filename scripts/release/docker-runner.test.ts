@@ -73,7 +73,7 @@ describe("deploy/runner/docker-compose.yml", () => {
   const runner = compose.services.runner;
 
   it("uses the published image with env-sourced credentials", () => {
-    expect(runner.image).toBe("ghcr.io/agentrail-co/factory-runner:0.2.1");
+    expect(runner.image).toBe("ghcr.io/agentrail-co/factory-runner:0.3.0");
     expect(runner.environment.FACTORY_URL).toMatch(/^\$\{FACTORY_URL:\?/);
     expect(runner.environment.FACTORY_RUNNER_TOKEN).toMatch(/^\$\{FACTORY_RUNNER_TOKEN:\?/);
     expect(runner.environment.FACTORY_PREISOLATED).toBe("1");

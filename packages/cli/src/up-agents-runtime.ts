@@ -58,6 +58,33 @@ const fail = (message: string): never => {
   throw new Error(message);
 };
 
+/**
+ * Runs `work` now, then again `ms` after each run ends, until the returned function is called.
+ * A failed run is reported to `warn` and the loop goes on. One timer handle is held at a time,
+ * so a loop that runs for weeks keeps no more than one that ran once.
+ */
+export function every(
+  ms: number,
+  work: () => Promise<unknown>,
+  warn: (message: string) => void,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelled = false;
+  const loop = async () => {
+    try {
+      await work();
+    } catch (error) {
+      warn(error instanceof Error ? error.message : String(error));
+    }
+    if (!cancelled) timer = setTimeout(loop, ms);
+  };
+  void loop();
+  return () => {
+    cancelled = true;
+    clearTimeout(timer);
+  };
+}
+
 export function agentSessionOptions(sessions: Pick<LiveSessions, "session">, team: boolean) {
   return {
     session: sessions.session,
@@ -87,6 +114,8 @@ export async function startAgentsRuntime(
     scheduler: ReturnType<typeof createScheduler>;
     intakeStop: AbortController;
     readBack: ReturnType<typeof reader> | undefined;
+    soloIdentities?: Record<string, AgentsInput["owner"]>;
+    ensureSoloIdentities?: () => Promise<boolean>;
     gate: InputGate;
     blobs: BlobStore;
     modelProxy: ModelProxy;
@@ -130,6 +159,8 @@ export async function startAgentsRuntime(
     scheduler,
     intakeStop,
     readBack,
+    soloIdentities: providedSoloIdentities,
+    ensureSoloIdentities,
     gate,
     blobs,
     modelProxy,
@@ -204,13 +235,16 @@ export async function startAgentsRuntime(
   }
 
   // 10. GitHub reviews into approvals: a team's through its directory, the lookup Slack uses too.
+  const soloIdentities = providedSoloIdentities ?? { [owner.id.toLowerCase()]: owner };
   const reviews =
     readBack &&
     createReviewBridge({
       get: readBack.get,
+      host,
       runs: engine,
       coordinator,
-      identities: { [owner.id.toLowerCase()]: owner },
+      identities: soloIdentities,
+      ...(!plan && ensureSoloIdentities ? { ensureIdentities: ensureSoloIdentities } : {}),
       ...(plan ? { directory } : {}),
       now,
       onWarning: warn,
@@ -409,7 +443,7 @@ export async function startAgentsRuntime(
   // 12. Loops.
   const stop = new AbortController();
   let schedulerRun: Promise<void> | undefined;
-  const timers: ReturnType<typeof setTimeout>[] = [];
+  const loops: (() => void)[] = [];
   let previous = new Set<string>();
   async function watchRuns() {
     const active = new Set(await engine.active());
@@ -417,24 +451,6 @@ export async function startAgentsRuntime(
     previous = active;
     modelProxy.tokens.revokeEnded(active);
     await telemetry.runsEnded(ended);
-  }
-  function every(ms: number, work: () => Promise<unknown>) {
-    let running = false;
-    const loop = async () => {
-      if (stop.signal.aborted) return;
-      if (!running) {
-        running = true;
-        try {
-          await work();
-        } catch (error) {
-          warn(error instanceof Error ? error.message : String(error));
-        } finally {
-          running = false;
-        }
-      }
-      if (!stop.signal.aborted) timers.push(setTimeout(loop, ms));
-    };
-    void loop();
   }
   async function pollAll() {
     await intake?.poll();
@@ -608,8 +624,9 @@ export async function startAgentsRuntime(
         dispatcher: scheduler.workers,
       });
       schedulerRun = scheduler.run(stop.signal);
-      if (intake || reviews || pushIntake) every(rt.intervalMs ?? 30_000, pollAll);
-      every(rt.pollMs ?? 1000, watchRuns);
+      if (intake || reviews || pushIntake)
+        loops.push(every(rt.intervalMs ?? 30_000, pollAll, warn));
+      loops.push(every(rt.pollMs ?? 1000, watchRuns, warn));
       if (args.factoryMcpOrigin && plan?.httpsData && plan.https) {
         await factoryMcp.invalidateRemote();
         remoteMcp = await listenRemoteFactoryMcp({
@@ -669,7 +686,7 @@ export async function startAgentsRuntime(
         await pushIntake?.close().catch(() => undefined);
         stop.abort();
         intakeStop.abort();
-        for (const t of timers) clearTimeout(t);
+        for (const cancel of loops) cancel();
         await intake?.close().catch(() => undefined);
         await checks?.close();
         await schedulerRun;

@@ -10,9 +10,10 @@
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-const SPIKE = new URL("../", import.meta.url).pathname;
-const REPO = new URL("../../../", import.meta.url).pathname;
+const SPIKE = fileURLToPath(new URL("../", import.meta.url));
+const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 
 interface Edit {
   /** Path from the repo root. */
@@ -546,7 +547,9 @@ async function waitForStack(): Promise<void> {
     try {
       const [gateway, negative, broker, tracker, wiki] = await Promise.all([
         fetch("http://127.0.0.1:59000/mcp", { method: "POST" }),
-        fetch("http://127.0.0.1:59002/no-rules/mcp", { method: "POST" }),
+        fetch(`http://127.0.0.1:${process.env.SF_NEGATIVE_GATEWAY_PORT ?? 59002}/no-rules/mcp`, {
+          method: "POST",
+        }),
         fetch("http://127.0.0.1:59020/healthz"),
         fetch("http://127.0.0.1:59040/healthz"),
         fetch("http://127.0.0.1:59041/healthz"),

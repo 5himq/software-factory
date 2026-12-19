@@ -1,8 +1,20 @@
 import { validate } from "@agentrail/contracts";
 import { describe, expect, it } from "vitest";
-import { verifyRunIdFor, workItemIdFor } from "../src/index.ts";
+import { passKeyOf, verifyRunIdFor, workItemIdFor } from "../src/index.ts";
 
 describe("verify identity rules", () => {
+  it("reads 128-bit pass keys, and never matches a legacy 48-bit key against one", () => {
+    const full = "0123456789abcdef".repeat(2);
+    expect(passKeyOf(`r_abc.p1.${full}-1a2b3c4d`)).toBe(full);
+    const legacy = passKeyOf(`r_abc.p1.${full.slice(0, 12)}-1a2b3c4d`);
+    expect(legacy).toBe(full.slice(0, 12));
+    // A legacy key is a prefix of the full one, but the two are never equal.
+    expect(full.startsWith(legacy as string)).toBe(true);
+    expect(legacy).not.toBe(full);
+    expect(passKeyOf("r_abc.p1")).toBeUndefined();
+    expect(passKeyOf(`r_abc.p1.${full.slice(0, 16)}-1a2b3c4d`)).toBeUndefined();
+  });
+
   it("gives the same ids for the same pull request, whatever the case", async () => {
     const a = await verifyRunIdFor("github.com", "Acme/Web", 913);
     const b = await verifyRunIdFor("GitHub.com", "acme/web", 913);

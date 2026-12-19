@@ -362,6 +362,84 @@ h3 {
   display: grid;
   gap: 8px;
 }
+.sf-desktop-auth {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-sm);
+  background: var(--sf-surface);
+  color: var(--sf-ink);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition:
+    background 120ms var(--sf-ease),
+    border-color 120ms var(--sf-ease);
+}
+button.sf-desktop-auth:hover {
+  border-color: var(--sf-border-strong);
+  background: color-mix(in srgb, var(--sf-ink) 4%, var(--sf-surface));
+}
+.sf-desktop-auth--signed {
+  display: grid;
+  gap: 6px;
+  cursor: default;
+}
+.sf-desktop-auth__icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--sf-neutral-bg);
+  border: 1px solid var(--sf-border-strong);
+  color: var(--sf-ink);
+}
+.sf-desktop-auth__meta {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 1px;
+}
+.sf-desktop-auth__title {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sf-desktop-auth__sub {
+  font-size: 11px;
+  color: var(--sf-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sf-desktop-auth__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sf-desktop-auth__action {
+  flex: 1;
+  padding: 4px 8px;
+  border: 1px solid var(--sf-border);
+  border-radius: var(--sf-radius-sm);
+  background: transparent;
+  color: var(--sf-ink);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.sf-desktop-auth__action:hover {
+  border-color: var(--sf-border-strong);
+  background: color-mix(in srgb, var(--sf-ink) 5%, transparent);
+}
 .sf-actas {
   display: grid;
   gap: 4px;
