@@ -43,7 +43,7 @@ A pull request matches on any listed label (case-insensitive) or any author glob
 
 ## Local mode: `factory gate run --base`
 
-Commit the generated `.factory/` on the base branch before testing a change. The default Docker verifier uses its pinned Gitleaks image. For trusted local commands, [install the pinned scanner and export `FACTORY_GITLEAKS_PATH`](../README.md#option-b-run-gates-locally-on-your-own-repo-no-github-app-needed). The verifier rejects unrecognized executable checksums.
+Commit the generated `.factory/` on the base branch before testing a change. The default Docker verifier uses its pinned Gitleaks image. For trusted local commands, [install the pinned scanner and export `FACTORY_GITLEAKS_PATH`](../README.md#option-b-run-gates-locally-on-your-own-repo-no-github-app-needed). The verifier rejects unrecognized executable checksums. `--isolation local` needs a POSIX host: on Windows, use the default Docker verifier or run inside WSL.
 
 Local mode checks the diff between two commits of the repository you are in. It needs no GitHub App, no token and no pull request.
 

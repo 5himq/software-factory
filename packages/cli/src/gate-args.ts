@@ -204,6 +204,7 @@ gate run options (options are rejected, not ignored, when used in the wrong mode
   --repo owner/name     Default: the origin remote of the repository you are in.
   --isolation <kind>    docker (default) or local. local runs gate commands on this machine
                         with no isolation: only for trusted code or a throwaway CI machine.
+                        Not available on Windows.
     Set FACTORY_GITLEAKS_PATH to the pinned gitleaks executable for local secret scans.
   --json                Print the result as JSON.
 

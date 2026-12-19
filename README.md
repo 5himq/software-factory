@@ -147,7 +147,7 @@ Open **http://127.0.0.1:7347** to inspect the Approval Inbox, Gate Evidence Card
 
 ### Option B: Run gates locally on your own repo (no GitHub App needed)
 
-> `--isolation local` runs gate commands directly on your machine with no sandbox — use it for trusted code only. For untrusted PRs, use `--isolation docker`.
+> `--isolation local` runs gate commands directly on your machine with no sandbox — use it for trusted code only. It isn't available on Windows: use Docker isolation there, or run inside WSL. For untrusted PRs, use `--isolation docker`.
 
 ```sh
 # In the same shell as Option A, from the Software Factory checkout

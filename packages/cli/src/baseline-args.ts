@@ -106,7 +106,8 @@ baseline options:
                        github.pull_request intake source, else verify.pull-request).
   --isolation <mode>   docker (default): the verifier's sandbox, with the runner's image and no
                        network. local: on this machine, without isolation; it shows whether the
-                       commands work, not whether the sandbox can run them.
+                       commands work, not whether the sandbox can run them. Not available
+                       on Windows.
   --evidence-dir <dir> Keep each gate's logs and reports there, named by content hash.
   --json               Print the result as JSON.
 
