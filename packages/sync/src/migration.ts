@@ -46,6 +46,7 @@ import {
   runBlobReferences,
 } from "@agentrail/workflow";
 import { SYNC_LIMITS } from "./contract.ts";
+import { syncPath as syncDir } from "./fs-sync.ts";
 import { orphansIn } from "./quarantine.ts";
 
 type Inventory = { count: number; digest: Sha256 };
@@ -259,14 +260,6 @@ async function visitBlobs(
   return entries.sort((a, b) => cmp(a.hash, b.hash));
 }
 
-async function syncDir(path: string) {
-  const f = await open(path, "r");
-  try {
-    await f.sync();
-  } finally {
-    await f.close();
-  }
-}
 async function write(path: string, data: string | Uint8Array) {
   const f = await open(path, "wx", 0o600);
   try {

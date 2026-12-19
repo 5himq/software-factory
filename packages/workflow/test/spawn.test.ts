@@ -20,6 +20,7 @@ import {
   foldLog,
   foldRun,
   inDependencyOrder,
+  integersAsBigint,
   type Lineage,
   loadLineage,
   memoryBlobStore,
@@ -111,6 +112,16 @@ const taskFlow: FactoryDocument = {
     },
   },
 };
+
+/**
+ * The task workflow with an integer param, as its YAML reader gives it: `retries: 3` keeps its
+ * integer type in the typed twin, so CEL and the coordinator type it `int`.
+ */
+const intTaskFlow: FactoryDocument = (() => {
+  const data = taskFlow.data as { spec: Record<string, unknown> };
+  const withRetries = { ...data, spec: { ...data.spec, params: { area: "", retries: 3 } } };
+  return { ...taskFlow, data: withRetries, typed: integersAsBigint(withRetries) };
+})();
 
 const THREE = {
   tasks: [
@@ -1091,6 +1102,28 @@ describe("a list that can't be planned creates nothing", () => {
     await nothingSpawned(w, parent);
   });
 
+  it("a fraction for a child's integer param is refused before any child exists", async () => {
+    // The first child would be created and the second refused by the coordinator (`paramsFor`)
+    // if planning checked only the JSON type.
+    const list = {
+      tasks: [
+        { id: "one", title: "Fine", params: { retries: 2 } },
+        { id: "two", title: "Not fine", params: { retries: 2.5 } },
+      ],
+    };
+    const w = await world({ list, docs: [planFlow(), intTaskFlow] });
+    const parent = await w.start();
+    expect((await w.t.view(parent)).status).toBe("blocked");
+    const blocked = payloads<{ detail?: string }>(
+      await w.t.events(parent),
+      "run.status_changed",
+    ).at(-1);
+    expect(blocked?.detail).toContain(
+      "task two: parameter retries must be a whole number, as its default is written",
+    );
+    await nothingSpawned(w, parent);
+  });
+
   it("depth is refused: a run three spawns deep can't spawn", async () => {
     const link = (n: number, template: string): FactoryDocument => ({
       file: `.factory/workflows/d${n}.yaml`,
@@ -1330,6 +1363,27 @@ describe("compile: spawn stages", () => {
     ]);
   });
 
+  it("pins a child's integer params, and refuses a fraction for one in the stage's own params", async () => {
+    const compiled = await compile([planFlow(), intTaskFlow]);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.error));
+    expect(compiled.value.get("acme.plan")?.spawns).toEqual({
+      fan: {
+        workflow: "acme.task@1",
+        params: { area: "string", retries: "number" },
+        paramShape: { area: "string", retries: "int" },
+      },
+    });
+    expect(await errorsOf([planFlow({ params: { retries: 2 } }), intTaskFlow])).toEqual([]);
+    const refused = await compile([planFlow({ params: { retries: 2.5 } }), intTaskFlow]);
+    expect(refused.ok ? [] : refused.error.map((e) => [e.path, e.code, e.message])).toEqual([
+      [
+        "/spec/stages/2/params",
+        "spawn-params",
+        "acme.task@1 is spawned with params: parameter retries must be a whole number, as its default is written",
+      ],
+    ]);
+  });
+
   it("refuses workflows that spawn each other in a cycle, and one that spawns itself", async () => {
     const spawn = (template: string) => [{ id: "next", kind: "spawn", template }];
     const cycle = await compile([
@@ -1405,6 +1459,19 @@ describe("the pure parts", () => {
     const typed = checkTaskList(THREE, 50, { area: "number" });
     expect(typed.ok ? [] : typed.problems).toEqual([
       "task api: parameter area must be number, not string",
+    ]);
+    // With the child's paramShape, a fraction where it declares an int, as the coordinator.
+    const steps = {
+      tasks: [
+        { id: "a", title: "A", params: { retries: 2, limits: { max: 4 } } },
+        { id: "b", title: "B", params: { retries: 1, limits: { max: 4.5 } } },
+      ],
+    };
+    const declared = { retries: "number", limits: "object" };
+    expect(checkTaskList(steps, 50, declared).ok).toBe(true);
+    const shaped = checkTaskList(steps, 50, declared, { retries: "int", limits: { max: "int" } });
+    expect(shaped.ok ? [] : shaped.problems).toEqual([
+      "task b: parameter limits.max must be a whole number, as its default is written",
     ]);
   });
 

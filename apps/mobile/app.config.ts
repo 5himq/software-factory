@@ -70,7 +70,7 @@ const config: ExpoConfig = {
     associatedDomains: [`applinks:${serverOrigin.hostname}`],
     entitlements: {
       "aps-environment": apnsEnvironment,
-      "com.apple.security.application-groups": [appGroupIdentifier],
+      ...(iosWidgets ? { "com.apple.security.application-groups": [appGroupIdentifier] } : {}),
     },
     infoPlist: {
       NSCameraUsageDescription:

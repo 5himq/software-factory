@@ -166,6 +166,27 @@ describe("hostChoices", () => {
     ]);
   });
 
+  it("offers Sign in to Hosted when not signed in, and tracks hosted status in popoverModel", () => {
+    const hosts = hostChoices({ mode: "solo" });
+    expect(hosts.map((h) => [h.id, h.group, h.label, h.active])).toEqual([
+      ["local", "Local", "Local Solo", true],
+      ["connect:hosted", "Hosted", "Sign in to Hosted…", false],
+    ]);
+    expect(model({ hosted: null }).hosted).toEqual({ signedIn: false });
+    expect(
+      model({
+        hosted: {
+          user: {
+            id: "u_1",
+            email: "dev@example.com",
+            name: "Dev",
+            createdAt: "2026-12-16T00:00:00Z",
+          },
+        },
+      }).hosted,
+    ).toEqual({ signedIn: true, email: "dev@example.com" });
+  });
+
   it("names the team role of this Mac", () => {
     const [, team] = hostChoices({ mode: "replica", origin: "http://127.0.0.1:7348" });
     expect(team).toMatchObject({

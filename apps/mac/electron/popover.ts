@@ -58,6 +58,7 @@ const health = (into: HTMLElement, { tone, text }: { tone: string; text: string 
   into.replaceChildren(el("span", { className: "dot", tone }), el("span", { text }));
 
 let canLaunch = false;
+let activeHostId = "local";
 
 function render(model: PopoverModel) {
   const { count } = model.needsYou;
@@ -94,6 +95,7 @@ function render(model: PopoverModel) {
   );
 
   const hosts = $<HTMLSelectElement>("hosts");
+  activeHostId = model.hosts.find((h) => h.active)?.id ?? activeHostId;
   if (document.activeElement !== hosts) {
     const groups = [...new Set(model.hosts.map((h) => h.group))].map((name) => {
       const group = el("optgroup");
@@ -109,6 +111,8 @@ function render(model: PopoverModel) {
     });
     hosts.replaceChildren(...groups);
   }
+  const signInBtn = $<HTMLButtonElement>("sign-in");
+  signInBtn.hidden = model.hosted?.signedIn === true;
 
   canLaunch = model.quickLaunch.enabled;
   const task = $<HTMLTextAreaElement>("task");
@@ -143,9 +147,12 @@ $("task").addEventListener("keydown", (event) => {
 });
 $("hosts").addEventListener("change", (event) => {
   const select = event.target as HTMLSelectElement;
-  void api.switchHost(select.value);
+  const chosen = select.value;
+  if (chosen === "connect:hosted") select.value = activeHostId;
+  void api.switchHost(chosen);
   select.blur();
 });
+$("sign-in").addEventListener("click", () => void api.signIn());
 $("open").addEventListener("click", () => void api.open("/"));
 $("quit").addEventListener("click", () => void api.quit());
 window.addEventListener("focus", () => $("task").focus());

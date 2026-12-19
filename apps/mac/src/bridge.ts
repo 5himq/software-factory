@@ -32,6 +32,7 @@ export const REQUESTS = [
   "repos.allowDirectLocal",
   "hosted.signIn",
   "hosted.signOut",
+  "hosted.switchMode",
   "updates.check",
   "updates.restart",
   "hotkey.set",
@@ -39,6 +40,7 @@ export const REQUESTS = [
   "popover.launch",
   "popover.open",
   "popover.switchHost",
+  "popover.signIn",
   "popover.quit",
 ] as const;
 export type DesktopRequest = (typeof REQUESTS)[number];
@@ -121,6 +123,8 @@ export interface AgentrailDesktop {
     /** Opens the app's own sign-in window. The page never sees the password. */
     signIn(): Promise<BridgeResult>;
     signOut(): Promise<BridgeResult>;
+    /** Switches between the local solo factory and the signed-in hosted workspace. */
+    switchMode(mode: "local" | "hosted"): Promise<BridgeResult>;
   };
   updates: {
     check(): Promise<UpdaterState>;
@@ -136,6 +140,7 @@ export interface AgentrailPopover {
   open(route: string): Promise<BridgeResult>;
   launch(text: string): Promise<BridgeResult<{ runId: string }>>;
   switchHost(id: string): Promise<BridgeResult>;
+  signIn(): Promise<BridgeResult>;
   quit(): Promise<BridgeResult>;
 }
 

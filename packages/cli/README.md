@@ -74,7 +74,8 @@ is not included. Gates that need a change (`fail_to_pass`, the diff checks), a f
 (`required_checks`) or a model (`llm_judge`) are listed with the reason and not run; when the
 workflow has `fail_to_pass`, it also says whether that gate supports the detected test runner.
 A gate that doesn't pass prints the end of its logs; `--evidence-dir` keeps every log by
-content hash. `--isolation local` runs the commands on this machine instead of the sandbox.
+content hash. `--isolation local` runs the commands on this machine instead of the sandbox. It
+isn't available on Windows: use Docker isolation there, or run inside WSL.
 Exit codes: 0 every command gate passed, 1 one already fails, 2 usage or `.factory/` problems,
 3 a gate couldn't run (Docker, the image, a timeout).
 
@@ -174,7 +175,7 @@ Two more layouts are read, because `examples/` uses them:
 - **A nested `.factory/`** (such as `examples/overlay/.factory/`) is a repo overlay on the templates around it. Its files are read as if they sat at the top, so its `extends:` resolves against the enclosing `workflows/`.
 - **Runtime records**, which a repo never holds: `events/` (`Event`), `work-items/` (`WorkItem`), `manifests/` (`ArtifactManifest`) and `read-models/inbox-items.yaml`, `run-summaries.yaml`, `evidence-card.yaml`. They have no `kind:`, so the location picks the schema, and a file may hold several documents separated by `---`. They get schema checks only.
 
-**One file** (`factory validate file.yaml`) gets the schema, stage-id, overlay and CEL checks. Names that live in other files (profiles, runners, pools, workflows, rubrics, a base template) can't be resolved, so those checks are skipped, as is the file-name check. Runtime records need `--kind`.
+**One file** (`factory validate file.yaml`) gets the schema, stage-id, overlay and CEL checks. Names that can live in other files (gates, approval policies, profiles, runners, pools, workflows, rubrics, a base template) can't be resolved, so those checks are skipped, as is the file-name check. In CEL, what only other files can give is typed `dyn`: `runner`, and the `params` of a gate or approval policy file. Runtime records need `--kind`.
 
 **Naming convention.** A file's name is exactly its `metadata.name`: `gates/protected_paths.yaml` holds `protected_paths`. Gate and approval names are CEL identifiers (`^[a-z][a-z0-9_]*$`), so their files use underscores; workflows, profiles and runners use hyphens and dots, and so do their files.
 

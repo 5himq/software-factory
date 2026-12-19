@@ -12,6 +12,8 @@ import {
   hostedLogin,
   hostedLogout,
   hostedTransport,
+  hostedWebLogin,
+  hostedWebLogout,
   hostedWindowPath,
   hostedWorkspaces,
   normalizeHostedOrigin,
@@ -380,4 +382,75 @@ describe("Mac hosted connection", () => {
     ]);
     expect(active).toEqual(sessionB);
   });
+
+  it("establishes and revokes the browser cookie session against real apps/hosted", async () => {
+    const hosted = await startHosted();
+    cleanups.push(() => hosted.close());
+    const email = "web-cookie@example.test";
+    const password = "correct-horse-battery-staple";
+    await hosted.webJson(
+      "POST",
+      "/api/hosted/auth/register",
+      {
+        email,
+        password,
+        name: "Cookie Tester",
+      },
+      201,
+    );
+
+    // Simulate Chromium's defaultSession cookie jar independently of the registration jar.
+    const browserCookies = new Map<string, string>();
+    const cookieFetch = async (input: URL | string, init?: RequestInit): Promise<Response> => {
+      const headers = new Headers(init?.headers);
+      if (browserCookies.size > 0) {
+        headers.set(
+          "cookie",
+          [...browserCookies.entries()].map(([k, v]) => `${k}=${v}`).join("; "),
+        );
+      }
+      const res = await fetch(input, { ...init, headers });
+      for (const sc of res.headers.getSetCookie()) {
+        const [pair = ""] = sc.split(";");
+        const eq = pair.indexOf("=");
+        if (eq > 0) {
+          const name = pair.slice(0, eq).trim();
+          const val = pair.slice(eq + 1).trim();
+          if (val) browserCookies.set(name, val);
+          else browserCookies.delete(name);
+        }
+      }
+      return res;
+    };
+
+    const bad = await hostedWebLogin(
+      { origin: hosted.origin, email, password: "wrong-password" },
+      cookieFetch,
+    );
+    expect(bad.ok).toBe(false);
+    expect(browserCookies.size).toBe(0);
+
+    const login = await hostedWebLogin({ origin: hosted.origin, email, password }, cookieFetch);
+    expect(login).toEqual({ ok: true });
+    const savedCookieHeader = [...browserCookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+    expect(savedCookieHeader.length).toBeGreaterThan(0);
+
+    const sessionBefore = (await (
+      await cookieFetch(new URL("/api/hosted/session", hosted.origin))
+    ).json()) as { user: { email: string } | null };
+    expect(sessionBefore.user?.email).toBe(email);
+
+    // Logout must send a JSON {} body so apps/hosted accepts it and revokes the session server-side.
+    const logout = await hostedWebLogout(hosted.origin, cookieFetch);
+    expect(logout).toEqual({ ok: true });
+    expect(browserCookies.size).toBe(0);
+
+    // Replaying the revoked cookie must NOT authenticate.
+    const replay = (await (
+      await fetch(new URL("/api/hosted/session", hosted.origin), {
+        headers: { cookie: savedCookieHeader },
+      })
+    ).json()) as { user: unknown };
+    expect(replay.user).toBeNull();
+  }, 20_000);
 });

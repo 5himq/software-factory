@@ -140,6 +140,7 @@ export function startSpawn(
       m.deps.contents.get(list.hash),
       childCap(stage),
       m.config.spawns?.[stage.id]?.params,
+      m.config.spawns?.[stage.id]?.paramShape,
     );
     if (!checked.ok)
       return refused(
