@@ -6,6 +6,7 @@ import { type Connected, connectHostedWorkspace, type HttpClient } from "@/data/
 import { FactoryProvider, NodeProvider } from "@/data/react";
 import type { SelectEnv } from "@/data/select";
 import { router } from "../router.tsx";
+import { desktopBridge } from "../workspace/desktop.ts";
 import { createHostedClient, type HostedSessionResponse, missingSetupSteps } from "./client.ts";
 import { HostedContext, type ResourceCount, useHostedAction } from "./context.tsx";
 import { parseWebRunHandoff, resolveWebRunHandoff } from "./handoff.ts";
@@ -43,6 +44,11 @@ export function HostedGate({ initial, env }: { initial: HostedSessionResponse; e
   };
   const signOut = async () => {
     await client.logout();
+    const desktop = desktopBridge();
+    if (desktop) {
+      await desktop.hosted.signOut();
+      return;
+    }
     openApp("/");
   };
 

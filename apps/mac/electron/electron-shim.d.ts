@@ -206,6 +206,7 @@ declare module "electron" {
   };
   const session: {
     defaultSession: {
+      fetch(input: string | URL, init?: RequestInit): Promise<Response>;
       setPermissionRequestHandler(
         handler: (
           contents: WebContents,
