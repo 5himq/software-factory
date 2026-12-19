@@ -227,4 +227,212 @@ describe("createProxyJudgeModel", () => {
     expect(out.costUsd).toBeCloseTo((1000 * 2 + 100 * 8) / 1e6, 10);
     expect(registry.summary("judge-run-1")?.usd).toBeCloseTo(out.costUsd ?? 0, 10);
   });
+
+  it("cancels a stalled mid-body read and reports aborted instead of non-JSON", async () => {
+    const controller = new AbortController();
+    const model = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull() {
+                controller.abort();
+                return new Promise(() => {});
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as unknown as typeof fetch,
+    });
+
+    const res = await model.complete(request("openai", "gpt-6.2"), controller.signal);
+    expect(res).toEqual({ ok: false, error: "model proxy unreachable (aborted)" });
+  });
+
+  it("surfaces a mid-body stream error on 200 OK instead of misreporting non-JSON", async () => {
+    const model = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.error(new Error("connection reset"));
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as unknown as typeof fetch,
+    });
+
+    const res = await model.complete(request("openai", "gpt-6.2"), signal());
+    expect(res).toEqual({ ok: false, error: "model proxy unreachable (Error)" });
+  });
+
+  it("preserves HTTP error status when an error response stream fails mid-body", async () => {
+    const model = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.error(new Error("connection reset"));
+            },
+          }),
+          { status: 403 },
+        )) as unknown as typeof fetch,
+    });
+
+    const res = await model.complete(request("openai", "gpt-6.2"), signal());
+    expect(res).toEqual({ ok: false, error: "model proxy answered 403 (unknown)" });
+  });
+
+  it("rejects oversized proxy responses by content-length or streamed bytes", async () => {
+    let cancelled = false;
+    const declaredBig = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      maxResponseBytes: 64,
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { status: 200, headers: { "content-length": "1024" } },
+        )) as unknown as typeof fetch,
+    });
+    expect(await declaredBig.complete(request("openai", "gpt-6.2"), signal())).toEqual({
+      ok: false,
+      error: "model proxy response exceeded 64 bytes",
+    });
+    await Promise.resolve();
+    expect(cancelled).toBe(true);
+
+    let streamedCancelled = false;
+    const streamedBig = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      maxResponseBytes: 32,
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.enqueue(new Uint8Array(20).fill(123));
+              stream.enqueue(new Uint8Array(20).fill(123));
+            },
+            cancel() {
+              streamedCancelled = true;
+            },
+          }),
+          { status: 200 },
+        )) as unknown as typeof fetch,
+    });
+    expect(await streamedBig.complete(request("openai", "gpt-6.2"), signal())).toEqual({
+      ok: false,
+      error: "model proxy response exceeded 32 bytes",
+    });
+    await Promise.resolve();
+    expect(streamedCancelled).toBe(true);
+  });
+
+  it("returns size errors promptly for cloned responses without waiting for the sibling clone", async () => {
+    const keepSiblings: Array<{ cancel(): Promise<unknown> }> = [];
+    const declaredCloned = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      maxResponseBytes: 64,
+      fetch: (async () => {
+        const res = new Response(
+          new ReadableStream<Uint8Array>({
+            pull() {
+              return new Promise(() => {});
+            },
+          }),
+          { status: 200, headers: { "content-length": "1024" } },
+        );
+        const sibling = res.clone().body;
+        if (sibling) keepSiblings.push(sibling);
+        return res;
+      }) as unknown as typeof fetch,
+    });
+    expect(await declaredCloned.complete(request("openai", "gpt-6.2"), signal())).toEqual({
+      ok: false,
+      error: "model proxy response exceeded 64 bytes",
+    });
+
+    const streamedCloned = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      maxResponseBytes: 32,
+      fetch: (async () => {
+        const res = new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              stream.enqueue(new Uint8Array(40).fill(123));
+            },
+          }),
+          { status: 200 },
+        );
+        const sibling = res.clone().body;
+        if (sibling) keepSiblings.push(sibling);
+        return res;
+      }) as unknown as typeof fetch,
+    });
+    expect(await streamedCloned.complete(request("openai", "gpt-6.2"), signal())).toEqual({
+      ok: false,
+      error: "model proxy response exceeded 32 bytes",
+    });
+
+    await Promise.allSettled(keepSiblings.map((body) => body.cancel()));
+  });
+
+  it("reassembles many tiny chunks cleanly within a single bounded buffer", async () => {
+    const payload = new TextEncoder().encode(
+      JSON.stringify({
+        choices: [{ message: { content: JSON.stringify(PASS) } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }),
+    );
+    const model = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      maxResponseBytes: payload.byteLength,
+      fetch: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(stream) {
+              for (let i = 0; i < payload.byteLength; i++) {
+                stream.enqueue(payload.subarray(i, i + 1));
+              }
+              stream.close();
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as unknown as typeof fetch,
+    });
+
+    expect(await model.complete(request("openai", "gpt-6.2"), signal())).toEqual({
+      ok: true,
+      text: JSON.stringify(PASS),
+      usage: { inputTokens: 10, outputTokens: 5, cacheTokens: 0 },
+    });
+  });
+
+  it("still reports invalid JSON on a 200 OK non-JSON response", async () => {
+    const model = createProxyJudgeModel({
+      proxyUrl: proxy.url,
+      token: "test-token-x",
+      fetch: (async () => new Response("not-json", { status: 200 })) as unknown as typeof fetch,
+    });
+
+    expect(await model.complete(request("openai", "gpt-6.2"), signal())).toEqual({
+      ok: false,
+      error: "model proxy answered with a body that is not JSON",
+    });
+  });
 });

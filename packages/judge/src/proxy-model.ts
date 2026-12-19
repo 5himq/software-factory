@@ -22,13 +22,71 @@ export type ProxyJudgeModelOptions = {
   fetch?: typeof fetch;
   /** Default "2023-06-01". */
   anthropicVersion?: string;
+  /** Maximum response body size in bytes (default 8 MiB). */
+  maxResponseBytes?: number;
 };
 
 const TOOL_NAME = "submit_judgement";
+const DEFAULT_MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const INITIAL_BUFFER_BYTES = 4096;
+const TOO_LARGE = Symbol("too_large");
+
+/** Reads at most `limit` bytes of JSON. Invalid JSON is `undefined`; abort/stream errors throw. */
+async function readJson(response: Response, limit: number, signal: AbortSignal): Promise<unknown> {
+  const declared = Number(response.headers.get("content-length") ?? NaN);
+  if (Number.isFinite(declared) && declared > limit) {
+    // Do not await cancellation: a cloned response's cancel() waits on its sibling branch.
+    void response.body?.cancel().catch(() => {});
+    return TOO_LARGE;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return undefined;
+  let buffer = new Uint8Array(Math.min(limit, INITIAL_BUFFER_BYTES));
+  let size = 0;
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  if (signal.aborted) {
+    onAbort();
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const nextSize = size + value.byteLength;
+      if (nextSize > limit) {
+        void reader.cancel().catch(() => {});
+        return TOO_LARGE;
+      }
+      if (nextSize > buffer.byteLength) {
+        const grown = new Uint8Array(Math.min(limit, Math.max(buffer.byteLength * 2, nextSize)));
+        grown.set(buffer.subarray(0, size));
+        buffer = grown;
+      }
+      buffer.set(value, size);
+      size = nextSize;
+    }
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(buffer.subarray(0, size)));
+  } catch {
+    return undefined;
+  }
+}
 
 export function createProxyJudgeModel(opts: ProxyJudgeModelOptions): JudgeModel {
   const doFetch = opts.fetch ?? fetch;
   const base = opts.proxyUrl.replace(/(^|[^/])\/+$/, "$1");
+  const maxResponseBytes = opts.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 1) {
+    throw Error("maxResponseBytes must be a positive integer");
+  }
   return {
     async complete(req, signal) {
       if (req.model.vendor === "anthropic") return anthropic(req, signal);
@@ -125,14 +183,22 @@ export function createProxyJudgeModel(opts: ProxyJudgeModelOptions): JudgeModel 
     }
     let json: unknown;
     try {
-      json = await res.json();
-    } catch {
-      json = undefined;
+      json = await readJson(res, maxResponseBytes, signal);
+    } catch (err) {
+      if (signal.aborted) return { ok: false, error: "model proxy unreachable (aborted)" };
+      if (!res.ok) return { ok: false, error: `model proxy answered ${res.status} (unknown)` };
+      const why = err instanceof Error ? err.name : "stream error";
+      return { ok: false, error: `model proxy unreachable (${why})` };
     }
     if (!res.ok) {
-      const e = (json as { error?: { type?: unknown } } | undefined)?.error;
+      const e = (
+        json === TOO_LARGE ? undefined : (json as { error?: { type?: unknown } } | undefined)
+      )?.error;
       const type = typeof e?.type === "string" ? e.type.slice(0, 60) : "unknown";
       return { ok: false, error: `model proxy answered ${res.status} (${type})` };
+    }
+    if (json === TOO_LARGE) {
+      return { ok: false, error: `model proxy response exceeded ${maxResponseBytes} bytes` };
     }
     if (typeof json !== "object" || json === null) {
       return { ok: false, error: "model proxy answered with a body that is not JSON" };
