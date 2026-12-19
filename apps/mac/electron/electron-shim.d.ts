@@ -207,6 +207,10 @@ declare module "electron" {
   const session: {
     defaultSession: {
       fetch(input: string | URL, init?: RequestInit): Promise<Response>;
+      cookies: {
+        get(filter: { url?: string }): Promise<Array<{ name: string }>>;
+        remove(url: string, name: string): Promise<void>;
+      };
       setPermissionRequestHandler(
         handler: (
           contents: WebContents,

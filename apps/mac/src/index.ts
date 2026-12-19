@@ -24,6 +24,8 @@ export {
   hostedLogout,
   hostedRefresh,
   hostedTransport,
+  hostedWebLogin,
+  hostedWebLogout,
   hostedWindowPath,
   hostedWorkspaces,
   normalizeHostedOrigin,

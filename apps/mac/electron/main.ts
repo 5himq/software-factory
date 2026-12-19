@@ -61,6 +61,8 @@ import {
   hostedLogout,
   hostedSessionStore,
   hostedTransport,
+  hostedWebLogin,
+  hostedWebLogout,
   hostedWindowPath,
   hostedWorkspaces,
   hotkeyRegistry,
@@ -761,10 +763,23 @@ function applicationMenu() {
 
 // ---- hosted ------------------------------------------------------------------------------
 
+let hostedAuthGen = 0;
+
 function openSignIn() {
   popover.hide();
   if (!windows.get(MAIN_WINDOW_ID)) manager.openMain("/");
   signIn.open(windows.get(MAIN_WINDOW_ID));
+}
+
+async function clearHostedCookies(origin: string) {
+  try {
+    const cookies = await session.defaultSession.cookies.get({ url: origin });
+    await Promise.all(
+      cookies.map((c) => session.defaultSession.cookies.remove(origin, c.name).catch(() => {})),
+    );
+  } catch {
+    // Ignore if Chromium cookies API is unavailable during shutdown.
+  }
 }
 
 async function submitSignIn(form: unknown): Promise<BridgeResult> {
@@ -789,16 +804,15 @@ async function submitSignIn(form: unknown): Promise<BridgeResult> {
   if (!result.ok) return result;
   // Also establish the hosted web session cookie in Chromium's defaultSession so the window
   // opens directly into the workspace without asking the person to sign in a second time.
-  await session.defaultSession
-    .fetch(new URL("/api/hosted/auth/login", probe.origin).href, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: probe.origin },
-      body: JSON.stringify({ email: email.trim(), password }),
-      signal: AbortSignal.timeout(10_000),
-      redirect: "error",
-    })
-    .then((res) => res.body?.cancel())
-    .catch(() => {});
+  const webResult = await hostedWebLogin({ origin: probe.origin, email, password }, (url, init) =>
+    session.defaultSession.fetch(url, init),
+  );
+  if (!webResult.ok) {
+    await hostedLogout(result.session);
+    log.write(`[app] hosted browser sign-in failed for ${probe.origin}: ${webResult.error}`);
+    return webResult;
+  }
+  hostedAuthGen += 1;
   const { connectionArgs: _c, demo: _d, hostedWorkspaceId: _w, ...rest } = settings();
   const { workspaceId } = result.session;
   const next = {
@@ -817,20 +831,19 @@ async function submitSignIn(form: unknown): Promise<BridgeResult> {
 
 async function signOut() {
   const current = hosted;
+  const gen = ++hostedAuthGen;
   setHosted(null);
   if (current) {
     await hostedLogout(current);
-    await session.defaultSession
-      .fetch(new URL("/api/hosted/auth/logout", current.origin).href, {
-        method: "POST",
-        headers: { origin: current.origin },
-        signal: AbortSignal.timeout(10_000),
-        redirect: "error",
-      })
-      .then((res) => res.body?.cancel())
-      .catch(() => {});
+    const webOut = await hostedWebLogout(current.origin, (url, init) =>
+      session.defaultSession.fetch(url, init),
+    );
+    if (!webOut.ok) {
+      log.write(`[app] hosted browser sign-out failed (${webOut.error}); clearing local cookies`);
+      await clearHostedCookies(current.origin);
+    }
   }
-  if (config.mode === "hosted") {
+  if (gen === hostedAuthGen && hosted === null && config.mode === "hosted") {
     const { hostedUrl: _u, hostedWorkspaceId: _w, connectionArgs: _c, ...rest } = settings();
     saveSettings(rest);
     applyConfig(connectionConfig([], stateDir));

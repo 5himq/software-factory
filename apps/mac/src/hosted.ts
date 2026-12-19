@@ -24,6 +24,8 @@ import type { Transport } from "./auth.ts";
 const LOGIN_ROUTE: (typeof HOSTED_MOBILE_ROUTES)["login"] = "/api/hosted/mobile/auth/login";
 const REFRESH_ROUTE: (typeof HOSTED_MOBILE_ROUTES)["refresh"] = "/api/hosted/mobile/auth/refresh";
 const LOGOUT_ROUTE: (typeof HOSTED_MOBILE_ROUTES)["logout"] = "/api/hosted/mobile/auth/logout";
+const WEB_LOGIN_ROUTE = "/api/hosted/auth/login";
+const WEB_LOGOUT_ROUTE = "/api/hosted/auth/logout";
 const WORKSPACE_HEADER: typeof MOBILE_WORKSPACE_HEADER = "x-factory-workspace";
 const SESSION_ROUTE = "/api/hosted/session";
 const WORKSPACES_ROUTE = "/api/hosted/workspaces";
@@ -309,6 +311,84 @@ export async function hostedLogout(
     await res.body?.cancel();
   } catch {
     // Local session is still cleared even if the server cannot be reached.
+  }
+}
+
+/**
+ * Establishes the hosted browser cookie session (`POST /api/hosted/auth/login`) using the caller's
+ * cookie-aware `fetchFn` (e.g., Electron's `session.defaultSession.fetch`).
+ */
+export async function hostedWebLogin(
+  options: { origin: string; email: string; password: string },
+  fetchFn: FetchFn = fetch,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let origin: string;
+  try {
+    origin = normalizeHostedOrigin(options.origin);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Invalid hosted URL" };
+  }
+  try {
+    const res = await fetchFn(new URL(WEB_LOGIN_ROUTE, origin).href, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        origin,
+      },
+      body: JSON.stringify({ email: options.email.trim(), password: options.password }),
+      signal: AbortSignal.timeout(15_000),
+      redirect: "error",
+    });
+    if (!res.ok) {
+      let message = `Browser sign-in failed (HTTP ${res.status})`;
+      try {
+        const errBody = (await res.json()) as { error?: unknown; message?: unknown };
+        const text = typeof errBody.error === "string" ? errBody.error : errBody.message;
+        if (typeof text === "string" && text.length <= 160) message = text;
+      } catch {
+        // Ignore parse failure on error body.
+      }
+      return { ok: false, error: message };
+    }
+    await res.body?.cancel();
+    return { ok: true };
+  } catch {
+    return { ok: false, error: `Could not reach ${origin}` };
+  }
+}
+
+/**
+ * Revokes the hosted browser cookie session (`POST /api/hosted/auth/logout`).
+ * Sends an explicit JSON `{}` body because `apps/hosted` parses every POST body as JSON.
+ */
+export async function hostedWebLogout(
+  rawOrigin: string,
+  fetchFn: FetchFn = fetch,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  let origin: string;
+  try {
+    origin = normalizeHostedOrigin(rawOrigin);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Invalid hosted URL" };
+  }
+  try {
+    const res = await fetchFn(new URL(WEB_LOGOUT_ROUTE, origin).href, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        origin,
+      },
+      body: "{}",
+      signal: AbortSignal.timeout(10_000),
+      redirect: "error",
+    });
+    await res.body?.cancel();
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: `Could not reach ${origin}` };
   }
 }
 
