@@ -41,6 +41,21 @@ ollama serve
 ollama pull qwen2.5-coder:1.5b
 ```
 
+## Scope: manual/standalone runs only
+
+These `pi` and `opencode` recipes apply to **manual/standalone** harness
+runs pointed at `@agentrail/model-proxy`, not factory-managed runs
+(`factory up --agents`). In factory-managed runs,
+`packages/harness/src/isolation.ts` isolates `HOME` /
+`PI_CODING_AGENT_DIR` / `OPENCODE_CONFIG_DIR` and sets
+`OPENCODE_DISABLE_PROJECT_CONFIG=true`, and
+`packages/harness/src/protocols.ts` injects `OPENCODE_CONFIG_CONTENT`
+with a bare `openai`/`anthropic` provider, which fails for local
+OpenAI-compatible endpoints (see the opencode recipe below). Configuring
+user/project files therefore has no effect on factory-managed runs;
+factory-managed custom provider support is a known limitation and a
+follow-up, not something these recipes enable.
+
 ## pi recipe
 
 Configure pi with an OpenAI-compatible provider whose base URL is the model
