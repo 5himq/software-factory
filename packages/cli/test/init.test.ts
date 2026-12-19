@@ -508,6 +508,7 @@ describe("factory init", () => {
         setup: NODE_SETUP,
         says: [
           "`RUN npm install -g @yarnpkg/cli-dist@4.5.0` first; copy .yarnrc.yml too, and set `nodeLinker: node-modules` in it, since Yarn's default creates no node_modules",
+          "; if it sets `yarnPath`, also copy that file, usually under .yarn/releases/, or `yarn install` fails)",
           "`yarn install --immutable`",
         ],
         lacks: ["npm install -g yarn`"],
@@ -523,6 +524,7 @@ describe("factory init", () => {
         setup: NODE_SETUP,
         says: [
           "`RUN npm install -g @yarnpkg/cli-dist` first; copy .yarnrc.yml too",
+          "; if it sets `yarnPath`, also copy that file, usually under .yarn/releases/, or `yarn install` fails)",
           "`yarn install --immutable`",
         ],
       },
@@ -538,7 +540,7 @@ describe("factory init", () => {
         starter: "action/runner/Dockerfile.node",
         setup: NODE_SETUP,
         says: ["`RUN npm install -g yarn` first", "`yarn install --frozen-lockfile`"],
-        lacks: ["@yarnpkg/cli-dist", ".yarnrc.yml", "nodeLinker"],
+        lacks: ["@yarnpkg/cli-dist", ".yarnrc.yml", "nodeLinker", "yarnPath", ".yarn/releases"],
       },
       {
         name: "uv",

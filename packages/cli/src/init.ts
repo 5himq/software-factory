@@ -100,7 +100,7 @@ function yarnTool(stack: Stack): string {
     : stack.commands.install === "yarn install --immutable";
   if (!berry) return " (the starter has npm only: add `RUN npm install -g yarn` first)";
   const version = declared ? `@${declared[1]}${declared[2]}` : "";
-  return ` (the starter has npm only: add \`RUN npm install -g @yarnpkg/cli-dist${version}\` first; copy .yarnrc.yml too, and set \`nodeLinker: node-modules\` in it, since Yarn's default creates no node_modules)`;
+  return ` (the starter has npm only: add \`RUN npm install -g @yarnpkg/cli-dist${version}\` first; copy .yarnrc.yml too, and set \`nodeLinker: node-modules\` in it, since Yarn's default creates no node_modules; if it sets \`yarnPath\`, also copy that file, usually under .yarn/releases/, or \`yarn install\` fails)`;
 }
 
 /** What to change in the starter Dockerfile so it installs this repository's dependencies. */
