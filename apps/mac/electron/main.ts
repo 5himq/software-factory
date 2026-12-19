@@ -35,6 +35,7 @@ import {
   Notification,
   nativeImage,
   safeStorage,
+  session,
   shell,
   Tray,
 } from "electron";
@@ -210,6 +211,7 @@ function setHosted(next: HostedSession | null) {
   if (!next) hostedStore.clear();
   else if (!hostedStore.write(next))
     log.write("[app] no Keychain: the hosted session lasts until the app quits");
+  syncAppMenu();
   refresh();
 }
 
@@ -565,6 +567,7 @@ const currentModel = () =>
       hosted,
       ssh: sshHosts,
     }),
+    hosted,
     keepSessions: keepSessions(),
     windowPath,
   });
@@ -658,9 +661,12 @@ const trayMenu = () =>
         refresh();
       },
     },
-    ...(config.mode === "hosted" && hosted
+    ...(config.mode === "hosted"
+      ? [{ label: "Switch to Local Solo", click: () => void switchHost("local") }]
+      : []),
+    ...(hosted
       ? [{ label: "Sign Out of Hosted", click: () => void signOut() }]
-      : [{ label: "Connect to Hosted…", click: () => openSignIn() }]),
+      : [{ label: "Sign In to Hosted…", click: () => openSignIn() }]),
     { label: "Show Log", click: () => void shell.openPath(log.path) },
     { type: "separator" },
     { label: `Quit ${APP_NAME}`, click: () => app.quit() },
@@ -678,6 +684,23 @@ function command(name: WindowCommand) {
 const onWorkspace = (id: string | undefined) =>
   id !== undefined && manager.get(id)?.route.startsWith("/workspace") === true;
 
+function hostedMenuItems() {
+  if (!hosted) {
+    return [{ label: "Sign In to Hosted…", click: () => openSignIn() }];
+  }
+  return [
+    { label: `Signed in as ${hosted.user.email}`, enabled: false },
+    config.mode === "hosted"
+      ? { label: "Switch to Local Solo", click: () => void switchHost("local") }
+      : { label: "Open Hosted Workspace", click: () => void switchHostedMode("hosted") },
+    { label: "Sign Out of Hosted", click: () => void signOut() },
+  ];
+}
+
+function syncAppMenu() {
+  if (tray && !quitting) Menu.setApplicationMenu(applicationMenu());
+}
+
 function applicationMenu() {
   const shortcuts = (...names: WindowCommand[]) =>
     WINDOW_SHORTCUTS.filter((s) => names.includes(s.command)).map((s) => ({
@@ -694,6 +717,8 @@ function applicationMenu() {
               { role: "about" as const },
               { label: "Check for Updates…", click: () => void checkForUpdates(true) },
               { type: "separator" as const },
+              ...hostedMenuItems(),
+              { type: "separator" as const },
               { role: "hide" as const },
               { role: "hideOthers" as const },
               { role: "unhide" as const },
@@ -703,7 +728,13 @@ function applicationMenu() {
           },
         ]
       : []),
-    { label: "File", submenu: shortcuts("new-window", "new-tab", "find-file", "close-pane") },
+    {
+      label: "File",
+      submenu: [
+        ...shortcuts("new-window", "new-tab", "find-file", "close-pane"),
+        ...(!MAC ? [{ type: "separator" as const }, ...hostedMenuItems()] : []),
+      ],
+    },
     {
       label: "Edit",
       submenu: [
@@ -756,6 +787,18 @@ async function submitSignIn(form: unknown): Promise<BridgeResult> {
     ...(config.workspaceId ? { workspaceId: config.workspaceId } : {}),
   });
   if (!result.ok) return result;
+  // Also establish the hosted web session cookie in Chromium's defaultSession so the window
+  // opens directly into the workspace without asking the person to sign in a second time.
+  await session.defaultSession
+    .fetch(new URL("/api/hosted/auth/login", probe.origin).href, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: probe.origin },
+      body: JSON.stringify({ email: email.trim(), password }),
+      signal: AbortSignal.timeout(10_000),
+      redirect: "error",
+    })
+    .then((res) => res.body?.cancel())
+    .catch(() => {});
   const { connectionArgs: _c, demo: _d, hostedWorkspaceId: _w, ...rest } = settings();
   const { workspaceId } = result.session;
   const next = {
@@ -775,11 +818,52 @@ async function submitSignIn(form: unknown): Promise<BridgeResult> {
 async function signOut() {
   const current = hosted;
   setHosted(null);
-  if (current) await hostedLogout(current);
-  if (config.mode === "hosted" && engineStatus.url) startWatch(engineStatus.url);
+  if (current) {
+    await hostedLogout(current);
+    await session.defaultSession
+      .fetch(new URL("/api/hosted/auth/logout", current.origin).href, {
+        method: "POST",
+        headers: { origin: current.origin },
+        signal: AbortSignal.timeout(10_000),
+        redirect: "error",
+      })
+      .then((res) => res.body?.cancel())
+      .catch(() => {});
+  }
+  if (config.mode === "hosted") {
+    const { hostedUrl: _u, hostedWorkspaceId: _w, connectionArgs: _c, ...rest } = settings();
+    saveSettings(rest);
+    applyConfig(connectionConfig([], stateDir));
+    syncAppMenu();
+    await reconnect();
+  }
+}
+
+async function switchHostedMode(mode: unknown): Promise<BridgeResult> {
+  if (mode === "local") return switchHost("local");
+  if (mode === "hosted") {
+    if (!hosted) {
+      openSignIn();
+      return { ok: true, value: undefined };
+    }
+    const workspaceId = hosted.workspaceId ?? hosted.workspaces[0]?.id;
+    if (workspaceId) return switchHost(`hosted:${workspaceId}`);
+    const { connectionArgs: _c, demo: _d, hostedWorkspaceId: _w, ...rest } = settings();
+    const next = { ...rest, hostedUrl: hosted.origin };
+    saveSettings(next);
+    applyConfig(connectionConfig(connectionArgs(next), stateDir));
+    syncAppMenu();
+    await reconnect();
+    return { ok: true, value: undefined };
+  }
+  return { ok: false, error: "Invalid mode" };
 }
 
 async function switchHost(id: unknown): Promise<BridgeResult> {
+  if (id === "connect:hosted") {
+    openSignIn();
+    return { ok: true, value: undefined };
+  }
   const choice = currentModel().hosts.find((h) => h.id === id);
   if (!choice) return { ok: false, error: "That host is not available any more" };
   if (choice.id.startsWith("ssh:")) {
@@ -788,6 +872,7 @@ async function switchHost(id: unknown): Promise<BridgeResult> {
     const { hostedUrl: _u, hostedWorkspaceId: _w, connectionArgs: _c, ...rest } = settings();
     saveSettings(rest);
     applyConfig(connectionConfig([], stateDir));
+    syncAppMenu();
     await reconnect();
   } else if (!choice.active && choice.id.startsWith("hosted:") && hosted) {
     const workspaceId = choice.id.slice("hosted:".length);
@@ -795,6 +880,7 @@ async function switchHost(id: unknown): Promise<BridgeResult> {
     saveSettings(next);
     setHosted({ ...hosted, workspaceId });
     applyConfig(connectionConfig(connectionArgs(next), stateDir));
+    syncAppMenu();
     await reconnect();
   }
   return { ok: true, value: undefined };
@@ -1092,6 +1178,7 @@ const handlers: Record<DesktopRequest, Handler> = {
     await signOut();
     return done;
   },
+  "hosted.switchMode": ({ mode }) => switchHostedMode(mode),
   "updates.check": () => updater.check(),
   "updates.restart": () => restartForUpdate(),
   "hotkey.set": ({ accelerator }) => {
@@ -1112,6 +1199,10 @@ const handlers: Record<DesktopRequest, Handler> = {
     return result;
   },
   "popover.switchHost": ({ id }) => switchHost(id),
+  "popover.signIn": () => {
+    openSignIn();
+    return done;
+  },
   "popover.quit": () => {
     app.quit();
     return done;
@@ -1141,7 +1232,7 @@ function listen() {
   ipcMain.handle("agentrail:sign-in:defaults", (event) =>
     kindOf(event) === "sign-in"
       ? {
-          origin: settings().hostedUrl ?? "https://app.agentrail.co",
+          origin: settings().hostedUrl ?? "https://factory.agentrail.co",
           email: hosted?.user.email ?? "",
         }
       : refuse("not allowed from this page"),

@@ -77,7 +77,7 @@ export function normalizeHostedOrigin(raw: string): string {
     url.hash ||
     url.pathname !== "/"
   ) {
-    throw new Error("Hosted URL must be a plain origin such as https://app.agentrail.co");
+    throw new Error("Hosted URL must be a plain origin such as https://factory.agentrail.co");
   }
   if (url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
     throw new Error("Hosted HTTP is only allowed on localhost; use HTTPS for remote servers.");

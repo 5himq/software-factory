@@ -52,9 +52,9 @@ export type StreamListener = {
 export type DesktopState = {
   platform: string;
   windowId: string;
-  mode?: "local" | "coordinator" | "replica" | "remote" | "hosted";
+  mode?: "solo" | "local" | "coordinator" | "replica" | "remote" | "hosted";
   daemon: { state: string };
-  hosted: { signedIn: boolean; email?: string };
+  hosted: { signedIn: boolean; email?: string; workspaceId?: string };
   /** This window's tabs, as last reported. */
   tabs: WindowTab[];
   activeTabId?: string;
@@ -81,7 +81,11 @@ export interface AgentrailDesktop {
     add(): Promise<BridgeResult<RepoView>>;
     allowDirectLocal(root: string): Promise<BridgeResult>;
   };
-  hosted: { signIn(): Promise<BridgeResult>; signOut(): Promise<BridgeResult> };
+  hosted: {
+    signIn(): Promise<BridgeResult>;
+    signOut(): Promise<BridgeResult>;
+    switchMode?(mode: "local" | "hosted"): Promise<BridgeResult>;
+  };
 }
 
 declare global {

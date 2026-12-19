@@ -1,12 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { desktopBridge } from "@/workspace/desktop";
 import { useHostedAction, useHostedWorkspace } from "./context.tsx";
 
 export function WorkspaceSwitcher() {
   const { workspace, workspaces, user, createWorkspace, selectWorkspace, signOut } =
     useHostedWorkspace();
   const action = useHostedAction();
+  const desktop = desktopBridge();
   const [open, setOpen] = useState(false);
   const initial = (user.name || user.email || "U").slice(0, 1).toUpperCase();
 
@@ -57,6 +59,16 @@ export function WorkspaceSwitcher() {
           <Button size="sm" variant="secondary" disabled={action.busy} onClick={createWorkspace}>
             + New workspace
           </Button>
+          {desktop?.hosted.switchMode && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={action.busy}
+              onClick={() => void desktop.hosted.switchMode?.("local")}
+            >
+              Switch to Local Solo
+            </Button>
+          )}
           <div className="sf-account-menu__row">
             <Link className="sf-link" to="/setup" onClick={() => setOpen(false)}>
               Workspace setup
