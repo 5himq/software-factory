@@ -23,7 +23,7 @@ The workflow engine of Milestone 1b (P1-18): it compiles `.factory/` workflows, 
 
 ## Risk
 
-`risk.classify` rules are CEL over the run (`cel.ts` builds the same declarations as the CLI's scopes: `work` from the WorkItem schema, `change`, `risk`, `run`, `params`, and each artifact that declares a `schema`). Every rule is evaluated and the highest matching tier wins; a rule that fails to evaluate counts as matching (classification fails closed).
+`risk.classify` rules are CEL over the run (`cel.ts` builds the same declarations as the CLI's scopes: `work` from the WorkItem schema, `change`, `risk`, `run`, `params`, and each artifact that declares a `schema`). Every rule is evaluated and the highest matching tier wins; a rule that fails to evaluate counts as matching (classification fails closed). A `null` field of an artifact counts as absent (`has()` is false), since an artifact `schema` can't declare a nullable field. JSON content CEL can't bind as its `schema` describes is refused when the agent submits it, in CEL's words (`hypotheses.needs_code_fix: expected bool`); content that gets in another way stays unbound, so it fails only the expressions that read it, never the rest of the run.
 
 - After triage: the rules see the work item and the triage result; the triage agent's own tier is a floor (it can only raise). `work_item.classified` and `run.risk_classified` are recorded.
 - After a stage submits a `git/change`: the rules see the change's paths and size (`describeChange`), with the earlier tier as a floor; `run.risk_classified` carries `previousTier`.

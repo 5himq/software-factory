@@ -10,7 +10,8 @@
  * - `params`: the workflow's params merged with the run's, typed as the defaults are written
  *   (`3` an `int`, `3.0` a `double`; `RunConfig.paramShape`), else from their values;
  * - each artifact declared with a `schema`, by name, once a stage has produced it and its JSON
- *   content is at hand.
+ *   content is at hand. A `null` field counts as absent (`has()` is false), and content CEL
+ *   can't bind is left unbound, so it fails only the expressions that read it.
  *
  * Evaluation is pure (cel-go in WASM, no clock, no I/O), so the run domain calls it while
  * deciding. Compiled programs are cached by expression and declarations.
@@ -169,10 +170,107 @@ export function scopeOf(input: ScopeInput): CelScope {
   if (unknown) delete bindings.change;
   for (const [name, artifact] of Object.entries(input.artifacts ?? {})) {
     if (RESERVED.has(name) || artifact.schema === undefined) continue;
-    shapes[name] = fromJsonSchema(artifact.schema as JsonSchemaNode);
-    if (artifact.content !== undefined) bindings[name] = artifact.content;
+    const shape = shapeOf(artifact.schema);
+    shapes[name] = shape;
+    if (artifact.content === undefined) continue;
+    // Content CEL can't bind stays unbound, like an unread change: only what reads it fails.
+    const bound = binding(name, artifact.content, shape);
+    if (bound.problem === undefined) bindings[name] = bound.value;
   }
   return { shapes, bindings };
+}
+
+// ─── Artifact content and its declared shape ─────────────────────────────────────────────────────
+
+type Rec = Record<string, unknown>;
+const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
+
+const artifactShapes = new WeakMap<ArtifactSchema, CelShape>();
+function shapeOf(schema: ArtifactSchema): CelShape {
+  let shape = artifactShapes.get(schema);
+  if (shape === undefined) {
+    shape = fromJsonSchema(schema as JsonSchemaNode);
+    artifactShapes.set(schema, shape);
+  }
+  return shape;
+}
+
+/**
+ * The content with each `null` field of a typed record field left out. An artifact `schema` can't
+ * declare a nullable field, so an agent's `null` means "no value": CEL sees the field as absent
+ * (`has()` is false) instead of failing to bind it. A `dyn` field keeps its `null`.
+ */
+function withoutNulls(value: unknown, shape: CelShape | undefined): unknown {
+  if (Array.isArray(shape) && shape.length === 1)
+    return Array.isArray(value) ? value.map((v) => withoutNulls(v, shape[0])) : value;
+  if (!isRec(value) || !isRec(shape)) return value;
+  // No prototype: a `__proto__` key in an agent's JSON stays a plain field.
+  const out: Rec = Object.create(null);
+  for (const [key, v] of Object.entries(value)) {
+    const field = Object.hasOwn(shape, key) ? (shape[key] as CelShape) : undefined;
+    if (v === null && field !== undefined && field !== "dyn") continue;
+    out[key] = withoutNulls(v, field);
+  }
+  return out;
+}
+
+const binders = new Map<string, CheckedProgram | { error: string }>();
+
+/**
+ * What CEL says about binding `value` as `name` of this shape: its binder's own message, or
+ * nothing when it binds. Any failure counts, not only a wrong field: content the engine can't take
+ * (a request over its size cap) would fail every expression it's bound into just the same.
+ */
+function bindProblem(name: string, shape: CelShape, value: unknown): string | undefined {
+  const key = `${name}\u0000${JSON.stringify(shape)}`;
+  let binder = binders.get(key);
+  if (binder === undefined) {
+    const checked = compile("true", { variables: { [name]: shape }, expect: "bool" });
+    binder = checked.ok
+      ? checked.program
+      : { error: checked.errors.map((e) => e.message).join("; ") || "CEL couldn't compile it" };
+    if (binders.size > 256) binders.clear();
+    binders.set(key, binder);
+  }
+  if ("error" in binder) return `${name} can't be declared to CEL: ${binder.error}`;
+  const result = evaluate(binder, { [name]: value });
+  if (result.ok) return undefined;
+  return result.error.code === "invalid_bindings"
+    ? result.error.message
+    : `${name} can't be read by CEL: ${result.error.message}`;
+}
+
+type Binding = { value: unknown; problem: string | undefined };
+const bound = new WeakMap<object, Map<string, Binding>>();
+
+/** Content as CEL binds it, `null` fields left out, or why CEL can't. Kept per content object. */
+function binding(name: string, content: unknown, shape: CelShape): Binding {
+  const compute = (): Binding => {
+    const value = withoutNulls(content, shape);
+    return { value, problem: bindProblem(name, shape, value) };
+  };
+  if (typeof content !== "object" || content === null) return compute();
+  const key = `${name}\u0000${JSON.stringify(shape)}`;
+  let byShape = bound.get(content);
+  if (byShape === undefined) {
+    byShape = new Map();
+    bound.set(content, byShape);
+  }
+  let found = byShape.get(key);
+  if (found === undefined) {
+    found = compute();
+    byShape.set(key, found);
+  }
+  return found;
+}
+
+/**
+ * Why CEL couldn't bind an artifact's JSON content as its declared `schema` describes it, in CEL's
+ * own words, naming the field (`hypotheses.needs_code_fix: expected bool`); undefined when it can.
+ * A `null` field counts as absent, and fields the schema doesn't name are ignored.
+ */
+export function artifactProblem(name: string, content: unknown, schema: ArtifactSchema) {
+  return binding(name, content, shapeOf(schema)).problem;
 }
 
 const programs = new Map<string, CheckedProgram | { error: string }>();
