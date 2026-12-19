@@ -144,20 +144,26 @@ describe("deploy/runner/kubernetes/deployment.yaml", () => {
     expect(policy.spec.podSelector.matchLabels).toEqual(deployment.spec.template.metadata.labels);
     expect(policy.spec.policyTypes).toEqual(expect.arrayContaining(["Ingress", "Egress"]));
     expect(policy.spec.ingress).toEqual([]);
+    // Exact match: an empty peer, empty selector or missing `ports` would allow everything.
+    expect(policy.spec.egress).toEqual([
+      {
+        to: [
+          {
+            namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "kube-system" } },
+            podSelector: { matchLabels: { "k8s-app": "kube-dns" } },
+          },
+        ],
+        ports: [
+          { protocol: "UDP", port: 53 },
+          { protocol: "TCP", port: 53 },
+        ],
+      },
+      { to: [{ ipBlock: { cidr: "203.0.113.10/32" } }], ports: [{ protocol: "TCP", port: 443 }] },
+    ]);
+  });
 
-    type Peer = { ipBlock?: { cidr: string }; namespaceSelector?: object; podSelector?: object };
-    type Rule = { to?: Peer[]; ports?: { protocol: string; port: number }[] };
-    const rules: Rule[] = policy.spec.egress;
-    // A rule without `to` or `ports` matches every destination or every port.
-    for (const rule of rules) {
-      expect(rule.to?.length).toBeGreaterThan(0);
-      expect(rule.ports?.length).toBeGreaterThan(0);
-      for (const peer of rule.to ?? []) {
-        if (peer.ipBlock) expect(peer.ipBlock.cidr).not.toMatch(/^(0\.0\.0\.0|::)\/0$/);
-        if (peer.namespaceSelector) expect(peer.podSelector).toBeDefined();
-      }
-    }
-    const ports = rules.flatMap((r) => r.ports ?? []).map((p) => `${p.protocol}/${p.port}`);
-    expect(new Set(ports)).toEqual(new Set(["UDP/53", "TCP/53", "TCP/443"]));
+  it("creates the NetworkPolicy before the Deployment", () => {
+    const kinds = docs.map((d) => d.kind);
+    expect(kinds.indexOf("NetworkPolicy")).toBeLessThan(kinds.indexOf("Deployment"));
   });
 });

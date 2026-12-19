@@ -69,24 +69,41 @@ The Compose file puts the runner on its own bridge, `sf-runner0`. These rules al
 established connections, DNS to your resolver and HTTPS to `FACTORY_URL`, then drop
 everything else the runner sends, to other hosts (`DOCKER-USER`) or to the host itself
 (`INPUT`). Replace `203.0.113.10` with the address `FACTORY_URL` resolves to, and
-`192.0.2.53` with your DNS resolver:
+`192.0.2.53` with your DNS resolver. Install them before the runner starts, so it never
+holds its token with open egress. `docker compose up --no-start` creates the bridge without
+starting the runner:
 
 ```sh
+docker compose up --no-start
 sudo iptables -I DOCKER-USER 1 -i sf-runner0 -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
 sudo iptables -I DOCKER-USER 2 -i sf-runner0 -d 192.0.2.53 -p udp --dport 53 -j RETURN
 sudo iptables -I DOCKER-USER 3 -i sf-runner0 -d 192.0.2.53 -p tcp --dport 53 -j RETURN
 sudo iptables -I DOCKER-USER 4 -i sf-runner0 -d 203.0.113.10 -p tcp --dport 443 -j RETURN
 sudo iptables -I DOCKER-USER 5 -i sf-runner0 -j DROP
 sudo iptables -I INPUT 1 -i sf-runner0 -j DROP
+docker compose start
 ```
 
-Start the stack once (`docker compose up -d`) so the bridge exists. The rules are not
-persistent: save them with your distribution's tool (`iptables-save`, `netfilter-persistent`)
-or apply them from a systemd unit. If you enable IPv6 on the network, add the same rules with
-`ip6tables`. Check from inside the container that a blocked address fails:
+Traffic to an address on the Docker host itself goes through `INPUT`, not `DOCKER-USER`. If
+the factory or your resolver runs on this host, allow only those ports above the `INPUT` drop
+(this exposes them to the runner), or run them on another machine:
+
+```sh
+sudo iptables -I INPUT 1 -i sf-runner0 -p udp --dport 53 -j ACCEPT
+sudo iptables -I INPUT 2 -i sf-runner0 -p tcp --dport 53 -j ACCEPT
+sudo iptables -I INPUT 3 -i sf-runner0 -p tcp --dport 443 -j ACCEPT
+```
+
+The rules are not persistent: save them with your distribution's tool (`iptables-save`,
+`netfilter-persistent`) or apply them from a systemd unit, and keep the runner stopped until
+they are back. If you enable IPv6 on the network, add the same rules with `ip6tables`, and accept ICMPv6
+`neighbour-solicitation` and `neighbour-advertisement` above the `INPUT` drop so the
+container can still find its gateway. Check
+from inside the container that a blocked address fails and the factory is still reachable:
 
 ```sh
 docker exec sf-runner curl -sS -m 5 http://169.254.169.254/ ; echo "exit $?"   # expect a timeout
+docker exec sf-runner sh -c 'curl -sS -m 5 -o /dev/null -w "%{http_code}\n" "$FACTORY_URL"'   # expect an HTTP status
 ```
 
 The default image needs nothing else: the runner works on checkouts already in its workspace
@@ -107,8 +124,8 @@ kubectl create secret generic factory-runner \
   --from-literal=FACTORY_RUNNER_TOKEN="$FACTORY_RUNNER_TOKEN"
 ```
 
-Then apply the Deployment and the NetworkPolicy (delete the example Secret document from the
-file first).
+Then apply the file (delete the example Secret document first). It lists the NetworkPolicy
+before the Deployment, so the policy exists before the runner pod starts.
 
 The `factory-runner-egress` NetworkPolicy denies all ingress and allows egress only to the
 cluster DNS and to `FACTORY_URL` on 443. NetworkPolicy matches IP addresses, so replace the
