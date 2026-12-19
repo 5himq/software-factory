@@ -421,8 +421,8 @@ describe("factory init", () => {
   it("names the starter Dockerfile for each stack, how to get it and how to build it", () => {
     const URL =
       /https:\/\/raw\.githubusercontent\.com\/agentrail-co\/software-factory\/v\d+\.\d+\.\d+\/action\/runner\//;
-    const NODE_SETUP = `- "if [ -d /opt/deps ]; then bash -o pipefail -c '(cd /opt/deps && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files'; fi"`;
-    const BUN_SETUP = `- "if [ -d /opt/factory-ci ]; then bash -o pipefail -c '(cd /opt/factory-ci && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files'; fi"`;
+    const NODE_SETUP = String.raw`- "if [ -d /opt/deps ]; then bash -euo pipefail -c 'dirs=$(cd /opt/deps && find . -name node_modules -prune -type d); [ -z \"$dirs\" ] || (cd /opt/deps && printf \"%s\\n\" \"$dirs\" | tar -cf - -T -) | tar -xf - --skip-old-files'; fi"`;
+    const BUN_SETUP = String.raw`- "if [ -d /opt/factory-ci ]; then bash -euo pipefail -c 'dirs=$(cd /opt/factory-ci && find . -name node_modules -prune -type d); [ -z \"$dirs\" ] || (cd /opt/factory-ci && printf \"%s\\n\" \"$dirs\" | tar -cf - -T -) | tar -xf - --skip-old-files'; fi"`;
     const cases: Array<{
       name: string;
       files: Files;
@@ -638,7 +638,7 @@ describe("factory init", () => {
     expect(runner).toContain("devcontainer build --workspace-folder . --image-name");
     // The checkout has no node_modules, so a devcontainer image needs the setup step too.
     expect(runner).toContain(
-      `- "if [ -d /opt/deps ]; then bash -o pipefail -c '(cd /opt/deps && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files'; fi"`,
+      String.raw`- "if [ -d /opt/deps ]; then bash -euo pipefail -c 'dirs=$(cd /opt/deps && find . -name node_modules -prune -type d); [ -z \"$dirs\" ] || (cd /opt/deps && printf \"%s\\n\" \"$dirs\" | tar -cf - -T -) | tar -xf - --skip-old-files'; fi"`,
     );
     expect(out.stdout).toContain("Warning: the verifier can't build a devcontainer.");
     expect(out.stdout).toContain(
@@ -659,7 +659,7 @@ describe("factory init", () => {
     const b = init(bun, "--verify-only");
     expect(b.code).toBe(0);
     expect(read(bun, ".factory/runners/default.yaml")).toContain(
-      `- "if [ -d /opt/factory-ci ]; then bash -o pipefail -c '(cd /opt/factory-ci && find . -name node_modules -prune -type d | tar -cf - -T -) | tar -xf - --skip-old-files'; fi"`,
+      String.raw`- "if [ -d /opt/factory-ci ]; then bash -euo pipefail -c 'dirs=$(cd /opt/factory-ci && find . -name node_modules -prune -type d); [ -z \"$dirs\" ] || (cd /opt/factory-ci && printf \"%s\\n\" \"$dirs\" | tar -cf - -T -) | tar -xf - --skip-old-files'; fi"`,
     );
     expect(b.stdout).toContain(
       "in the devcontainer's Dockerfile, into /opt/factory-ci (the runner's setup step copies the node_modules there into each checkout, with bash and GNU tar, which the image also needs)",
@@ -793,10 +793,17 @@ spec: { kind: command, run: "{{ runner.verify_commands.test_python }}", timeout:
         // A committed file the image also has: the checkout's copy stays.
         "node_modules/.keep": "committed\n",
       });
-      const setup = runnerStarter(detectStack(repoOf(files).dir)).setup;
+      const repo = repoOf(files);
+      const setup = runnerStarter(detectStack(repo.dir)).setup;
       if (!setup) throw new Error(`${pm}: no setup line`);
       const deps = pm === "bun" ? "/opt/factory-ci" : "/opt/deps";
       expect(setup).toContain(`if [ -d ${deps} ]`);
+      // The YAML's quoting gives back exactly this line, quotes and `\n` included.
+      expect(init(repo, "--verify-only").code).toBe(0);
+      const loaded = loadFactoryConfig(join(repo.dir, ".factory"));
+      if (!loaded.ok || !loaded.config) throw new Error("the configuration did not load");
+      expect(loaded.config.runners.default?.setup, pm).toEqual([setup]);
+
       execFileSync("/bin/sh", ["-c", setup.replaceAll(deps, image.dir)], { cwd: checkout.dir });
       expect(read(checkout, "node_modules/left-pad/index.js"), pm).toBe("image root\n");
       expect(read(checkout, "packages/api/node_modules/zod/index.js"), pm).toBe("image api\n");
@@ -810,6 +817,17 @@ spec: { kind: command, run: "{{ runner.verify_commands.test_python }}", timeout:
         cwd: bare.dir,
       });
       expect(existsSync(join(bare.dir, "node_modules"))).toBe(false);
+
+      // Nor when the folder is there but holds no node_modules (a project with no dependencies).
+      const noDeps = repoOf({ "package.json": "{}\n", "packages/api/package.json": "{}\n" });
+      const empty = repoOf({});
+      const result = spawnSync("/bin/sh", ["-c", setup.replaceAll(deps, noDeps.dir)], {
+        cwd: empty.dir,
+        encoding: "utf8",
+      });
+      expect(result.stderr, pm).toBe("");
+      expect(result.status, pm).toBe(0);
+      expect(readdirSync(empty.dir), pm).toEqual([]);
     }
   });
 
@@ -836,7 +854,17 @@ spec: { kind: command, run: "{{ runner.verify_commands.test_python }}", timeout:
       // The first tar fails on the file; pipefail makes the step fail too.
       expect(run(setup).status, pm).not.toBe(0);
       // Without pipefail, the last tar's success would hide it.
-      expect(run(setup.replace("bash -o pipefail -c", "bash -c")).status, pm).toBe(0);
+      expect(run(setup.replace("bash -euo pipefail -c", "bash -eu -c")).status, pm).toBe(0);
+
+      // A folder find can't search fails the step too.
+      chmodSync(join(image.dir, "node_modules/secret/index.js"), 0o644);
+      expect(run(setup).status, pm).toBe(0);
+      image.write({ "packages/locked/package.json": "{}\n" });
+      const locked = join(image.dir, "packages/locked");
+      chmodSync(locked, 0o000);
+      const status = run(setup).status;
+      chmodSync(locked, 0o755); // so the folder can be removed
+      expect(status, pm).not.toBe(0);
     }
   });
 
