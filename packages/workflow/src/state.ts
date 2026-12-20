@@ -905,9 +905,14 @@ export function reduceRun(
       const p = e.payload;
       s.closedReviewHead = p.headSha;
       if (p.resolution === "merged" && p.mergeSha !== undefined) {
-        // The queue's verdict lands the merge the run is waiting on, whichever forge it is on.
-        const queued = s.current.kind === "effect" && s.current.queued ? s.current : undefined;
-        // Its number too, so the revert watch reads this change, never another opener's.
+        // The queue's verdict lands the merge the run is waiting on, whichever forge it is on,
+        // when it landed that merge's approved head: the verdict names no forge, so another
+        // change landing meanwhile (a GitHub pull request while a GitLab merge is queued) isn't
+        // bound to it. Its number too, so the revert watch reads this change, never another's.
+        const waiting = s.current.kind === "effect" && s.current.queued ? s.current : undefined;
+        const fx = waiting?.key === undefined ? undefined : s.effects[waiting.key];
+        const approved = s.versions.find((v) => v.hash === fx?.artifactHash)?.git?.commit;
+        const queued = approved !== undefined && approved === p.headSha ? waiting : undefined;
         const number = queued?.queued?.number;
         s.merged = {
           sha: p.mergeSha,
@@ -1890,8 +1895,9 @@ export function pullNumberFor(view: RunView, effect: string | undefined): number
 /**
  * The merge effect that `merged` records: the one it names, else the one that landed
  * `merged.sha` (two forges can land the same commit, so the name comes first), else the latest
- * succeeded merge (a queued merge confirmed by the observer carries no landed commit). Its forge
- * is the forge the change landed on (#94).
+ * succeeded merge that landed, or GitHub's (a queued merge confirmed by the observer carries no
+ * landed commit; another forge's queued receipt that `merged` doesn't name never landed it). Its
+ * forge is the forge the change landed on (#94).
  */
 export function mergeEffectOf(view: RunView): EffectRecord | undefined {
   const merged = view.merged;
@@ -1902,7 +1908,10 @@ export function mergeEffectOf(view: RunView): EffectRecord | undefined {
     (fx) => isForgeEffect(fx.effect, "merge_change") && fx.status === "succeeded",
   );
   return (
-    merges.findLast((fx) => (fx.result?.mergeSha ?? fx.result?.sha) === merged.sha) ?? merges.at(-1)
+    merges.findLast((fx) => (fx.result?.mergeSha ?? fx.result?.sha) === merged.sha) ??
+    merges.findLast(
+      (fx) => fx.result?.status !== "queued" || effectForge(fx.effect) === DEFAULT_OBSERVED_FORGE,
+    )
   );
 }
 

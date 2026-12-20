@@ -311,6 +311,26 @@ describe("a run on GitLab's effectors", () => {
     expect(view.effects[view.merged?.effectKey ?? ""]?.effect).toBe("gitlab.merge_merge_request");
   });
 
+  it("doesn't bind a landing of another head to the queued GitLab merge", async () => {
+    // The queue's verdict names a merge of a different head: not the approved change landing.
+    const t = await gitlabRun({
+      effects: { "github.merge_pull_request": ["queued"] },
+      observer: { pulls: { 100: ["merged_elsewhere"] } },
+      observerForge: "gitlab",
+    });
+    const id = await t.submit();
+    await t.drain();
+    await t.decide(id, "approve");
+    await t.drain();
+    t.clock.now += 120_000;
+    await t.drain();
+    const view = await t.view(id);
+    expect(view.merged).toBeDefined();
+    expect(view.merged?.effectKey).toBeUndefined();
+    expect(view.merged?.number).toBeUndefined();
+    expect(view).toMatchObject({ status: "blocked", reason: "policy_denied" });
+  });
+
   it("wakes the runs waiting on it when a GitLab merge lands", async () => {
     const t = await gitlabRun({ observerForge: "gitlab" });
     const id = await t.submit();
@@ -413,6 +433,23 @@ describe("the merge a run's merged state records", () => {
     );
     expect(mergeEffectOf(gitlabThenGithub)?.effect).toBe("github.merge_pull_request");
     expect(foreignMerge(gitlabThenGithub)).toBeUndefined();
+  });
+
+  it("never takes another forge's queued receipt for a landing it doesn't name", () => {
+    // A GitHub landing recorded by its verdict alone, while a GitLab merge sits in the queue.
+    const queuedGitlab = {
+      effect: "gitlab.merge_merge_request",
+      status: "succeeded",
+      result: { number: 100, status: "queued" },
+    };
+    const landed = view({ q: queuedGitlab }, sha("e"));
+    expect(mergeEffectOf(landed)).toBeUndefined();
+    expect(foreignMerge(landed)).toBeUndefined();
+    // GitHub's own queued receipt is still the fallback, as before #94.
+    const queuedGithub = { ...queuedGitlab, effect: "github.merge_pull_request" };
+    expect(mergeEffectOf(view({ q: queuedGithub }, sha("e")))?.effect).toBe(
+      "github.merge_pull_request",
+    );
   });
 
   it("reads a merge's pull request number on the merge's own forge", () => {
