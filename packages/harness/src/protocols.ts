@@ -433,8 +433,16 @@ export function piProtocol(options: PiProtocolOptions = {}): ExecProtocol {
 }
 
 function isOpenAiProxy(spec: SessionSpec): boolean {
-  if (spec.modelProxy && /\/openai(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)) return true;
-  return spec.model?.startsWith("openai/") === true;
+  if (
+    spec.modelProxy &&
+    /\/(?:openai|ollama|openai-compatible)(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)
+  )
+    return true;
+  return (
+    spec.model?.startsWith("openai/") === true ||
+    spec.model?.startsWith("ollama/") === true ||
+    spec.model?.startsWith("openai-compatible/") === true
+  );
 }
 
 function parseToolRule(rule: string): { readonly tool: string; readonly pattern?: string } {
