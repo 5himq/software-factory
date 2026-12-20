@@ -1,6 +1,13 @@
 import { usageCostUsd } from "./prices.ts";
 import { modelMatches, type Reservation, type RunRegistry } from "./registry.ts";
-import type { Outcome, Provider, Usage, UsageBasis, UsageRecord } from "./types.ts";
+import {
+  isLocalProvider,
+  type Outcome,
+  type Provider,
+  type Usage,
+  type UsageBasis,
+  type UsageRecord,
+} from "./types.ts";
 import { extractUsage, SseUsageTracker, totalTokens, ZERO_USAGE } from "./usage.ts";
 
 type WebBody = NonNullable<ConstructorParameters<typeof Response>[0]>;
@@ -282,8 +289,59 @@ function geminiRequestError(body: Record<string, unknown>, url: URL): string | u
   }
 }
 
+function isPositiveSafeInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+}
+
+/**
+ * Validates output-limit fields on local OpenAI-compatible providers (`ollama`,
+ * `openai-compatible`), rejecting conflicting or non-positive limits so reservation
+ * cannot be bypassed and returning the endpoint's own default-cap key.
+ */
+function localOpenAiOutputLimit(
+  subPath: string,
+  body: Record<string, unknown>,
+):
+  | { ok: true; limit?: number; defaultKey: "max_tokens" | "max_output_tokens" }
+  | { ok: false; error: string } {
+  if (subPath === "/v1/responses") {
+    const raw = body.max_output_tokens;
+    if (raw === undefined || raw === null) {
+      return { ok: true, defaultKey: "max_output_tokens" };
+    }
+    if (!isPositiveSafeInt(raw)) {
+      return { ok: false, error: "the output limit must be a positive integer" };
+    }
+    return { ok: true, limit: raw, defaultKey: "max_output_tokens" };
+  }
+
+  // /v1/chat/completions
+  if (body.n !== undefined && body.n !== null && body.n !== 1) {
+    return { ok: false, error: "only single-completion generation is supported" };
+  }
+  // best_of can make the upstream generate extra candidates beyond n before returning n of them.
+  if (body.best_of !== undefined && body.best_of !== null && body.best_of !== 1) {
+    return { ok: false, error: "only single-completion generation is supported" };
+  }
+  const hasMaxTokens = body.max_tokens !== undefined && body.max_tokens !== null;
+  const hasMaxCompletion =
+    body.max_completion_tokens !== undefined && body.max_completion_tokens !== null;
+  if (hasMaxTokens && hasMaxCompletion) {
+    return { ok: false, error: "specify the output limit only once" };
+  }
+  const raw = hasMaxCompletion ? body.max_completion_tokens : body.max_tokens;
+  if (raw === undefined || raw === null) {
+    return { ok: true, defaultKey: "max_tokens" };
+  }
+  if (!isPositiveSafeInt(raw)) {
+    return { ok: false, error: "the output limit must be a positive integer" };
+  }
+  return { ok: true, limit: raw, defaultKey: "max_tokens" };
+}
+
 function requestedOutput(
   provider: Provider,
+  subPath: string,
   body: Record<string, unknown>,
   fallback: number,
 ): number {
@@ -291,7 +349,13 @@ function requestedOutput(
     const config = object(body.generationConfig ?? body.generation_config);
     return positiveInt(config?.maxOutputTokens ?? config?.max_output_tokens) ?? fallback;
   }
-  for (const key of ["max_tokens", "max_completion_tokens", "max_output_tokens"]) {
+  const keys =
+    subPath === "/v1/responses"
+      ? ["max_output_tokens"]
+      : subPath === "/v1/chat/completions"
+        ? ["max_completion_tokens", "max_tokens"]
+        : ["max_tokens", "max_completion_tokens", "max_output_tokens"];
+  for (const key of keys) {
     const v = positiveInt(body[key]);
     if (v !== undefined) return v;
   }
@@ -492,11 +556,29 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
             return jsonError(400, "invalid_request_error", error);
           }
         }
+        let requestedOut = route.billable
+          ? requestedOutput(provider, subPath, parsed, defaultOut)
+          : 0;
+        if (route.billable && isLocalProvider(provider)) {
+          const checked = localOpenAiOutputLimit(subPath, parsed);
+          if (!checked.ok) {
+            record({ ...base, model, status: 400, outcome: "refused_body" });
+            return jsonError(400, "invalid_request_error", checked.error);
+          }
+          if (checked.limit !== undefined) {
+            requestedOut = checked.limit;
+          } else {
+            requestedOut = defaultOut;
+            parsed[checked.defaultKey] = defaultOut;
+          }
+          // Forward exactly the object whose budget and output limit we validated.
+          bodyBytes = new TextEncoder().encode(JSON.stringify(parsed));
+        }
         const reserved = opts.registry.reserve(
           runId,
           model,
           route.billable ? Math.ceil(raw.byteLength / bytesPerToken) : 0,
-          route.billable ? requestedOutput(provider, parsed, defaultOut) : 0,
+          requestedOut,
           provider,
           found.lease?.id,
         );

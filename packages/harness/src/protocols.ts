@@ -288,11 +288,22 @@ export function opencodeProtocol(options: OpenCodeProtocolOptions = {}): ExecPro
       const args: string[] = ["run", "--format", "json"];
       if (thinking) args.push("--thinking");
       const openAiProxy = isOpenAiProxy(spec);
+      const providerKey = openAiProxy ? "openai" : "anthropic";
+      let catalogModelId: string | undefined;
       if (spec.model) {
-        const model = spec.model.includes("/")
-          ? spec.model
-          : `${openAiProxy ? "openai" : "anthropic"}/${spec.model}`;
+        // With a proxy, Agent Stage passes the raw upstream model ID, which may itself contain
+        // "/" or start with "openai/" (e.g. "Qwen/Qwen2.5-Coder-32B", "openai/gpt-oss-20b"), so
+        // local routes always qualify it. Other callers on the hosted routes may already pass a
+        // provider-qualified model; keep it as is when it names the proxy's provider.
+        const model = !spec.modelProxy
+          ? spec.model.includes("/")
+            ? spec.model
+            : `${providerKey}/${spec.model}`
+          : isLocalOpenAiProxy(spec) || !spec.model.startsWith(`${providerKey}/`)
+            ? `${providerKey}/${spec.model}`
+            : spec.model;
         args.push("--model", model);
+        catalogModelId = spec.model;
       }
       if (resumeSessionId) args.push("--session", resumeSessionId);
 
@@ -302,10 +313,13 @@ export function opencodeProtocol(options: OpenCodeProtocolOptions = {}): ExecPro
         permission: opencodePermissionConfig(spec.permissions),
       };
       if (spec.modelProxy) {
-        const providerKey = openAiProxy ? "openai" : "anthropic";
-        inlineConfig.provider = {
-          [providerKey]: { options: { baseURL: spec.modelProxy.baseUrl } },
+        const providerConfig: Record<string, unknown> = {
+          options: { baseURL: spec.modelProxy.baseUrl },
         };
+        if (isLocalOpenAiProxy(spec) && catalogModelId) {
+          providerConfig.models = { [catalogModelId]: { name: catalogModelId } };
+        }
+        inlineConfig.provider = { [providerKey]: providerConfig };
       }
 
       const env: Record<string, string> = {
@@ -392,8 +406,8 @@ export function piProtocol(options: PiProtocolOptions = {}): ExecProtocol {
     invocation({ spec, prompt, resumeSessionId }) {
       const args: string[] = ["--mode", "json", "-p", "--no-extensions", "--no-skills"];
       const openAiProxy = isOpenAiProxy(spec);
-      // Restrict bare model IDs to the same provider as the proxy, even if several list them.
-      if (spec.modelProxy && spec.model && !spec.model.includes("/"))
+      // Always pin the provider to the proxy route so bare and namespaced model IDs route through it.
+      if (spec.modelProxy && spec.model)
         args.push("--provider", openAiProxy ? "openai" : "anthropic");
       if (spec.model) args.push("--model", spec.model);
       if (options.thinking) args.push("--thinking", options.thinking);
@@ -430,6 +444,13 @@ export function piProtocol(options: PiProtocolOptions = {}): ExecProtocol {
       return [`sessions/**/*_${sessionId}.jsonl`];
     },
   };
+}
+
+function isLocalOpenAiProxy(spec: SessionSpec): boolean {
+  return (
+    spec.modelProxy !== undefined &&
+    /\/(?:ollama|openai-compatible)(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)
+  );
 }
 
 function isOpenAiProxy(spec: SessionSpec): boolean {

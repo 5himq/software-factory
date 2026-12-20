@@ -519,4 +519,292 @@ describe("ollama and openai-compatible proxy forwarding, auth, usage, and budget
     });
     expect(refused.status).toBe(402);
   });
+
+  it("rejects conflicting or non-positive output limits on local chat completions and preserves single valid limits", async () => {
+    upstream = await startFakeUpstream();
+    const seenBodies: Array<Record<string, unknown>> = [];
+    upstream.respond((req, res) => {
+      seenBodies.push(JSON.parse(req.body) as Record<string, unknown>);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "ok",
+          usage: { prompt_tokens: 10, completion_tokens: 20 },
+        }),
+      );
+    });
+
+    const registry = new RunRegistry();
+    const token = await registry.issue({
+      runId: "run-limit-precedence",
+      providers: ["ollama", "openai-compatible"],
+      models: ["ollama/*", "openai-compatible/*"],
+      budget: { maxTokens: 500 },
+      expiresAt: Date.now() + 60_000,
+    });
+
+    proxy = await serveProxy(
+      createModelProxy({
+        upstreams: {
+          ollama: { baseUrl: `${upstream.url}/v1` },
+          "openai-compatible": { baseUrl: `${upstream.url}/v1` },
+        },
+        registry,
+      }),
+      { port: 0 },
+    );
+
+    // Conflicting max_tokens + max_completion_tokens must be rejected before dispatch.
+    const conflict = await fetch(`${proxy.url}/ollama/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "qwen2.5-coder:14b",
+        max_tokens: 1,
+        max_completion_tokens: 100_000,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(conflict.status).toBe(400);
+    expect(seenBodies).toHaveLength(0);
+
+    // Non-positive output limits (e.g. Ollama's -1 infinite generation) must be rejected.
+    const nonPositive = await fetch(`${proxy.url}/ollama/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "qwen2.5-coder:14b",
+        max_tokens: -1,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(nonPositive.status).toBe(400);
+    expect(seenBodies).toHaveLength(0);
+
+    // Single valid max_completion_tokens above remaining budget is refused with 402.
+    const overBudget = await fetch(`${proxy.url}/ollama/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "qwen2.5-coder:14b",
+        max_completion_tokens: 100_000,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(overBudget.status).toBe(402);
+    expect(seenBodies).toHaveLength(0);
+
+    // Multi-completion or invalid n values on local chat completions are rejected before dispatch.
+    for (const badN of [2, 0, -1, 1.5, "1"]) {
+      const badNRes = await fetch(`${proxy.url}/openai-compatible/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "Qwen/Qwen2.5-Coder-32B",
+          max_tokens: 100,
+          n: badN,
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      });
+      expect(badNRes.status).toBe(400);
+    }
+    const ollamaBadN = await fetch(`${proxy.url}/ollama/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "qwen2.5-coder:14b",
+        max_tokens: 100,
+        n: 2,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(ollamaBadN.status).toBe(400);
+    expect(seenBodies).toHaveLength(0);
+
+    // best_of asking for extra candidates is rejected the same way; best_of: 1 or null is fine.
+    for (const badBestOf of [2, 0, -1, 1.5, "1"]) {
+      const badBestOfRes = await fetch(`${proxy.url}/openai-compatible/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "Qwen/Qwen2.5-Coder-32B",
+          max_tokens: 100,
+          n: 1,
+          best_of: badBestOf,
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      });
+      expect(badBestOfRes.status).toBe(400);
+    }
+    expect(seenBodies).toHaveLength(0);
+    for (const okBestOf of [1, null]) {
+      const okBestOfRes = await fetch(`${proxy.url}/ollama/v1/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "qwen2.5-coder:14b",
+          max_tokens: 100,
+          best_of: okBestOf,
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      });
+      expect(okBestOfRes.status).toBe(200);
+    }
+    expect(seenBodies).toHaveLength(2);
+    seenBodies.length = 0;
+
+    // Single valid max_completion_tokens (even with max_tokens: null and n: 1) is preserved unchanged.
+    const validCompletion = await fetch(`${proxy.url}/ollama/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "qwen2.5-coder:14b",
+        max_tokens: null,
+        max_completion_tokens: 120,
+        n: 1,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(validCompletion.status).toBe(200);
+    expect(seenBodies).toHaveLength(1);
+    expect(seenBodies[0]?.max_completion_tokens).toBe(120);
+    expect(seenBodies[0]?.max_tokens).toBeNull();
+    expect(seenBodies[0]?.n).toBe(1);
+
+    // Explicit n: null is treated as omitted and allowed through.
+    const nullN = await fetch(`${proxy.url}/openai-compatible/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "Qwen/Qwen2.5-Coder-32B",
+        max_tokens: 100,
+        n: null,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(nullN.status).toBe(200);
+    expect(seenBodies).toHaveLength(2);
+  });
+
+  it("injects endpoint-appropriate output limits on local requests that omit them", async () => {
+    upstream = await startFakeUpstream();
+    const seen: Array<{ path: string; body: Record<string, unknown> }> = [];
+    upstream.respond((req, res) => {
+      seen.push({ path: req.url, body: JSON.parse(req.body) as Record<string, unknown> });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: "ok",
+          usage: { prompt_tokens: 10, completion_tokens: 20 },
+        }),
+      );
+    });
+
+    const registry = new RunRegistry();
+    const token = await registry.issue({
+      runId: "run-default-cap",
+      providers: ["ollama", "openai-compatible"],
+      models: ["ollama/*", "openai-compatible/*"],
+      budget: { maxTokens: 50_000 },
+      expiresAt: Date.now() + 60_000,
+    });
+
+    proxy = await serveProxy(
+      createModelProxy({
+        upstreams: {
+          ollama: { baseUrl: `${upstream.url}/v1` },
+          "openai-compatible": { baseUrl: `${upstream.url}/v1` },
+        },
+        registry,
+        defaultMaxOutputTokens: 2048,
+      }),
+      { port: 0 },
+    );
+
+    // Non-streaming /v1/chat/completions omitting limit gets max_tokens = defaultMaxOutputTokens.
+    const chatRes = await fetch(`${proxy.url}/ollama/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "qwen2.5-coder:14b",
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(chatRes.status).toBe(200);
+    expect(seen[0]?.path).toBe("/v1/chat/completions");
+    expect(seen[0]?.body.max_tokens).toBe(2048);
+    expect(seen[0]?.body.max_output_tokens).toBeUndefined();
+
+    // Non-streaming /v1/responses omitting limit gets max_output_tokens = defaultMaxOutputTokens (never max_tokens).
+    const responsesRes = await fetch(`${proxy.url}/openai-compatible/v1/responses`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "Qwen/Qwen2.5-Coder-32B",
+        input: "hi",
+      }),
+    });
+    expect(responsesRes.status).toBe(200);
+    expect(seen[1]?.path).toBe("/v1/responses");
+    expect(seen[1]?.body.max_output_tokens).toBe(2048);
+    expect(seen[1]?.body.max_tokens).toBeUndefined();
+
+    // Explicit max_output_tokens on /v1/responses is preserved unchanged.
+    const explicitResponses = await fetch(`${proxy.url}/openai-compatible/v1/responses`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "Qwen/Qwen2.5-Coder-32B",
+        max_output_tokens: 512,
+        input: "hi",
+      }),
+    });
+    expect(explicitResponses.status).toBe(200);
+    expect(seen[2]?.body.max_output_tokens).toBe(512);
+    expect(seen[2]?.body.max_tokens).toBeUndefined();
+
+    // Streaming /v1/chat/completions omitting a limit also gets max_tokens = defaultMaxOutputTokens.
+    const streamChatRes = await fetch(`${proxy.url}/ollama/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "qwen2.5-coder:14b",
+        stream: true,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(streamChatRes.status).toBe(200);
+    expect(seen[3]?.path).toBe("/v1/chat/completions");
+    expect(seen[3]?.body.max_tokens).toBe(2048);
+    expect(seen[3]?.body.max_output_tokens).toBeUndefined();
+
+    // Streaming /v1/responses omitting a limit gets max_output_tokens = defaultMaxOutputTokens.
+    const streamResponsesRes = await fetch(`${proxy.url}/openai-compatible/v1/responses`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "Qwen/Qwen2.5-Coder-32B",
+        stream: true,
+        input: "hi",
+      }),
+    });
+    expect(streamResponsesRes.status).toBe(200);
+    expect(seen[4]?.path).toBe("/v1/responses");
+    expect(seen[4]?.body.max_output_tokens).toBe(2048);
+    expect(seen[4]?.body.max_tokens).toBeUndefined();
+
+    // Streaming request with an explicit limit preserves that limit unchanged.
+    const explicitStreamRes = await fetch(`${proxy.url}/openai-compatible/v1/chat/completions`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "Qwen/Qwen2.5-Coder-32B",
+        stream: true,
+        max_tokens: 256,
+        messages: [{ role: "user", content: "hi" }],
+      }),
+    });
+    expect(explicitStreamRes.status).toBe(200);
+    expect(seen[5]?.body.max_tokens).toBe(256);
+  });
 });

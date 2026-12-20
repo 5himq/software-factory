@@ -49,6 +49,7 @@ Harnesses receive `harnessEnv(proxyUrl, runToken)`, which points `OPENAI_BASE_UR
 - **Unpriced local models default to `$0`:** When a model on `ollama` or `openai-compatible` has no matching entry in the price table, `priceFor` returns `$0/MTok` (`ZERO_PRICE`). Workflows with `max_cost_usd` do not fail on unpriced local models, even when `RunRegistry` uses its default `unpricedModel: "refuse"`.
 - **Token and request budgets still apply:** Usage (streaming and non-streaming) is still counted and enforced against `maxTokens`, `maxRequests`, and stage token caps.
 - **Explicit prices still override:** If you want to track self-hosted GPU cost in USD, add an explicit entry (such as `"openai-compatible/Qwen/Qwen2.5-Coder-7B-Instruct"` or `"ollama/*"`) to your price table.
+- **Endpoint trust and retention:** Prompts and tool context sent to `ollama` or `openai-compatible` are forwarded to the configured server; use a trusted endpoint, restrict direct network access to keyless servers, and rely on the server's own retention policy.
 
 ## One price table (`factory up --prices <file>`)
 
