@@ -30,8 +30,8 @@
 # A change must not be able to approve its own licenses:
 # - The allowlist comes from the image, not the checkout. Build it from the base branch, and put
 #   exceptions for single crates there too.
-# - cargo-deny also reads exceptions from three files in the checkout, so the gate removes them
-#   from the verifier's throwaway checkout.
+# - cargo-deny also reads exceptions from four files in the checkout, so the gate removes them
+#   from the verifier's throwaway checkout. Check the list again when you update cargo-deny.
 # - The gate runs `cargo-deny`, not `cargo deny`, which an alias in .cargo/config.toml can replace.
 # - A change can still vendor a crate and edit its license. Review vendored crates and
 #   .cargo/config.toml as you would any other code.
@@ -45,7 +45,8 @@ spec:
   # --locked fails if Cargo.lock is missing or out of date. --workspace and --all-features check
   # every crate and optional dependency, not only the default build.
   run: >-
-    rm -f deny.exceptions.toml .deny.exceptions.toml .cargo/deny.exceptions.toml &&
+    rm -f deny.exceptions.toml .deny.exceptions.toml .cargo/deny.exceptions.toml
+    .config/deny.exceptions.toml &&
     cargo-deny --offline --locked --workspace --all-features
     --config /opt/cargo-deny/deny.toml check licenses
   timeout: 5m
