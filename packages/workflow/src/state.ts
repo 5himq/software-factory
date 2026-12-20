@@ -906,14 +906,17 @@ export function reduceRun(
       s.closedReviewHead = p.headSha;
       if (p.resolution === "merged" && p.mergeSha !== undefined) {
         // The queue's verdict lands the merge the run is waiting on, whichever forge it is on.
-        const queued = s.current.kind === "effect" && s.current.queued ? s.current.key : undefined;
+        const queued = s.current.kind === "effect" && s.current.queued ? s.current : undefined;
+        // Its number too, so the revert watch reads this change, never another opener's.
+        const number = queued?.queued?.number;
         s.merged = {
           sha: p.mergeSha,
           headSha: p.headSha,
           at: e.occurredAt,
           ...(p.artifactHash === undefined ? {} : { changeHash: p.artifactHash }),
           ...(p.url === undefined ? {} : { url: p.url }),
-          ...(queued === undefined ? {} : { effectKey: queued }),
+          ...(number === undefined ? {} : { number }),
+          ...(queued?.key === undefined ? {} : { effectKey: queued.key }),
         };
       }
       break;

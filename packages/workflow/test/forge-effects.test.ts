@@ -295,6 +295,22 @@ describe("a run on GitLab's effectors", () => {
     expect(view.effects[view.merged?.effectKey ?? ""]?.effect).toBe("gitlab.merge_merge_request");
   });
 
+  it("keeps a confirmed GitLab queue entry's own number for the revert watch", async () => {
+    const t = await gitlabRun({
+      effects: { "github.merge_pull_request": ["queued"] },
+      observerForge: "gitlab",
+    });
+    const id = await t.submit();
+    await t.drain();
+    await t.decide(id, "approve");
+    await t.drain();
+    t.clock.now += 120_000;
+    await t.drain();
+    const view = await t.view(id);
+    expect(view.merged).toMatchObject({ number: 100 });
+    expect(view.effects[view.merged?.effectKey ?? ""]?.effect).toBe("gitlab.merge_merge_request");
+  });
+
   it("wakes the runs waiting on it when a GitLab merge lands", async () => {
     const t = await gitlabRun({ observerForge: "gitlab" });
     const id = await t.submit();
@@ -444,8 +460,10 @@ describe("a GitHub issue's updates on a run that used two forges", () => {
     },
     merged: { sha: "c".repeat(40), headSha: "c".repeat(40), at: "", effectKey: "c" },
   } as unknown as RunView;
-  const succeeded = (effect: string) =>
-    ({ type: "effect.succeeded", payload: { effect } }) as never;
+  const landing = { number: 100, status: "merged", mergeSha: "c".repeat(40) };
+  const succeeded = (effect: string, result: unknown = landing) =>
+    ({ type: "effect.succeeded", payload: { effect, result } }) as never;
+  const reverted = { type: "change.reverted", payload: { detectedBy: "poll" } } as never;
 
   it("never gives the GitHub pull request's link for the GitLab change", () => {
     expect(issueStatus(view, succeeded("gitlab.open_merge_request"))).toBe(
@@ -454,6 +472,24 @@ describe("a GitHub issue's updates on a run that used two forges", () => {
     expect(issueStatus(view, succeeded("github.open_pull_request"))).toBe(
       `The change is ready for review in [pull request #7](<${url}>).`,
     );
+    expect(issueStatus(view, succeeded("gitlab.merge_merge_request"))).toBe(
+      "The change was merged.",
+    );
+    expect(
+      issueStatus(view, { type: "change.resolved", payload: { resolution: "merged" } } as never),
+    ).toBe("The change was merged.");
+    expect(issueStatus(view, reverted)).toBe("The change from this run was reverted.");
+  });
+
+  it("doesn't announce a queued merge as landed after an earlier landing", () => {
+    // The run already landed (view.merged); this merge only joined a queue, or names no commit.
+    const queued = { number: 101, status: "queued", queueEntryId: "MQE_101" };
+    expect(issueStatus(view, succeeded("gitlab.merge_merge_request", queued))).toBeUndefined();
+    expect(issueStatus(view, succeeded("github.merge_pull_request", queued))).toBeUndefined();
+    expect(
+      issueStatus(view, succeeded("github.merge_pull_request", { number: 7, status: "merged" })),
+    ).toBeUndefined();
+    // A direct landing, and the queue's verdict when it lands, are still announced.
     expect(issueStatus(view, succeeded("gitlab.merge_merge_request"))).toBe(
       "The change was merged.",
     );
@@ -473,6 +509,9 @@ describe("a GitHub issue's updates on a run that used two forges", () => {
     } as unknown as RunView;
     expect(issueStatus(github, succeeded("github.merge_pull_request"))).toBe(
       `The change was merged in [pull request #7](<${url}>).`,
+    );
+    expect(issueStatus(github, reverted)).toBe(
+      `The change from [pull request #7](<${url}>) was reverted.`,
     );
   });
 });
