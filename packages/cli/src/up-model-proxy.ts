@@ -623,7 +623,9 @@ export async function startModelProxy(options: ModelProxyOptions): Promise<Model
   /** Where checks read a run's limits: the dispatcher's source, once it is given (`leaseTokens`). */
   let source: LeaseTokenSource | undefined;
   const guard = createSecretGuard();
-  for (const upstream of Object.values(upstreams)) guard.addCredential(upstream.apiKey);
+  for (const upstream of Object.values(upstreams)) {
+    if (upstream.apiKey) guard.addCredential(upstream.apiKey);
+  }
   let enterLane: EnterCredentialLane | undefined;
   const modelHandler = createModelProxy({
     upstreams,

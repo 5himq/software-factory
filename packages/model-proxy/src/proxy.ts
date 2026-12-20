@@ -8,8 +8,11 @@ type WebBody = NonNullable<ConstructorParameters<typeof Response>[0]>;
 export interface Upstream {
   /** For example `https://api.anthropic.com` or `http://127.0.0.1:11434/v1`. */
   baseUrl: string;
-  /** The real key. It lives only in the proxy's memory. */
-  apiKey: string;
+  /**
+   * The real key. It lives only in the proxy's memory. Optional (or empty) for local /
+   * self-hosted providers (`ollama`, `openai-compatible`) that do not require authentication.
+   */
+  apiKey?: string;
 }
 
 export interface ProxyOptions {
@@ -57,6 +60,17 @@ interface Route {
   modelInPath?: boolean;
 }
 
+const OPENAI_COMPATIBLE_ROUTES: Route[] = [
+  { method: "POST", pattern: /^\/v1\/responses$/, needsModel: true, billable: true },
+  { method: "POST", pattern: /^\/v1\/chat\/completions$/, needsModel: true, billable: true },
+  {
+    method: "GET",
+    pattern: /^\/v1\/models(\/[A-Za-z0-9._:-]+)?$/,
+    needsModel: false,
+    billable: false,
+  },
+];
+
 /** Only these upstream paths are reachable. Everything else (files, admin, batches) is refused. */
 const ROUTES: Record<Provider, Route[]> = {
   anthropic: [
@@ -74,16 +88,9 @@ const ROUTES: Record<Provider, Route[]> = {
       billable: false,
     },
   ],
-  openai: [
-    { method: "POST", pattern: /^\/v1\/responses$/, needsModel: true, billable: true },
-    { method: "POST", pattern: /^\/v1\/chat\/completions$/, needsModel: true, billable: true },
-    {
-      method: "GET",
-      pattern: /^\/v1\/models(\/[A-Za-z0-9._:-]+)?$/,
-      needsModel: false,
-      billable: false,
-    },
-  ],
+  openai: OPENAI_COMPATIBLE_ROUTES,
+  ollama: OPENAI_COMPATIBLE_ROUTES,
+  "openai-compatible": OPENAI_COMPATIBLE_ROUTES,
   gemini: [
     {
       method: "POST",
@@ -380,7 +387,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
       });
     };
 
-    const seg = /^\/(anthropic|openai|gemini)(\/.*)?$/.exec(url.pathname);
+    const seg = /^\/(anthropic|openai-compatible|openai|gemini|ollama)(\/.*)?$/.exec(url.pathname);
     if (!seg) {
       const key = clientToken(req.headers, "anthropic");
       const owner = key ? await opts.registry.lookup(key) : undefined;
@@ -516,9 +523,12 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
       if (!STRIP_REQUEST_HEADERS.has(k.toLowerCase())) headers.set(k, v);
     }
     headers.set("accept-encoding", "identity");
-    if (provider === "anthropic") headers.set("x-api-key", upstream.apiKey);
-    else if (provider === "gemini") headers.set("x-goog-api-key", upstream.apiKey);
-    else headers.set("authorization", `Bearer ${upstream.apiKey}`);
+    const apiKey = upstream.apiKey?.trim();
+    if (apiKey) {
+      if (provider === "anthropic") headers.set("x-api-key", apiKey);
+      else if (provider === "gemini") headers.set("x-goog-api-key", apiKey);
+      else headers.set("authorization", `Bearer ${apiKey}`);
+    }
 
     const abort = new AbortController();
     const onReqAbort = () => abort.abort();
