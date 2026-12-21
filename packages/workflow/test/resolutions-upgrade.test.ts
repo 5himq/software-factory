@@ -8,7 +8,13 @@
  */
 import type { EventStore, StoreTransaction } from "@agentrail/store";
 import { describe, expect, it } from "vitest";
-import { type GatePassRunner, memoryBlobStore, memoryStore } from "../src/index.ts";
+import {
+  foldRun,
+  type GatePassRunner,
+  memoryBlobStore,
+  memoryStore,
+  type RunView,
+} from "../src/index.ts";
 import { owner, setup } from "./fixture.ts";
 
 const ROW = JSON.stringify(["resolutions"]);
@@ -56,6 +62,19 @@ describe("resolutions on a pre-upgrade store (P2-F76)", () => {
               artifactHash: artifact.hash,
               ...(req.change && { baseSha: req.change.git.baseSha }),
               gates: req.gates,
+              // A real pass records its plan (P2-R1b): `RunView` must fold it to nothing new, or
+              // a store written before the field existed would drift on `factory replay`.
+              plan: req.gates.map((gate) => ({
+                gate,
+                kind: "command",
+                enforcement:
+                  gate === "ai_review"
+                    ? "advisory"
+                    : gate === "fail_to_pass"
+                      ? "soft_mandatory"
+                      : "hard_mandatory",
+                tier: gate === "ai_review" ? "judge" : "static",
+              })),
             },
           },
         ];
@@ -180,5 +199,18 @@ describe("resolutions on a pre-upgrade store (P2-F76)", () => {
     const now = await setup({ store, blobs });
     expect((await now.view(runId)).status).toBe("awaiting_approval");
     expect((await now.checkLog()).matches).toBe(true);
+
+    // The plan adds nothing to `RunView`: the log folds to the same view with every
+    // `gate.pass_started`'s `plan` stripped, as a pre-upgrade store's stored row holds it.
+    const events = await now.events(runId);
+    expect(events.some((e) => e.type === "gate.pass_started" && "plan" in e.payload)).toBe(true);
+    const unplanned = events.map((e) => {
+      if (e.type !== "gate.pass_started") return e;
+      const { plan: _plan, ...payload } = e.payload;
+      return { ...e, payload } as typeof e;
+    });
+    expect(unplanned.reduce<RunView | null>(foldRun, null)).toStrictEqual(
+      events.reduce<RunView | null>(foldRun, null),
+    );
   });
 });

@@ -11,6 +11,7 @@
 import type {
   Actor,
   EvidenceCard,
+  GateResultRecordedPayload,
   GateRow,
   Principal,
   RunStatus,
@@ -618,7 +619,6 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
       const { outcome, mismatchGate } = effectiveOutcome(
         done.outcome,
         pass,
-        rows,
         run.waivers,
         run.resolutions,
       );
@@ -677,7 +677,6 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
       const { outcome, mismatchGate } = effectiveOutcome(
         done.outcome,
         pass,
-        rows,
         run.waivers,
         run.resolutions,
       );
@@ -691,9 +690,14 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
         run.resolutions,
       );
       if (run.statusPass !== pass.passId || run.status !== target.to) {
+        // A visit that corrects this pass's own earlier settlement at the same heads (a reused
+        // pass re-derived to `error` after it settled `awaiting_approval`) gets its own key: the
+        // earlier fact's key with a different payload is dropped by the memory log and refused
+        // (`key-conflict`) by the source log, which would leave the run on the stale status.
+        const correcting = run.statusPass === pass.passId && run.status !== target.to;
         await deps.log.append([
           fact(
-            `${pass.passId}:settled@${run.heads}`,
+            `${pass.passId}:settled@${run.heads}${correcting ? `:${target.to}` : ""}`,
             runStream,
             SYSTEM.verify,
             "run.status_changed",
@@ -730,7 +734,6 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
       const { outcome: derived } = effectiveOutcome(
         done.outcome,
         pass,
-        rows,
         run.waivers,
         run.resolutions,
       );
@@ -801,10 +804,14 @@ export function createPullRequestVerifier(deps: PullRequestVerifierDeps): Verify
           return undefined;
         }
         const latest = listed.value.filter((c) => c.externalId?.startsWith(`${runId}.`)).at(-1);
-        if (latest?.externalId === pass.passId) {
-          if (latest.status === "completed") return latest.id;
+        if (latest?.externalId === pass.passId && latest.status !== "completed") {
           id = latest.id;
+        } else if (latest?.externalId === pass.passId && latest.conclusion === conclusion) {
+          return latest.id;
         } else {
+          // No check run for this pass yet, or its completed one shows another conclusion (a
+          // reused pass re-derived to `error` after a green run was published): a new check run
+          // replaces it, so GitHub never keeps a stale "success" while Factory blocks.
           const created = await createCheck(
             deps.github,
             slug,
@@ -832,34 +839,43 @@ function isMandatory(enforcement: string) {
   return enforcement === "soft_mandatory" || enforcement === "hard_mandatory";
 }
 
-function rowCleared(
-  row: GateRow | undefined,
+/**
+ * Whether one gate of a pass cleared, from that pass's own recorded result (`gate.result_recorded`
+ * under its `passId`, never another pass's row on the same artifact). A waiver clears only a
+ * `soft_mandatory` gate, as the gate engine applies waivers (packages/gates/src/engine.ts).
+ */
+function resultCleared(
+  gate: string,
+  result: GateResultRecordedPayload | undefined,
   enforcement: string,
   waived: ReadonlySet<string>,
   resolved: ReadonlyMap<string, InconclusiveResolution["resolution"]>,
 ) {
   if (!isMandatory(enforcement)) return true;
-  if (row?.state !== "done") return false;
-  if (row.result === "pass" || row.result === "waived") return true;
-  if (row.result === "inconclusive" && resolved.get(row.name) === "pass") return true;
-  return enforcement === "soft_mandatory" && waived.has(row.name);
+  if (result === undefined) return false;
+  if (result.result === "pass") return true;
+  if (result.result === "inconclusive" && resolved.get(gate) === "pass") return true;
+  return enforcement === "soft_mandatory" && waived.has(gate);
 }
 
 /**
- * Re-derives pass clearance from recorded gate rows, waivers and inconclusive resolutions when a
- * pass reports `satisfied`. Judges only the pass's recorded plan (falling back to `pass.gates` on
- * pre-plan logs) and fails closed to `error` on any failed or missing mandatory gate.
+ * Re-derives pass clearance from the pass's own recorded results, waivers and inconclusive
+ * resolutions when it reports `satisfied`. Judges only the pass's recorded plan (falling back to
+ * `pass.gates` on pre-plan logs) and fails closed to `error` on any failed or missing mandatory
+ * gate. `rows` (artifact-wide, for the card) are never read here: a passing row from an earlier
+ * pass on the same artifact must not clear a gate this pass did not record.
  */
 function effectiveOutcome(
   recorded: GatePassOutcome,
-  pass: Pick<LoggedPass, "plan" | "gates" | "artifactHash">,
-  rows: readonly GateRow[],
+  pass: Pick<LoggedPass, "plan" | "gates" | "artifactHash" | "results">,
   waivers: readonly GateWaiver[] = [],
   resolutions: readonly InconclusiveResolution[] = [],
 ): { outcome: GatePassOutcome; mismatchGate?: string } {
   if (recorded !== "satisfied") return { outcome: recorded };
   const waived = new Set(
-    waivers.filter((w) => w.artifactHash === pass.artifactHash).map((w) => w.gate),
+    waivers
+      .filter((w) => w.artifactHash === pass.artifactHash && w.reason.trim() !== "")
+      .map((w) => w.gate),
   );
   const resolved = new Map<string, InconclusiveResolution["resolution"]>();
   for (const r of resolutions) {
@@ -868,9 +884,9 @@ function effectiveOutcome(
   const recordedPlan: ReadonlyArray<{ gate: string; enforcement?: string }> =
     pass.plan.length > 0 ? pass.plan : pass.gates.map((gate) => ({ gate }));
   for (const entry of recordedPlan) {
-    const row = rows.find((r) => r.name === entry.gate);
-    const enforcement = entry.enforcement ?? row?.enforcement ?? "hard_mandatory";
-    if (!rowCleared(row, enforcement, waived, resolved))
+    const result = pass.results.get(entry.gate);
+    const enforcement = entry.enforcement ?? result?.enforcement ?? "hard_mandatory";
+    if (!resultCleared(entry.gate, result, enforcement, waived, resolved))
       return { outcome: "error", mismatchGate: entry.gate };
   }
   return { outcome: recorded };
@@ -886,13 +902,7 @@ function settlement(
   waivers: readonly GateWaiver[] = [],
   resolutions: readonly InconclusiveResolution[] = [],
 ) {
-  const { outcome, mismatchGate } = effectiveOutcome(
-    recordedOutcome,
-    pass,
-    rows,
-    waivers,
-    resolutions,
-  );
+  const { outcome, mismatchGate } = effectiveOutcome(recordedOutcome, pass, waivers, resolutions);
   const blocking = rows.find(
     (r) =>
       r.state === "done" &&

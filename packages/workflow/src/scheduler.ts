@@ -787,7 +787,7 @@ export function createScheduler(options: SchedulerOptions) {
     ) => {
       if (enforcement !== "soft_mandatory" && enforcement !== "hard_mandatory") return true;
       if (r === undefined) return false;
-      if (r.result === "pass" || r.result === "waived") return true;
+      if (r.result === "pass") return true;
       if (
         r.result === "inconclusive" &&
         byGate !== undefined &&
@@ -795,7 +795,8 @@ export function createScheduler(options: SchedulerOptions) {
         byGate[gate] === "pass"
       )
         return true;
-      return enforcement === "soft_mandatory" && waived.has(gate);
+      // A waiver clears only a soft_mandatory gate, never a hard_mandatory one (gates engine).
+      return enforcement === "soft_mandatory" && (r.result === "waived" || waived.has(gate));
     };
     const mismatch =
       recorded === "satisfied" &&

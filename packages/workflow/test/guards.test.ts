@@ -1626,9 +1626,105 @@ describe("gate pass settlement re-derives clearance (#114)", () => {
     }
   });
 
-  it("blocks on a gate the plan made mandatory for this pass, even past its statically advisory config", async () => {
+  it("never lets a waiver clear a hard_mandatory gate a satisfied pass failed", async () => {
     const tRef: { t?: Awaited<ReturnType<typeof setup>> } = {};
-    const stopsBeforeAiReview: GatePassRunner = {
+    const failsTests: GatePassRunner = {
+      async run(req) {
+        const t = tRef.t;
+        if (!t) throw new Error("missing harness");
+        const artifact = req.change ?? req.artifact;
+        const base = { runId: req.runId, stage: req.stage, passId: req.passId };
+        await t.engine.recordGateEvents(req.runId, [
+          {
+            key: `${req.passId}:1`,
+            type: "gate.pass_started",
+            payload: {
+              ...base,
+              trigger: "submit",
+              artifactHash: artifact.hash,
+              ...(req.change && { baseSha: req.change.git.baseSha }),
+              gates: req.gates,
+            },
+          },
+          ...req.gates.map((gate, idx) => ({
+            key: `${req.passId}:${idx + 2}`,
+            type: "gate.result_recorded",
+            payload: {
+              ...base,
+              gate,
+              kind: "command",
+              enforcement: gate === "ai_review" ? "advisory" : "hard_mandatory",
+              result: gate === "tests" ? "fail" : "pass",
+              artifactHash: artifact.hash,
+              ...(req.change && { baseSha: req.change.git.baseSha }),
+              definitionDigest: `sha256:${"0".repeat(64)}`,
+              cached: false,
+              execution: 1,
+              evidence: [],
+            },
+          })),
+          {
+            key: `${req.passId}:${req.gates.length + 2}`,
+            type: "gate.pass_completed",
+            payload: { ...base, artifactHash: artifact.hash, outcome: "satisfied" },
+          },
+        ]);
+        return { ok: true, value: { outcome: "satisfied" } };
+      },
+    };
+    const t = await setup({ scheduler: { gates: failsTests } });
+    tRef.t = t;
+    const runId = await t.submit();
+    await t.drain();
+    const events = await t.events(runId);
+    const done = events.findIndex((e) => e.type === "gate.pass_completed");
+    const failed = events.find(
+      (e): e is Extract<FactoryEvent, { type: "gate.result_recorded" }> =>
+        e.type === "gate.result_recorded" && e.payload.gate === "tests",
+    );
+    if (done < 0 || !failed) throw new Error("expected the pass's events");
+    // A `gate.waived` that names the hard_mandatory `tests` gate (no decider path writes one, but
+    // the log is the contract): folded onto the pass, it records `tests` as waived.
+    const waived = {
+      ...failed,
+      type: "gate.waived",
+      payload: {
+        runId,
+        stage: failed.payload.stage,
+        gate: "tests",
+        artifactHash: failed.payload.artifactHash,
+        enforcement: "soft_mandatory",
+        previousResult: "fail",
+        reason: "A waiver must not clear a hard gate.",
+      },
+    } as unknown as FactoryEvent;
+    const log = [...events.slice(0, done), waived, ...events.slice(done, done + 1)];
+    const view = log.reduce<RunView | null>(foldRun, null);
+    if (!view) throw new Error("expected folded view");
+    const passId = failed.payload.passId;
+    expect(view.passes[passId]?.results.tests).toMatchObject({
+      result: "waived",
+      enforcement: "hard_mandatory",
+    });
+    const decision = decideRun(
+      { type: "gate_pass_finished", passId, outcome: "satisfied" },
+      view,
+      runStream(runId),
+      SYSTEM.verifier,
+      t.clock.now,
+      t.engine.deps,
+    );
+    if (!("facts" in decision)) throw new Error("unexpected refusal");
+    expect(decision.facts.find((f) => f.type === "run.status_changed")?.payload).toMatchObject({
+      to: "blocked",
+      reason: "gate_error",
+      blocked: { gate: "tests" },
+    });
+  });
+
+  it("blocks on a planned mandatory gate the pass never recorded, without the plan on RunView", async () => {
+    const tRef: { t?: Awaited<ReturnType<typeof setup>> } = {};
+    const skipsTests: GatePassRunner = {
       async run(req) {
         const t = tRef.t;
         if (!t) throw new Error("missing harness");
@@ -1644,18 +1740,18 @@ describe("gate pass settlement re-derives clearance (#114)", () => {
               artifactHash: artifact.hash,
               ...(req.change && { baseSha: req.change.git.baseSha }),
               gates: req.gates,
-              // This pass's plan raises ai_review to hard_mandatory, over its statically
-              // advisory config (dev.issue-to-pr.yaml): the verifier never gets to run it.
+              // The plan names `tests` as hard_mandatory, as the run's pinned config does
+              // (dev.issue-to-pr.yaml); the runner never records a result for it.
               plan: req.gates.map((gate) => ({
                 gate,
                 kind: gate === "ai_review" ? "llm_judge" : "command",
-                enforcement: gate === "ai_review" ? "hard_mandatory" : "hard_mandatory",
+                enforcement: gate === "ai_review" ? "advisory" : "hard_mandatory",
                 tier: gate === "ai_review" ? "judge" : "static",
               })),
             },
           },
           ...req.gates
-            .filter((gate) => gate !== "ai_review")
+            .filter((gate) => gate !== "tests")
             .map((gate, idx) => ({
               key: `${req.passId}:${idx + 2}`,
               type: "gate.result_recorded",
@@ -1663,7 +1759,7 @@ describe("gate pass settlement re-derives clearance (#114)", () => {
                 ...base,
                 gate,
                 kind: "command",
-                enforcement: "hard_mandatory",
+                enforcement: gate === "ai_review" ? "advisory" : "hard_mandatory",
                 result: "pass",
                 artifactHash: artifact.hash,
                 ...(req.change && { baseSha: req.change.git.baseSha }),
@@ -1673,8 +1769,8 @@ describe("gate pass settlement re-derives clearance (#114)", () => {
                 evidence: [],
               },
             })),
-          // ai_review itself never records a result (the pass's judge tier never ran): outcome
-          // "satisfied" here mismatches its own plan, as `gate_pass_finished` must catch.
+          // `tests` never records a result: outcome "satisfied" here mismatches the plan, as
+          // `gate_pass_finished` must catch from the pinned config's enforcement alone.
           {
             key: `${req.passId}:${req.gates.length + 1}`,
             type: "gate.pass_completed",
@@ -1685,14 +1781,14 @@ describe("gate pass settlement re-derives clearance (#114)", () => {
         return { ok: true, value: { outcome: "satisfied" } };
       },
     };
-    const t = await setup({ scheduler: { gates: stopsBeforeAiReview } });
+    const t = await setup({ scheduler: { gates: skipsTests } });
     tRef.t = t;
     const runId = await t.submit();
     await t.drain();
     expect((await t.view(runId)).current).toMatchObject({
       kind: "blocked",
       reason: "gate_error",
-      gate: "ai_review",
+      gate: "tests",
     });
   });
 });

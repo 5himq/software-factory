@@ -23,9 +23,10 @@ function firstUnclearedGate(m: DecisionContext, pass: PassRecord): string | unde
   const cleared = (gate: string, r: GateRecord | undefined, enforcement: string) => {
     if (!mandatory(enforcement)) return true;
     if (r === undefined) return false;
-    if (r.result === "pass" || r.result === "waived") return true;
+    if (r.result === "pass") return true;
     if (r.result === "inconclusive" && resolvedPass(m, pass.artifactHash, gate)) return true;
-    return enforcement === "soft_mandatory" && waived.has(gate);
+    // A waiver clears only a soft_mandatory gate, never a hard_mandatory one (gates engine).
+    return enforcement === "soft_mandatory" && (r.result === "waived" || waived.has(gate));
   };
   for (const g of order) {
     if (!cleared(g, pass.results[g], enforcementOf(m, pass, g))) return g;
@@ -162,12 +163,7 @@ export function gatesOf(m: DecisionContext, stage: StageInstance): string[] {
 }
 
 export function enforcementOf(m: DecisionContext, pass: PassRecord, gate: string): string {
-  return (
-    pass.results[gate]?.enforcement ??
-    pass.planEnforcement?.[gate] ??
-    m.config.gates[gate]?.enforcement ??
-    "hard_mandatory"
-  );
+  return pass.results[gate]?.enforcement ?? m.config.gates[gate]?.enforcement ?? "hard_mandatory";
 }
 
 /** The first mandatory gate of a pass with one of `results`, in the stage's order. */

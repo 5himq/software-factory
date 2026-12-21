@@ -1285,3 +1285,248 @@ describe("verify settlement re-derives clearance (#114)", () => {
     }
   }, 30_000);
 });
+
+describe("verify clearance reads only the pass's own record (#114 review)", () => {
+  /**
+   * A verified PR's log, cut into what precedes its gate pass and the pass itself, with the pass
+   * made a clean `satisfied` one (every result `pass`) whatever the local verifier sandbox did.
+   */
+  async function cleanSatisfiedPass() {
+    const head = await repo.commit({ "src/app.txt": "two\n" });
+    const seed = await setup([{ number: 7, base, head, labels: LABEL }]);
+    const first = verified(
+      await seed.verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() }),
+    );
+    const events = seed.log.events;
+    const startIdx = events.findIndex((e) => e.type === "gate.pass_started");
+    const completedIdx = events.findIndex((e) => e.type === "gate.pass_completed");
+    if (startIdx < 0 || completedIdx < 0) throw new Error("expected pass events");
+    const pass: FactoryEvent[] = events.slice(startIdx, completedIdx + 1).map((e) => {
+      if (e.type === "gate.result_recorded")
+        return { ...e, payload: { ...e.payload, result: "pass" as const } };
+      if (e.type === "gate.pass_completed") {
+        const { stoppedAt: _stoppedAt, ...payload } = e.payload;
+        return { ...e, payload: { ...payload, outcome: "satisfied" as const } };
+      }
+      return e;
+    });
+    const heads = events.slice(0, startIdx).filter((e) => e.type === "artifact.recorded").length;
+    return { seed, head, first, pre: events.slice(0, startIdx), pass, heads };
+  }
+
+  const asFacts = (events: readonly FactoryEvent[], prefix: string) =>
+    events.map((e, i) => ({
+      key: `${prefix}:${i}`,
+      type: e.type,
+      typeVersion: 1 as const,
+      stream: e.stream,
+      actor: e.actor,
+      payload: e.payload,
+      at: Date.parse(e.occurredAt),
+    }));
+
+  const isTests = (e: FactoryEvent) =>
+    e.type === "gate.result_recorded" && e.payload.gate === "tests";
+
+  function expectGateError(log: { readonly events: readonly FactoryEvent[] }) {
+    expect(log.events.find((e) => e.type === "stage.completed")?.payload).toMatchObject({
+      outcome: "failed",
+    });
+    expect(log.events.filter((e) => e.type === "run.status_changed").at(-1)?.payload).toMatchObject(
+      { to: "blocked", reason: "gate_error", blocked: { gate: "tests" } },
+    );
+  }
+
+  it("does not clear a gate this pass never recorded with another pass's row on the same artifact", async () => {
+    const { seed, head, first, pre, pass } = await cleanSatisfiedPass();
+    try {
+      const passId = first.passId as string;
+      const other = `${first.runId}.p1.000000000000-ovl0`;
+      const overlapping = (e: FactoryEvent) =>
+        JSON.parse(JSON.stringify(e).replaceAll(passId, other)) as FactoryEvent;
+      const [started, ...rest] = pass;
+      if (!started) throw new Error("expected gate.pass_started");
+      const tests = pass.find(isTests);
+      if (!tests) throw new Error("expected a tests result");
+      const log = memoryVerifyLog("test");
+      // An overlapping pass on the same artifact records `tests: pass` while this pass, which
+      // never recorded `tests`, reports `satisfied`.
+      await log.append([
+        ...asFacts(pre, "pre"),
+        ...asFacts([overlapping(started)], "ovl-start"),
+        ...asFacts([started], "start"),
+        ...asFacts(
+          rest.filter((e) => !isTests(e) && e.type !== "gate.pass_completed"),
+          "cur",
+        ),
+        ...asFacts([overlapping(tests)], "ovl-tests"),
+        ...asFacts(
+          rest.filter((e) => e.type === "gate.pass_completed"),
+          "done",
+        ),
+      ]);
+      seed.gh.seed.checks = [];
+      const verify = createPullRequestVerifier({ ...seed.settings, log });
+      const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(result).toMatchObject({ ok: true, value: { status: "skipped" } });
+      expectGateError(log);
+      expect(seed.gh.seed.checks?.at(-1)?.conclusion).toBe("failure");
+    } finally {
+      await seed.gh.close();
+    }
+  }, 30_000);
+
+  it("does not let a waiver clear a hard_mandatory gate", async () => {
+    const { seed, head, first, pre, pass } = await cleanSatisfiedPass();
+    try {
+      const failed = pass.map((e) =>
+        isTests(e) && e.type === "gate.result_recorded"
+          ? { ...e, payload: { ...e.payload, result: "fail" as const, summary: "tests failed" } }
+          : e,
+      );
+      const log = memoryVerifyLog("test");
+      // The waiver lands while the pass is still open, so the card's rows show `tests` waived.
+      await log.append([
+        ...asFacts(pre, "pre"),
+        ...asFacts(
+          failed.filter((e) => e.type !== "gate.pass_completed"),
+          "pass",
+        ),
+        {
+          key: "waive:tests",
+          type: "gate.waived",
+          typeVersion: 1 as const,
+          stream: `run:${first.runId}`,
+          actor: { kind: "user" as const, id: "maintainer" },
+          payload: {
+            runId: first.runId,
+            stage: { id: "verify", attempt: 1 },
+            gate: "tests",
+            artifactHash: first.artifactHash,
+            enforcement: "soft_mandatory",
+            previousResult: "fail",
+            reason: "Waiving a hard gate must not clear it.",
+          },
+          at: Date.now(),
+        },
+        ...asFacts(
+          failed.filter((e) => e.type === "gate.pass_completed"),
+          "done",
+        ),
+      ]);
+      seed.gh.seed.checks = [];
+      const verify = createPullRequestVerifier({ ...seed.settings, log });
+      const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(result).toMatchObject({ ok: true, value: { status: "skipped" } });
+      expectGateError(log);
+    } finally {
+      await seed.gh.close();
+    }
+  }, 30_000);
+
+  /**
+   * A pass an earlier release settled as `awaiting_approval` (and published green) although it
+   * never recorded `tests`: what this release re-derives to `error` on the next visit. Its facts
+   * carry the verifier's own keys (`verify:` + the pipeline's), as an earlier visit wrote them.
+   */
+  async function settledGreenWithoutTests() {
+    const ctx = await cleanSatisfiedPass();
+    const { first, pre, pass, heads } = ctx;
+    const stage = { id: "verify", attempt: 1 };
+    const deadline = new Date(Date.now() + 86_400_000).toISOString();
+    const stream = `run:${first.runId}`;
+    const actor = { kind: "system" as const, component: "verify" };
+    const at = Date.now();
+    const greenStatus = (key: string, i: number) => ({
+      key,
+      type: "run.status_changed" as const,
+      typeVersion: 1 as const,
+      stream,
+      actor,
+      payload: {
+        runId: first.runId,
+        from: i === 0 ? "verifying" : "awaiting_approval",
+        to: "awaiting_approval",
+        reason: "gates_satisfied",
+        detail: "Every mandatory gate passed. A maintainer merges the PR on GitHub.",
+        stage,
+        waiting: { owner: { kind: "user", id: "octo-dev" }, deadline },
+      },
+      at: at + i + 1,
+    });
+    const log = memoryVerifyLog("test");
+    await log.append([
+      ...asFacts(pre, "pre"),
+      ...asFacts(
+        pass.filter((e) => !isTests(e)),
+        "pass",
+      ),
+      {
+        key: `verify:${first.passId}:stage.completed`,
+        type: "stage.completed",
+        typeVersion: 1 as const,
+        stream,
+        actor,
+        payload: { runId: first.runId, stage, outcome: "succeeded" },
+        at,
+      },
+      greenStatus(`verify:${first.passId}:settled`, 0),
+      // A later visit at the same heads, back at this version, settled it green again.
+      greenStatus(`verify:${first.passId}:settled@${heads}`, 1),
+    ]);
+    return { ...ctx, log };
+  }
+
+  it("records a status correction at the same heads under its own key", async () => {
+    const { seed, head, log } = await settledGreenWithoutTests();
+    try {
+      seed.gh.seed.checks = [];
+      const verify = createPullRequestVerifier({ ...seed.settings, log });
+      const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(result).toMatchObject({ ok: true, value: { status: "skipped" } });
+      const last = log.events.filter((e) => e.type === "run.status_changed").at(-1);
+      expect(last?.payload).toMatchObject({
+        from: "awaiting_approval",
+        to: "blocked",
+        reason: "gate_error",
+        blocked: { gate: "tests" },
+      });
+      expect(last?.payload.stage).toMatchObject({ id: "verify", attempt: 1 });
+    } finally {
+      await seed.gh.close();
+    }
+  }, 30_000);
+
+  it("replaces a green check run when the pass it published is re-derived to failure", async () => {
+    const { seed, head, first, log } = await settledGreenWithoutTests();
+    try {
+      seed.gh.seed.checks = [
+        {
+          id: 1,
+          name: "Factory gates",
+          head_sha: head,
+          status: "completed",
+          conclusion: "success",
+          external_id: first.passId as string,
+        },
+      ];
+      const verify = createPullRequestVerifier({ ...seed.settings, log });
+      const result = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(result).toMatchObject({ ok: true, value: { status: "skipped" } });
+      const checks = seed.gh.seed.checks ?? [];
+      expect(checks).toHaveLength(2);
+      expect(checks.at(-1)).toMatchObject({
+        external_id: first.passId,
+        status: "completed",
+        conclusion: "failure",
+      });
+
+      // A later visit finds the failure run already showing the right conclusion: no new run.
+      const again = await verify({ repo: SLUG, number: 7, headSha: head }, { signal: signal() });
+      expect(again).toMatchObject({ ok: true, value: { status: "skipped" } });
+      expect(seed.gh.seed.checks).toHaveLength(2);
+    } finally {
+      await seed.gh.close();
+    }
+  }, 30_000);
+});
