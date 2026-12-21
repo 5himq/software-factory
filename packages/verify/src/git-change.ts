@@ -347,8 +347,9 @@ export function gitChangeSource(options: GitChangeSourceOptions): ChangeSource {
       /** Reads the changed files at `rev` into the cache: two git processes, not two per file. */
       async function prefetch(rev: "base" | "head") {
         const sha = rev === "head" ? g.headSha : g.baseSha;
-        // Standard input names one object per line.
-        const paths = [...changed[rev]].filter((p) => safeRelative(p) && !p.includes("\n"));
+        // Standard input names one object per line, and git drops a carriage return that ends
+        // one: `<sha>:foo\r` would be answered with `foo`. Such a path is read on its own.
+        const paths = [...changed[rev]].filter((p) => safeRelative(p) && !/[\r\n]/.test(p));
         const env = isolatedGitEnv(await home());
         const checking = run("git", ["-C", gitDir, "cat-file", "--batch-check"], {
           env,
