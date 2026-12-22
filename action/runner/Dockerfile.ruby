@@ -32,3 +32,4 @@ ENV BUNDLE_PATH=/opt/bundle \
 # and writable state under /tmp, so the image works as uid 65534 with a read-only root
 # filesystem.
 ENV HOME=/tmp
+USER 65534:65534

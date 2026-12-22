@@ -48,7 +48,7 @@ ENV JAVA_HOME=/opt/java/openjdk \
 #     cp -a /src /tmp/build && cd /tmp/build && \
 #     printf '%s\n' 'allprojects { tasks.register("resolveOfflineDeps") { doLast { configurations.findByName("testRuntimeClasspath")?.resolve(); configurations.findByName("runtimeClasspath")?.resolve() } } }' > /tmp/resolve-offline.gradle && \
 #     GRADLE_USER_HOME=/opt/gradle ./gradlew --no-daemon -I /tmp/resolve-offline.gradle testClasses resolveOfflineDeps && \
-#     rm -rf /tmp/build && chmod -R a+rX /opt/gradle
+#     rm -rf /tmp/build /tmp/resolve-offline.gradle && chmod -R a+rX /opt/gradle
 # Then run gates offline, e.g. `mvn -o test`. For Gradle, GRADLE_RO_DEP_CACHE covers
 # dependency JARs only, not the wrapper distribution under /opt/gradle/wrapper/dists, so
 # first copy the preloaded wrapper into the writable Gradle home in your runner setup
@@ -58,3 +58,4 @@ ENV JAVA_HOME=/opt/java/openjdk \
 # Caches live under /opt (world-readable) and writable state under /tmp, so the image
 # works as uid 65534 with a read-only root filesystem.
 ENV HOME=/tmp
+USER 65534:65534
