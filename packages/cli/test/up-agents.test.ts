@@ -671,10 +671,12 @@ describe("factory up --agents: an issue to a merged pull request", () => {
     await s.started.agents?.pollOnce();
     const runs = await api<RunsResponse>(s, API_ROUTES.runs);
     expect(runs).toHaveLength(1);
-    const { run } = await detail(s, runs[0]?.id as string);
-    expect(run.workItem).toMatchObject({
-      source: { type: "github.issue_opened", externalId: `${SLUG}#${fresh.number}` },
-      requester: { kind: "user", id: "stranger" },
+    const created = (await allEvents(s)).find((e) => e.type === "work_item.created");
+    expect(created?.payload).toMatchObject({
+      workItem: {
+        source: { type: "github.issue_opened", externalId: `${SLUG}#${fresh.number}` },
+        requester: { kind: "user", id: "stranger" },
+      },
     });
   }, 120_000);
 
