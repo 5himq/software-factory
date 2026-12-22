@@ -10,6 +10,7 @@ Software Factory is an open-source, local-first orchestration and verification p
 | --- | --- |
 | [README](../README.md) | Overview, [live browser demo](https://factory.agentrail.co/runs/r_v913?data=fixtures&tab=gates), install, local gate run, security model, and comparison |
 | [Contributor roadmap](roadmap.md) | Find a first issue, explore upcoming work, and prepare a pull request |
+| [Community recipes](../examples/community/README.md) | Community-contributed gate and workflow recipes, and how to share your own in [GitHub Discussions](https://github.com/agentrail-co/software-factory/discussions) |
 | [Solo Quickstart](quickstart.md) | `factory init`, Docker verifier/agent runner images, egress gateway, GitHub App, and your first live agent PR |
 | [Choose Your Agent and Model](agents-and-models.md) | Setting `harness:` and `model:`, proxy and harness environment variables, OpenAI-compatible local/hosted servers, prices and token caps, and live-verification status |
 | [Team Quickstart](team-quickstart.md) | Team coordinator + peer workers over Tailscale/Headscale, directory, policies, Slack/Linear/Sentry/PagerDuty intake, and read-only replicas |
