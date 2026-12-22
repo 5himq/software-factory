@@ -29,7 +29,11 @@ it("maps all pages and hashes exactly the manifest pointer", async () => {
   ]);
   expect(await reader.patch()).toBe(seed.pr.diff);
   expect(await reader.patch()).toBe(seed.pr.diff);
-  expect(fake.requests.filter((r) => r.path.includes("/compare/"))).toHaveLength(1);
+  expect(
+    fake.requests.filter(
+      (r) => r.path === `/repos/${slug}/pulls/7` && r.accept === "application/vnd.github.diff",
+    ),
+  ).toHaveLength(1);
   expect(new TextDecoder().decode((await reader.readFile("base", "old")) ?? undefined)).toBe(
     "before",
   );
@@ -44,6 +48,60 @@ it("maps all pages and hashes exactly the manifest pointer", async () => {
   if (!files) throw Error("missing fixture contents");
   files.huge = new Uint8Array(16 * 1024 * 1024 + 1);
   await expect(reader.readFile("head", "huge")).rejects.toThrow("larger than 16 MiB");
+});
+it("reads fork PR diffs and head files from the base repository", async () => {
+  seed.pr.head.repo = "contrib/demo";
+  const scoped = createGitHubClient({
+    ...fake,
+    tokenProvider: staticToken("test-token-install"),
+    fetch: (url, init) => {
+      if (String(url).includes("/repos/contrib/demo/")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ message: "Resource not accessible by integration" }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      return fetch(url, init);
+    },
+  });
+  const { reader } = unwrap(await readPullRequest(scoped, slug, 7));
+  expect(await reader.patch()).toBe(seed.pr.diff);
+  expect(new TextDecoder().decode((await reader.readFile("head", "new")) ?? undefined)).toBe(
+    "after",
+  );
+  expect((await reader.readFile("head", "large"))?.length).toBe(1024 * 1024 + 1);
+  expect(await reader.readFile("head", "old")).toBe(null);
+  expect(
+    fake.requests.filter(
+      (r) => r.path === `/repos/${slug}/pulls/7` && r.accept === "application/vnd.github.diff",
+    ),
+  ).toHaveLength(1);
+  expect(fake.requests.filter((r) => r.path.includes("/compare/"))).toHaveLength(0);
+  expect(fake.requests.filter((r) => r.path.includes("/repos/contrib/demo/"))).toHaveLength(0);
+  seed.pr.head.repo = null;
+  const deletedFork = unwrap(await readPullRequest(scoped, slug, 7));
+  expect(
+    new TextDecoder().decode((await deletedFork.reader.readFile("head", "new")) ?? undefined),
+  ).toBe("after");
+  const racing = createGitHubClient({
+    ...fake,
+    tokenProvider: staticToken("test-token-install"),
+    fetch: (url, init) => {
+      const res = fetch(url, init);
+      const accept = new Headers(init?.headers).get("accept");
+      if (
+        String(url).endsWith(`/repos/${slug}/pulls/7`) &&
+        accept === "application/vnd.github.diff"
+      ) {
+        seed.pr.head.sha = "d".repeat(40);
+      }
+      return res;
+    },
+  });
+  const stale = unwrap(await readPullRequest(racing, slug, 7));
+  await expect(stale.reader.patch()).rejects.toThrow("Pull request changed while reading diff");
 });
 it("rejects truncated and over-cap file lists", async () => {
   seed.pr.changedFiles = 3;

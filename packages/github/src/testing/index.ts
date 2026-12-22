@@ -13,7 +13,7 @@ export interface FakeFile {
 export interface FakePR {
   number: number;
   base: { ref: string; sha: string };
-  head: { ref: string; sha: string; repo?: string };
+  head: { ref: string; sha: string; repo?: string | null };
   title: string;
   body?: string;
   draft?: boolean;
@@ -148,6 +148,10 @@ export async function createFakeGitHub(
       const pr = repo.pulls?.find((p) => p.number === Number(param));
       if (!pr) return missing();
       if (sub === "files") return page(pr.files.slice(0, 3000));
+      if (req.headers.accept === "application/vnd.github.diff") {
+        res.end(pr.diff ?? "");
+        return;
+      }
       return json({
         number: pr.number,
         title: pr.title,
@@ -161,7 +165,10 @@ export async function createFakeGitHub(
           ...pr.base,
           repo: { full_name: slug, clone_url: repo.cloneUrl ?? `${baseUrl}/${slug}.git` },
         },
-        head: { ...pr.head, repo: { full_name: pr.head.repo ?? slug } },
+        head: {
+          ...pr.head,
+          repo: pr.head.repo === null ? null : { full_name: pr.head.repo ?? slug },
+        },
       });
     }
     if (route === "compare" && req.headers.accept === "application/vnd.github.diff") {
