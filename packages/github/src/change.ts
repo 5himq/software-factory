@@ -28,16 +28,12 @@ function parsePR(value: unknown) {
     user = object(pr.user);
   const slug = string(repo.full_name);
   repoPath(slug);
-  const fork = object(pr.head).repo;
-  const headSlug = fork == null ? slug : string(object(fork).full_name);
-  repoPath(headSlug);
   if (typeof pr.draft !== "boolean") throw Error();
   const login = string(user.login);
   return {
     base: revision(base),
     head: revision(pr.head),
     repo: { slug, url: string(repo.clone_url) },
-    headSlug,
     pullRequest: {
       number: count(pr.number),
       url: string(pr.html_url),
@@ -99,7 +95,7 @@ export async function readPullRequest(
     opts = signal ? { signal } : {};
   const first = await client.request(path, parsePR, opts);
   if (!first.ok) return first;
-  const { changedFiles, headSlug, ...pr } = first.value;
+  const { changedFiles, ...pr } = first.value;
   if (pr.pullRequest.number !== number || pr.repo.slug.toLowerCase() !== slug.toLowerCase())
     return failure("Unexpected pull request identity");
   if (changedFiles > 3000) return failure("Pull request exceeds the GitHub 3000-file limit");
@@ -127,7 +123,7 @@ export async function readPullRequest(
     files: files.value,
     artifactHash: `sha256:${createHash("sha256").update(canonical).digest("hex")}`,
   };
-  return success({ change, reader: createChangeReader(client, change, headSlug, signal) });
+  return success({ change, reader: createChangeReader(client, change, change.repo.slug, signal) });
 }
 export function createChangeReader(
   client: GitHubClient,
@@ -136,18 +132,26 @@ export function createChangeReader(
   signal?: AbortSignal,
 ): ChangeReader {
   const root = repoPath(change.repo.slug),
+    headRoot = change.pullRequest ? root : repoPath(headSlug),
     opts = signal ? { signal } : {};
   let diff: string | undefined;
   const cache = new Map<string, Uint8Array | null>();
   return {
     async patch() {
       if (diff !== undefined) return diff;
-      const r = await client.request(
-        `${root}/compare/${change.base.sha}...${change.head.sha}`,
-        string,
-        { ...opts, accept: "application/vnd.github.diff" },
-      );
-      if (!r.ok) throw Error(r.error.message);
+      const comparePath = `${root}/compare/${change.base.sha}...${change.head.sha}`;
+      const r = await client.request(comparePath, string, {
+        ...opts,
+        accept: "application/vnd.github.diff",
+      });
+      if (!r.ok) {
+        if (change.pullRequest && (r.error.status === 404 || r.error.status === 422)) {
+          throw Error(
+            `Pinned diff unavailable for ${change.repo.slug}#${change.pullRequest.number} (${r.error.status})`,
+          );
+        }
+        throw Error(r.error.message);
+      }
       diff = r.value;
       return diff;
     },
@@ -156,12 +160,8 @@ export function createChangeReader(
       if (parts.some((s) => !s || s === "." || s === "..")) throw Error("Invalid repository path");
       const key = `${rev}/${path}`;
       if (cache.has(key)) return cache.get(key)?.slice() ?? null;
-      const contentPath =
-        repoPath(rev === "head" ? headSlug : change.repo.slug) +
-        "/contents/" +
-        parts.map(encodeURIComponent).join("/") +
-        "?ref=" +
-        change[rev].sha;
+      const fileRoot = rev === "head" ? headRoot : root;
+      const contentPath = `${fileRoot}/contents/${parts.map(encodeURIComponent).join("/")}?ref=${change[rev].sha}`;
       const r = await client.request(
         contentPath,
         (value): Uint8Array | null | { rawSize: number } => {
