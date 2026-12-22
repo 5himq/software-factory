@@ -1274,6 +1274,9 @@ export function reduceRun(
       break;
     case "gate.pass_started": {
       const pass = s.passes[e.payload.passId];
+      // Only the gate names: `run` is `perStream`, so a field added here would make a store
+      // written before it disagree with `factory replay`'s refold. A pass's plan takes its
+      // enforcement from the run's pinned config (`configDigest`), which `enforcementOf` reads.
       if (pass) pass.gates = [...e.payload.gates];
       break;
     }
