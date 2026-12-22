@@ -126,7 +126,7 @@ export function gooseProtocol(): ExecProtocol {
     invocation({ spec, prompt, resumeSessionId }) {
       // The proxy URL decides the provider, since it is the route the key and host go to.
       const openai = spec.modelProxy
-        ? /\/openai(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)
+        ? /\/(?:openai|ollama|openai-compatible)(?:\/v1)?\/?$/i.test(spec.modelProxy.baseUrl)
         : isOpenAiProxy(spec);
       const args = ["run", "--quiet", "--output-format", "stream-json", "--instructions", "-"];
       args.push(

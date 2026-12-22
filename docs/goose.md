@@ -27,9 +27,9 @@ model: anthropic/claude-sonnet-5-5 # the default
 | Provider | Variables |
 | --- | --- |
 | Anthropic (the default) | `ANTHROPIC_HOST=<proxy>/anthropic`, `ANTHROPIC_API_KEY=factory-proxy-placeholder` |
-| OpenAI-compatible (an `openai/…` model) | `OPENAI_BASE_URL=<proxy>/openai/v1`, `OPENAI_API_KEY=factory-proxy-placeholder` |
+| OpenAI-compatible (an `openai/…`, `ollama/…` or `openai-compatible/…` model) | `OPENAI_BASE_URL=<proxy>/<route>/v1`, `OPENAI_API_KEY=factory-proxy-placeholder` |
 
-When you use `@agentrail/harness` directly, the base URL selects the provider: one ending in `/openai` or `/openai/v1` is OpenAI-compatible, and any other is Anthropic. With a `modelProxy`, the `model` is sent to goose unchanged, so give the native id (`my-local-model`, not `openai/my-local-model`):
+When you use `@agentrail/harness` directly, the base URL selects the provider: one ending in `/openai`, `/ollama` or `/openai-compatible` (with or without `/v1`) is OpenAI-compatible, and any other is Anthropic. With a `modelProxy`, the `model` is sent to goose unchanged, so give the native id (`my-local-model`, not `openai/my-local-model`):
 
 ```ts
 const driver = harnessDriverFactories.goose({ runner });

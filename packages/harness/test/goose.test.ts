@@ -149,6 +149,12 @@ describe("goose invocation", () => {
     expect(
       arg(inv({ model: "x", modelProxy: { baseUrl: "http://p/openai/v1/" } }).args, "--provider"),
     ).toBe("openai");
+    for (const route of ["ollama", "openai-compatible"]) {
+      const local = inv({ model: "qwen", modelProxy: { baseUrl: `http://p/${route}/v1` } });
+      expect(arg(local.args, "--provider")).toBe("openai");
+      expect(local.env.OPENAI_BASE_URL).toBe(`http://p/${route}/v1`);
+      expect(local.env.ANTHROPIC_HOST).toBeUndefined();
+    }
   });
   it("a proxy gets the native model id unchanged; direct use drops one vendor prefix", () => {
     const proxied = inv({ model: "openai/gpt-4.1", modelProxy: { baseUrl: "http://p/openai/v1" } });

@@ -592,6 +592,7 @@ describe("policy, models and messages", () => {
     expect(modelBaseUrl("goose", "http://p", "openai/gpt-x")).toBe("http://p/openai/v1");
     expect(modelBaseUrl("goose", "http://p", "anthropic/c")).toBe("http://p/anthropic");
     expect(modelBaseUrl("goose", "http://p")).toBe("http://p/anthropic");
+    expect(modelBaseUrl("goose", "http://p", "ollama/qwen")).toBe("http://p/ollama/v1");
   });
 
   it("refuses output types it can't produce", () => {
