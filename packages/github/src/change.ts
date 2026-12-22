@@ -128,35 +128,29 @@ export async function readPullRequest(
 export function createChangeReader(
   client: GitHubClient,
   change: Change,
-  _headSlug = change.repo.slug,
+  headSlug = change.repo.slug,
   signal?: AbortSignal,
 ): ChangeReader {
   const root = repoPath(change.repo.slug),
+    headRoot = change.pullRequest ? root : repoPath(headSlug),
     opts = signal ? { signal } : {};
   let diff: string | undefined;
   const cache = new Map<string, Uint8Array | null>();
   return {
     async patch() {
       if (diff !== undefined) return diff;
-      const pr = change.pullRequest;
-      const path = pr
-        ? `${root}/pulls/${pr.number}`
-        : `${root}/compare/${change.base.sha}...${change.head.sha}`;
-      const r = await client.request(path, string, {
+      const comparePath = `${root}/compare/${change.base.sha}...${change.head.sha}`;
+      const r = await client.request(comparePath, string, {
         ...opts,
         accept: "application/vnd.github.diff",
       });
-      if (!r.ok) throw Error(r.error.message);
-      if (pr) {
-        // /pulls/{number} is mutable; re-check the pinned pointer so a force-push cannot mix snapshots.
-        const current = await client.request(path, parsePR, opts);
-        if (!current.ok) throw Error(current.error.message);
-        if (
-          JSON.stringify(gitPointer(current.value)) !==
-          JSON.stringify(gitPointer({ ...change, pullRequest: pr }))
-        ) {
-          throw Error("Pull request changed while reading diff");
+      if (!r.ok) {
+        if (change.pullRequest && (r.error.status === 404 || r.error.status === 422)) {
+          throw Error(
+            `Pinned diff unavailable for ${change.repo.slug}#${change.pullRequest.number} (${r.error.status})`,
+          );
         }
+        throw Error(r.error.message);
       }
       diff = r.value;
       return diff;
@@ -166,7 +160,8 @@ export function createChangeReader(
       if (parts.some((s) => !s || s === "." || s === "..")) throw Error("Invalid repository path");
       const key = `${rev}/${path}`;
       if (cache.has(key)) return cache.get(key)?.slice() ?? null;
-      const contentPath = `${root}/contents/${parts.map(encodeURIComponent).join("/")}?ref=${change[rev].sha}`;
+      const fileRoot = rev === "head" ? headRoot : root;
+      const contentPath = `${fileRoot}/contents/${parts.map(encodeURIComponent).join("/")}?ref=${change[rev].sha}`;
       const r = await client.request(
         contentPath,
         (value): Uint8Array | null | { rawSize: number } => {

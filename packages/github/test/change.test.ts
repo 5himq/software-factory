@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { createGitHubClient, readPullRequest, staticToken } from "../src/index.ts";
+import {
+  createChangeReader,
+  createGitHubClient,
+  readPullRequest,
+  staticToken,
+} from "../src/index.ts";
 import { createFakeGitHub } from "../src/testing/index.ts";
 import { base, fixture, head, slug, unwrap } from "./fixtures.ts";
 
@@ -29,11 +34,7 @@ it("maps all pages and hashes exactly the manifest pointer", async () => {
   ]);
   expect(await reader.patch()).toBe(seed.pr.diff);
   expect(await reader.patch()).toBe(seed.pr.diff);
-  expect(
-    fake.requests.filter(
-      (r) => r.path === `/repos/${slug}/pulls/7` && r.accept === "application/vnd.github.diff",
-    ),
-  ).toHaveLength(1);
+  expect(fake.requests.filter((r) => r.path.includes("/compare/"))).toHaveLength(1);
   expect(new TextDecoder().decode((await reader.readFile("base", "old")) ?? undefined)).toBe(
     "before",
   );
@@ -49,7 +50,7 @@ it("maps all pages and hashes exactly the manifest pointer", async () => {
   files.huge = new Uint8Array(16 * 1024 * 1024 + 1);
   await expect(reader.readFile("head", "huge")).rejects.toThrow("larger than 16 MiB");
 });
-it("reads fork PR diffs and head files from the base repository", async () => {
+it("reads fork PR diffs and head files from the base repository without ABA drift", async () => {
   seed.pr.head.repo = "contrib/demo";
   const scoped = createGitHubClient({
     ...fake,
@@ -66,7 +67,7 @@ it("reads fork PR diffs and head files from the base repository", async () => {
       return fetch(url, init);
     },
   });
-  const { reader } = unwrap(await readPullRequest(scoped, slug, 7));
+  const { change, reader } = unwrap(await readPullRequest(scoped, slug, 7));
   expect(await reader.patch()).toBe(seed.pr.diff);
   expect(new TextDecoder().decode((await reader.readFile("head", "new")) ?? undefined)).toBe(
     "after",
@@ -74,34 +75,33 @@ it("reads fork PR diffs and head files from the base repository", async () => {
   expect((await reader.readFile("head", "large"))?.length).toBe(1024 * 1024 + 1);
   expect(await reader.readFile("head", "old")).toBe(null);
   expect(
+    fake.requests.filter((r) => r.path === `/repos/${slug}/compare/${base}...${head}`),
+  ).toHaveLength(1);
+  expect(
     fake.requests.filter(
       (r) => r.path === `/repos/${slug}/pulls/7` && r.accept === "application/vnd.github.diff",
     ),
-  ).toHaveLength(1);
-  expect(fake.requests.filter((r) => r.path.includes("/compare/"))).toHaveLength(0);
+  ).toHaveLength(0);
   expect(fake.requests.filter((r) => r.path.includes("/repos/contrib/demo/"))).toHaveLength(0);
+
+  // Deleted fork (head.repo: null) still reads head files from the base repository.
   seed.pr.head.repo = null;
   const deletedFork = unwrap(await readPullRequest(scoped, slug, 7));
   expect(
     new TextDecoder().decode((await deletedFork.reader.readFile("head", "new")) ?? undefined),
   ).toBe("after");
-  const racing = createGitHubClient({
-    ...fake,
-    tokenProvider: staticToken("test-token-install"),
-    fetch: (url, init) => {
-      const res = fetch(url, init);
-      const accept = new Headers(init?.headers).get("accept");
-      if (
-        String(url).endsWith(`/repos/${slug}/pulls/7`) &&
-        accept === "application/vnd.github.diff"
-      ) {
-        seed.pr.head.sha = "d".repeat(40);
-      }
-      return res;
-    },
-  });
-  const stale = unwrap(await readPullRequest(racing, slug, 7));
-  await expect(stale.reader.patch()).rejects.toThrow("Pull request changed while reading diff");
+
+  // Fail closed when the pinned compare diff is unavailable instead of reading a mutable PR diff.
+  fake.inject({ path: `/repos/${slug}/compare/${base}...${head}`, status: 404 });
+  const unavailable = createChangeReader(scoped, change);
+  await expect(unavailable.patch()).rejects.toThrow("Pinned diff unavailable");
+
+  // Non-PR callers still honor an explicit headSlug override.
+  const { pullRequest: _ignored, ...nonPr } = change;
+  const direct = createChangeReader(scoped, nonPr, "contrib/demo");
+  await expect(direct.readFile("head", "new")).rejects.toThrow(
+    "Resource not accessible by integration",
+  );
 });
 it("rejects truncated and over-cap file lists", async () => {
   seed.pr.changedFiles = 3;
