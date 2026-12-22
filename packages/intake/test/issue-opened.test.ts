@@ -1,5 +1,5 @@
 /** `github.issue_opened`: a run for each new issue, asked for by its author. */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -228,6 +228,35 @@ describe("github.issue_opened: only new issues", () => {
     expect(errors).toEqual([]);
   });
 
+  it("keeps its first scan's time through a crash before the scan ends", async () => {
+    gh.add({ author: "stranger" });
+    let saved = "";
+    const path = join(dir, "work.json");
+    await once({
+      coordinator: {
+        ...coordinator,
+        async recordIntake(payload) {
+          saved = existsSync(path) ? readFileSync(path, "utf8") : "";
+          return coordinator.recordIntake(payload);
+        },
+      },
+    });
+    // The process died while it recorded the backlog: only what it had saved by then is left.
+    if (saved) writeFileSync(path, saved);
+    else rmSync(path);
+    openIssue();
+    await once();
+    expect(coordinator.submitted.map((r) => r.source.externalId)).toEqual([`${repo}#2`]);
+  });
+
+  it("works for a source named like an Object.prototype property", async () => {
+    const sources = [{ ...opened, id: "constructor" }];
+    await once({ sources });
+    openIssue();
+    await once({ sources });
+    expect(outcomes()).toEqual([`${repo}#1 matched issue_opened`]);
+  });
+
   it("counts from when the source is added, and again when it is added back", async () => {
     await once({ sources: [labeled] });
     openIssue();
@@ -287,6 +316,7 @@ describe("github.issue_opened: one decision per issue", () => {
     now += 1000;
     await once(work);
     expect([...coordinator.items.keys()]).toEqual(["triage:Fix the widget"]);
+    expect(outcomes()).toEqual([`${repo}#1 matched issue_opened`]);
   });
 
   it("rejects once, and leaves the issue to a label source after that", async () => {

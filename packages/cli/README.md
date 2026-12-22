@@ -383,6 +383,8 @@ export ANTHROPIC_API_KEY=…        # read by the model proxy only; never writte
 factory up --agents --owner <your-github-login>
 ```
 
+A `github.issue_opened` intake source starts a run for each newly opened issue. Its `requester_roles` may include `none`, which admits anyone on GitHub, so read [the intake README](../intake/README.md#issues-and-schedules-milestone-1b) first. With `on_rejected: notify_requester`, the comment on an issue whose requester isn't admitted names the lowest role the source accepts.
+
 To try agents without GitHub at all, use [`factory up --agents --local`](#factory-up---agents---local) below.
 
 | Flag | |

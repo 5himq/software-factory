@@ -378,7 +378,8 @@ export function workIntake(deps: WorkIntakeDeps) {
       id: requester.login,
       displayName: requester.login,
     };
-    const resumed = tracked.pending === deliveryId;
+    // Retrying with the saved key resumes that delivery, though an edit since gave it a new ID.
+    const resumed = tracked.pending === deliveryId || (opened && tracked.pendingKey !== undefined);
     // Cursors written before directory lookup have only the pending delivery ID.
     const principal =
       (resumed ? tracked.pendingRequester : await issuePrincipal(requester)) ?? fallback;
@@ -443,11 +444,16 @@ export function workIntake(deps: WorkIntakeDeps) {
   const openedIn = (repo: string) =>
     sources.issues.filter((s) => s.type === ISSUE_OPENED && s.repos.includes(repo));
 
-  /** A new `github.issue_opened` source counts from the first list it sees, by GitHub's clock. */
+  /**
+   * A new `github.issue_opened` source counts from the first list it sees, by GitHub's clock.
+   * Saved at once: after a crash, a later time would miss the issues opened in between.
+   */
   function startOpened(repo: string, repoCursor: IssueRepoCursor, response: Response) {
     for (const { key } of openedIn(repo)) {
       repoCursor.openedSince ??= {};
-      repoCursor.openedSince[key] ??= Date.parse(response.headers.get("date") ?? "") || deps.now();
+      if (Object.hasOwn(repoCursor.openedSince, key)) continue;
+      repoCursor.openedSince[key] = Date.parse(response.headers.get("date") ?? "") || deps.now();
+      deps.save();
     }
   }
 
