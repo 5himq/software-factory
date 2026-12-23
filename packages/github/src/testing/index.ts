@@ -13,6 +13,7 @@ export interface FakeFile {
 export interface FakePR {
   number: number;
   base: { ref: string; sha: string };
+  /** `repo`: the head repository's "owner/name" (default: the base); null for a deleted fork. */
   head: { ref: string; sha: string; repo?: string | null };
   title: string;
   body?: string;

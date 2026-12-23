@@ -28,12 +28,17 @@ function parsePR(value: unknown) {
     user = object(pr.user);
   const slug = string(repo.full_name);
   repoPath(slug);
+  // A deleted fork's PR has `head.repo: null`: its head repository is unknown, not the base.
+  const fork = object(pr.head).repo;
+  const headSlug = fork == null ? undefined : string(object(fork).full_name);
+  if (headSlug !== undefined) repoPath(headSlug);
   if (typeof pr.draft !== "boolean") throw Error();
   const login = string(user.login);
   return {
     base: revision(base),
     head: revision(pr.head),
     repo: { slug, url: string(repo.clone_url) },
+    headSlug,
     pullRequest: {
       number: count(pr.number),
       url: string(pr.html_url),
@@ -83,7 +88,17 @@ export async function readPullRequest(
   slug: string,
   number: number,
   signal?: AbortSignal,
-): Promise<Result<{ change: Change; reader: ChangeReader }>> {
+): Promise<
+  Result<{
+    change: Change;
+    reader: ChangeReader;
+    /**
+     * "owner/name" of the head repository: a fork's, or the base repository's. Undefined when
+     * GitHub no longer knows it (the fork was deleted).
+     */
+    headSlug?: string;
+  }>
+> {
   let root: string;
   try {
     root = repoPath(slug);
@@ -95,7 +110,7 @@ export async function readPullRequest(
     opts = signal ? { signal } : {};
   const first = await client.request(path, parsePR, opts);
   if (!first.ok) return first;
-  const { changedFiles, ...pr } = first.value;
+  const { changedFiles, headSlug, ...pr } = first.value;
   if (pr.pullRequest.number !== number || pr.repo.slug.toLowerCase() !== slug.toLowerCase())
     return failure("Unexpected pull request identity");
   if (changedFiles > 3000) return failure("Pull request exceeds the GitHub 3000-file limit");
@@ -123,7 +138,12 @@ export async function readPullRequest(
     files: files.value,
     artifactHash: `sha256:${createHash("sha256").update(canonical).digest("hex")}`,
   };
-  return success({ change, reader: createChangeReader(client, change, change.repo.slug, signal) });
+  // The reader reads a PR's diff and head files from the base repository, fork or not.
+  return success({
+    change,
+    reader: createChangeReader(client, change, change.repo.slug, signal),
+    ...(headSlug === undefined ? {} : { headSlug }),
+  });
 }
 export function createChangeReader(
   client: GitHubClient,

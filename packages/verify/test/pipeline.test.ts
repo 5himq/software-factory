@@ -23,6 +23,7 @@ import {
   workItemIdFor,
 } from "../src/index.ts";
 import {
+  cel,
   type FixtureRepo,
   factoryFiles,
   fakeGitHub,
@@ -321,6 +322,51 @@ spec:
           `work_item:${await workItemIdFor("github.com", SLUG, 13)}`,
         ]),
       );
+    } finally {
+      await gh.close();
+    }
+  });
+
+  it("evaluates the source's `when` with the injected evaluator and the PR's head repository", async () => {
+    await repo.checkout(base);
+    const sameRepoOnly = await repo.commit(
+      factoryFiles({
+        ".factory/factory.yaml": (factoryFiles()[".factory/factory.yaml"] as string).replace(
+          "admission: { ignore_bots: false }",
+          `admission: { ignore_bots: false }\n        when: "!pr.isFork && pr.baseRef == 'main'"`,
+        ),
+      }),
+    );
+    const head = await repo.commit({ "src/app.txt": "two\n" });
+    const fork = {
+      number: 16,
+      base: sameRepoOnly,
+      head,
+      labels: LABEL,
+      headRepo: "someone/widgets",
+    };
+    // GitHub sends head.repo: null once the fork is deleted.
+    const deletedFork = { ...fork, number: 17, headRepo: null };
+    const { gh, verify } = await setup([fork, deletedFork], { cel });
+    try {
+      // Evaluated, not skipped for want of an evaluator, and pr.isFork was bound.
+      expect(await verify({ repo: SLUG, number: 16 }, { signal: signal() })).toMatchObject({
+        ok: true,
+        value: {
+          status: "skipped",
+          reason: "no_matching_source",
+          detail: expect.stringContaining("source verify_prs's `when` isn't true"),
+        },
+      });
+      // An unknown head repository is not taken for the base: pr.isFork stays unbound.
+      expect(await verify({ repo: SLUG, number: 17 }, { signal: signal() })).toMatchObject({
+        ok: true,
+        value: {
+          status: "skipped",
+          reason: "no_matching_source",
+          detail: expect.stringContaining("its `when` expression failed"),
+        },
+      });
     } finally {
       await gh.close();
     }
