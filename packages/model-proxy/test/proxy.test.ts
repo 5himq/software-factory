@@ -395,6 +395,39 @@ describe("streaming", () => {
     });
   });
 
+  it("asks for streaming usage on ollama and openai-compatible chat completions too", async () => {
+    const token = await registry.issue(
+      grant({
+        providers: ["ollama", "openai-compatible"],
+        models: ["ollama/*", "openai-compatible/*"],
+      }),
+    );
+    const handle = createModelProxy({
+      registry,
+      upstreams: {
+        ollama: { baseUrl: upstream.url },
+        "openai-compatible": { baseUrl: upstream.url },
+      },
+    });
+    for (const [provider, model] of [
+      ["ollama", "llama3.2:latest"],
+      ["openai-compatible", "Qwen/Qwen2.5-Coder-7B-Instruct"],
+    ] as const) {
+      const res = await handle(
+        new Request(`${proxy.url}/${provider}/v1/chat/completions`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+          body: JSON.stringify({ model, stream: true, max_tokens: 50, messages: [] }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      await res.text();
+      expect(JSON.parse(upstream.requests.at(-1)?.body ?? "{}").stream_options).toEqual({
+        include_usage: true,
+      });
+    }
+  });
+
   // Bun 1.2.15's node:http never reports a client that drops after sending a body, so this
   // cannot pass there. ADR-0002 lists it as a known gap, with a Bun.serve adapter as the fix.
   const onBun = "Bun" in globalThis;

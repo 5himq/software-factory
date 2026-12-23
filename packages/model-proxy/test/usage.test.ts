@@ -114,6 +114,36 @@ describe("SseUsageTracker", () => {
     });
   });
 
+  it("takes the latest usage snapshot for ollama and openai-compatible streams too", () => {
+    // extractUsage subtracts cached tokens for these providers as well, so merging
+    // per-field maxima would double-count the cache exactly as on OpenAI streams.
+    for (const provider of ["ollama", "openai-compatible"] as const) {
+      const t = new SseUsageTracker(provider);
+      t.push(
+        enc.encode(
+          `data: ${JSON.stringify({ usage: { prompt_tokens: 435, completion_tokens: 1 } })}\n\n`,
+        ),
+      );
+      t.push(
+        enc.encode(
+          `data: ${JSON.stringify({
+            usage: {
+              prompt_tokens: 435,
+              prompt_tokens_details: { cached_tokens: 434 },
+              completion_tokens: 2,
+            },
+          })}\n\n`,
+        ),
+      );
+      expect(t.usage).toEqual({
+        inputTokens: 1,
+        outputTokens: 2,
+        cacheTokens: 434,
+        cacheReadTokens: 434,
+      });
+    }
+  });
+
   it("ignores non-JSON data lines and [DONE]", () => {
     const t = new SseUsageTracker("openai");
     t.push(enc.encode(": keep-alive\n\ndata: [DONE]\n\ndata: not json\n\n"));

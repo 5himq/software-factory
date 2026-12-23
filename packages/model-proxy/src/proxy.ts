@@ -562,7 +562,7 @@ export function createModelProxy(opts: ProxyOptions): (req: Request) => Promise<
         // client setting is left untouched. This runs before reserve(): re-serializing the
         // body can fail, and a failure after reserving would strand the reservation.
         if (
-          provider === "openai" &&
+          (provider === "openai" || isLocalProvider(provider)) &&
           subPath.endsWith("/chat/completions") &&
           parsed.stream === true &&
           parsed.stream_options === undefined

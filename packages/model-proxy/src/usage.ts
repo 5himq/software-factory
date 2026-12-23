@@ -1,4 +1,4 @@
-import type { Provider, Usage } from "./types.ts";
+import { isLocalProvider, type Provider, type Usage } from "./types.ts";
 
 export const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, cacheTokens: 0 };
 
@@ -148,11 +148,15 @@ export class SseUsageTracker {
       const event: unknown = JSON.parse(data);
       const u = extractUsage(this.#provider, event);
       if (!u) return;
-      // OpenAI reports are authoritative snapshots, not cumulative fields to merge: a later
-      // chunk may be the first to split cached tokens out of the input count, and per-field
-      // max would keep the earlier un-subtracted input and add the cache on top. Anthropic
-      // (and Gemini) reports are cumulative, so they keep merging.
-      this.usage = this.#provider === "openai" ? u : mergeUsage(this.usage, u);
+      // OpenAI-style reports (OpenAI and the local OpenAI-compatible providers) are
+      // authoritative snapshots, not cumulative fields to merge: a later chunk may be the
+      // first to split cached tokens out of the input count, and per-field max would keep
+      // the earlier un-subtracted input and add the cache on top. Anthropic (and Gemini)
+      // reports are cumulative, so they keep merging.
+      this.usage =
+        this.#provider === "openai" || isLocalProvider(this.#provider)
+          ? u
+          : mergeUsage(this.usage, u);
       const type = (event as { type?: unknown }).type;
       if (this.#provider === "gemini") {
         if (geminiFinished(event)) this.final = true;
