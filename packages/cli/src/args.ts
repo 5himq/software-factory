@@ -8,6 +8,12 @@ import {
   parseBaselineArgs,
 } from "./baseline-args.ts";
 import { parseChangeGroupArgs } from "./change-group.ts";
+import {
+  COMPLETION_USAGE,
+  COMPLETION_USAGE_LINE,
+  parseCompletionArgs,
+  type Shell,
+} from "./completion.ts";
 import { CONNECT_USAGE, type ConnectArgs, parseConnect } from "./connect.ts";
 import { COORDINATOR_USAGE, type CoordinatorArgs, parseCoordinatorArgs } from "./coordinator.ts";
 import {
@@ -184,6 +190,7 @@ export type Parsed =
   | { command: "team"; args: TeamArgs }
   | { command: "team-policy"; args: TeamPolicyArgs }
   | { command: "login"; args: LoginArgs }
+  | { command: "completion"; shell: Shell }
   | { command: "help" }
   | { command: "version" }
   | { command: "error"; message: string };
@@ -244,6 +251,7 @@ export function parseArgs(argv: readonly string[]): Parsed {
   if (command === "export") return parseExportArgs(args);
   if (command === "backup") return parseBackupArgs(args);
   if (command === "node") return parseNodeArgs(args);
+  if (command === "completion") return parseCompletionArgs(args);
   if (command === "github-app")
     return args.includes("--help") ? { command: "help" } : { command, argv: args };
   if (command === "up") {
@@ -497,6 +505,7 @@ Usage:
   ${TEAM_USAGE_LINE}
   ${TEAM_POLICY_USAGE_LINES.join("\n  ")}
   ${LOGIN_USAGE_LINE}
+  ${COMPLETION_USAGE_LINE}
   ${PHASE4_USAGE_LINES.join("\n  ")}
 
 [experimental] commands are not supported for production use yet: a team coordinator has no
@@ -568,4 +577,7 @@ team policy  Read or set the team policy (ADR-0019) on the running coordinator, 
   ${TEAM_POLICY_USAGE_LINES.join("\n  ")}
 
 ${LOGIN_USAGE}
+
+${COMPLETION_USAGE}
+
 ${PHASE4_USAGE}`;

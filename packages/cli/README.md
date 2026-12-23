@@ -448,6 +448,32 @@ unstaged edits. Inspect the result with `git show factory/approved/<run-id>` and
 - `factory github-app list` shows the stored apps and their installation ids.
 - `factory github-app delete <slug>` removes the local credentials and prints the GitHub settings page where you delete the App itself.
 
+## `factory completion`
+
+`factory completion <bash|zsh|fish>` prints a completion script for your shell. Load it once from your shell's startup file:
+
+```sh
+# bash: add to ~/.bashrc
+eval "$(factory completion bash)"
+
+# zsh: add to ~/.zshrc, after compinit
+source <(factory completion zsh)
+
+# fish: run once in fish, and again after upgrading factory
+mkdir -p $__fish_config_dir/completions
+factory completion fish > $__fish_config_dir/completions/factory.fish
+```
+
+Tab then completes:
+
+- the first word after `factory`: the top-level commands, `--help` and `--version`;
+- after a command, a word starting with `-`: the common flags `--help`, `--json` and `--state-dir`;
+- after a command, any other word: file and directory names.
+
+zsh and fish show a short description beside each command. Subcommands (such as `gate run`) and flags specific to one command aren't completed, and `--json` or `--state-dir` may be offered for a command that doesn't take them.
+
+A missing or unsupported shell exits 2. The commands and flags come from one list in `src/completion.ts`; `test/completion.test.ts` fails if that list and the help text disagree.
+
 ## The two seams
 
 Both are interfaces in [`src/seams.ts`](src/seams.ts), selected in [`src/defaults.ts`](src/defaults.ts).
@@ -527,6 +553,7 @@ Which fields hold CEL is the `FIELDS` table in `src/checks/cel.ts`. `test/cel-fi
 - `test/agents.test.ts`: agent files and agent stages in `validate`, and the compile pass.
 - `test/simulate.test.ts`, `test/replay.test.ts`: `simulate` with and without a scenario; `replay` on SQLite and in-memory stores the engine wrote, as written and tampered, and refused while another connection holds the store.
 - `test/findings.test.ts`: `findings` on the example ledger, from a file and from the event store (golden reports), and the stores it refuses: held by `factory up`, left with an unfinished write, or written by an older `factory up`.
+- `test/completion.test.ts`: `factory completion` for bash, zsh and fish, including the bash script run in a real bash when one is on `PATH`; exit code 2 for a missing or unsupported shell; and the command list against the help text and `parseArgs`.
 - Both run under Vitest (Node 24) and `bun test`, via the root `bun run check`.
 
 Fixtures are excluded from Biome by `packages/cli/biome.json`, since some are broken YAML on purpose.

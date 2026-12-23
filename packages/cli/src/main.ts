@@ -5,6 +5,7 @@ import { applyCommand } from "./apply.ts";
 import { parseArgs, USAGE } from "./args.ts";
 import { baselineCommand } from "./baseline.ts";
 import { CHANGE_GROUP_USAGE } from "./change-group.ts";
+import { completionScript } from "./completion.ts";
 import { DAEMON_USAGE } from "./daemon-args.ts";
 import { defaultSeams } from "./defaults.ts";
 import { type DoctorProbes, doctor, formatDoctor } from "./doctor.ts";
@@ -69,6 +70,8 @@ export function run(argv: readonly string[], io: Io): Outcome {
       return { code: 0, stdout: UPGRADE_USAGE, stderr: "" };
     case "version":
       return { code: 0, stdout: `${VERSION}\n`, stderr: "" };
+    case "completion":
+      return { code: 0, stdout: completionScript(parsed.shell), stderr: "" };
     case "error":
       return { code: 2, stdout: "", stderr: `factory: ${parsed.message}\n\n${USAGE}` };
     case "github-app":
