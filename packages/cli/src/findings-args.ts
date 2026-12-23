@@ -20,7 +20,24 @@ const UNIT_MS: Readonly<Record<string, number>> = { h: 3_600_000, d: 86_400_000,
 
 /** A time: an RFC 3339 date or date-time. Undefined when `text` is neither. */
 export function parseTime(text: string): string | undefined {
-  if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/.test(text))
+  const m =
+    /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$/.exec(
+      text,
+    );
+  if (!m) return undefined;
+  const [, y, mo, d, h, mi, s] = m as unknown as (string | undefined)[];
+  // Date.parse rolls a nonexistent date over (2026-02-30 becomes 2026-03-02) and
+  // accepts hour 24, silently shifting the window; reject both instead.
+  const day = new Date(0);
+  day.setUTCFullYear(Number(y), Number(mo) - 1, Number(d));
+  if (
+    day.getUTCFullYear() !== Number(y) ||
+    day.getUTCMonth() !== Number(mo) - 1 ||
+    day.getUTCDate() !== Number(d) ||
+    Number(h ?? 0) > 23 ||
+    Number(mi ?? 0) > 59 ||
+    Number(s ?? 0) > 59
+  )
     return undefined;
   const ms = Date.parse(text);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;

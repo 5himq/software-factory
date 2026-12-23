@@ -76,7 +76,20 @@ describe("factory findings arguments", () => {
       kind: "time",
       at: "2026-11-01T10:00:00.000Z",
     });
-    for (const bad of ["0d", "7", "7m", "-7d", "1.5d", "yesterday", "2026-13-45"])
+    expect(parseSince("2024-02-29")).toEqual({ kind: "time", at: "2024-02-29T00:00:00.000Z" });
+    for (const bad of [
+      "0d",
+      "7",
+      "7m",
+      "-7d",
+      "1.5d",
+      "yesterday",
+      "2026-13-45",
+      "2026-02-29",
+      "2026-02-30",
+      "2026-04-31",
+      "2026-01-01T24:00:00Z",
+    ])
       expect(parseSince(bad), bad).toBeUndefined();
   });
 
