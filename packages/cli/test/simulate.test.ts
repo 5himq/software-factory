@@ -273,6 +273,20 @@ approvals:
     expect(bad.stderr).toContain("bad.yaml: gates[0]: must be one of");
     expect((await simulate(repo, "--title", "x", "--scenario", "missing.yaml")).code).toBe(2);
 
+    writeFileSync(
+      join(repo.dir, "unknown.yaml"),
+      "approvals: { reveiw: [reject] }\ngates: [{ outcome: failed, gate: no_such_gate }]\n",
+    );
+    const unknownNames = await simulate(repo, "--title", "x", "--scenario", "unknown.yaml");
+    expect(unknownNames.code).toBe(2);
+    expect(unknownNames.stderr).toContain(
+      "unknown.yaml: approvals.reveiw: no approval stage in this workflow",
+    );
+    expect(unknownNames.stderr).toContain(
+      "unknown.yaml: gates[0].gate: no gate named no_such_gate in this workflow",
+    );
+    expect(unknownNames.stdout).toBe("");
+
     const unknown = await simulate(repo, "--title", "x", "--workflow", "nope.flow");
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toContain("no workflow nope.flow");

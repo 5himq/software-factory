@@ -36,6 +36,7 @@ import type {
 import { createCoordinator } from "./coordinator.ts";
 import type { EngineApprovalPolicies } from "./decide.ts";
 import { workflowEngine } from "./engine.ts";
+import { BRANCH, mergedGates, passGatesOf, widthOf } from "./fanout.ts";
 import { executionStages } from "./loop.ts";
 import { memoryStore } from "./memory-store.ts";
 import { type ObserverScript, scriptedObserver } from "./observe.ts";
@@ -125,47 +126,91 @@ export type SimulationResult = {
 const START = Date.parse("2026-01-05T09:00:00.000Z");
 
 /**
- * The scenario names that match nothing in the workflow: an approval, agent, summary or
- * branch-gate key that is no stage (a fanout branch is `<stage id>.b<n>`), an effect key that
- * is no effector an effect stage names, and a gate entry naming a gate the workflow does not
- * resolve. A name that matches nothing is never read, so the default (approve, submit, succeed,
- * pass) would silently stand in for the scripted failure.
+ * The scenario names that match nothing in the workflow: an approval key that is no approval
+ * stage, an agent or summary key that is no agent or fanout stage (a fanout branch is
+ * `<stage id>.b<n>`, canonical and within the fanout's width), a branch-gate key whose stage
+ * runs no gate pass, an effect key that is no effector an effect stage names (or the implicit
+ * `github.revert` of a `verify_live` rollback), and a gate entry naming a gate the workflow
+ * does not resolve. A name that matches nothing is never read, so the default (approve,
+ * submit, succeed, pass) would silently stand in for the scripted failure.
  */
 export function scenarioNameErrors(workflow: CompiledWorkflow, scenario: Scenario): string[] {
-  const stages = executionStages(workflow.definition.spec.stages);
+  const specStages = workflow.definition.spec.stages;
+  const stages = executionStages(specStages);
   const ids = (kind: string) => new Set(stages.filter((s) => s.kind === kind).map((s) => s.id));
   const agentIds = new Set([...ids("agent"), ...ids("fanout")]);
-  const stageKey = (key: string, known: Set<string>) =>
-    known.has(key) ||
-    [...ids("fanout")].some((id) => new RegExp(`^${id}\\.b\\d+$`).test(key) && known.has(id));
-  const errors: string[] = [];
-  const check = (field: string, keys: string[] | undefined, known: Set<string>, what: string) => {
-    for (const key of keys ?? [])
-      if (!stageKey(key, known)) errors.push(`${field}.${key}: no ${what} in this workflow`);
+  const fanouts = stages.flatMap((s) => (s.kind === "fanout" ? [s] : []));
+  // The fanout branch a key names, matched literally: a loop fanout's id is dotted
+  // (`search.generate`), so no pattern is built from it.
+  const branchOf = (key: string) => {
+    for (const fanout of fanouts) {
+      if (!key.startsWith(`${fanout.id}.`)) continue;
+      const branch = key.slice(fanout.id.length + 1);
+      if (BRANCH.test(branch) && Number(branch.slice(1)) <= widthOf(fanout))
+        return { fanout, branch };
+    }
+    return undefined;
   };
-  check("approvals", Object.keys(scenario.approvals ?? {}), ids("approval"), "approval stage");
-  check("agents", Object.keys(scenario.agents ?? {}), agentIds, "agent stage");
+  const agentKey = (key: string) => agentIds.has(key) || branchOf(key) !== undefined;
+  const gatePassKey = (key: string) => {
+    const branch = branchOf(key);
+    if (branch)
+      return (
+        passGatesOf(specStages, { id: branch.fanout.id, attempt: 1, branch: branch.branch })
+          .length > 0
+      );
+    const stage = stages.find((s) => s.id === key);
+    if (!stage) return false;
+    // A bare fanout id scripts its merge pass, which only a partitioned fanout runs.
+    if (stage.kind === "fanout")
+      return stage.partitions !== undefined && mergedGates(stage).length > 0;
+    return passGatesOf(specStages, { id: key, attempt: 1 }).length > 0;
+  };
+  const errors: string[] = [];
+  const check = (
+    field: string,
+    keys: string[] | undefined,
+    known: (key: string) => boolean,
+    what: string,
+  ) => {
+    for (const key of keys ?? [])
+      if (!known(key)) errors.push(`${field}.${key}: no ${what} in this workflow`);
+  };
   check(
-    "summaries",
-    Object.keys(scenario.summaries ?? {}),
-    new Set(stages.map((s) => s.id)),
-    "stage",
+    "approvals",
+    Object.keys(scenario.approvals ?? {}),
+    (key) => ids("approval").has(key),
+    "approval stage",
   );
-  check(
-    "branchGates",
-    Object.keys(scenario.branchGates ?? {}),
-    new Set(stages.map((s) => s.id)),
-    "stage",
-  );
+  check("agents", Object.keys(scenario.agents ?? {}), agentKey, "agent stage");
+  check("summaries", Object.keys(scenario.summaries ?? {}), agentKey, "agent stage");
+  check("branchGates", Object.keys(scenario.branchGates ?? {}), gatePassKey, "gate pass");
   const effectors = new Set(
     stages.flatMap((s) => (s.kind === "effect" ? [s.effector as string] : [])),
   );
+  // A `verify_live` stage that doesn't block on failure rolls back through an implicit
+  // `github.revert` effect, with no effect stage declaring it (decide/live-effects.ts).
+  if (stages.some((s) => s.kind === "verify_live" && s.on_fail !== "block"))
+    effectors.add("github.revert");
   for (const key of Object.keys(scenario.effects ?? {}))
     if (!effectors.has(key)) errors.push(`effects.${key}: no effect stage uses this effector`);
-  (scenario.gates ?? []).forEach((g, i) => {
-    if (typeof g !== "string" && g.gate !== undefined && !(g.gate in workflow.gates))
-      errors.push(`gates[${i}].gate: no gate named ${g.gate} in this workflow`);
-  });
+  const gateName = (field: string, name: string | undefined) => {
+    if (name !== undefined && !Object.hasOwn(workflow.gates, name))
+      errors.push(`${field}: no gate named ${name} in this workflow`);
+  };
+  const gateScripts = (field: string, scripts: GateScript[] | undefined) => {
+    (scripts ?? []).forEach((g, i) => {
+      if (typeof g === "string") return;
+      gateName(`${field}[${i}].gate`, g.gate);
+      gateName(`${field}[${i}].advisoryFail`, g.advisoryFail);
+      for (const name of Object.keys(g.metrics ?? {}))
+        gateName(`${field}[${i}].metrics.${name}`, name);
+      for (const name of Object.keys(g.judge ?? {})) gateName(`${field}[${i}].judge.${name}`, name);
+    });
+  };
+  gateScripts("gates", scenario.gates);
+  for (const [key, scripts] of Object.entries(scenario.branchGates ?? {}))
+    gateScripts(`branchGates.${key}`, scripts);
   return errors;
 }
 
