@@ -1,0 +1,225 @@
+[
+  {
+    "type": "turn.started",
+    "seq": 1,
+    "turn": 1
+  },
+  {
+    "type": "session.started",
+    "sessionId": "factory-r_conformance-implement",
+    "harnessVersion": "0.86.0",
+    "seq": 2,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_1",
+    "text": "I need to see `src/index.ts` first.",
+    "seq": 3,
+    "turn": 1
+  },
+  {
+    "type": "message.completed",
+    "channel": "text",
+    "text": "I need to see `src/index.ts` first.",
+    "messageId": "msg_1",
+    "seq": 4,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "I'll add a slugify helper and export it.",
+    "seq": 5,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n\n# Plan",
+    "seq": 6,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n\n1. Create the helper.",
+    "seq": 7,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n2. Export it.",
+    "seq": 8,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n\nsrc/slug.ts",
+    "seq": 9,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n```",
+    "seq": 10,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\nexport const slugify = (s: string) => s.toLowerCase().replace(/\\W+/g, \"-\");",
+    "seq": 11,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n```",
+    "seq": 12,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n\nsrc/index.ts",
+    "seq": 13,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n```",
+    "seq": 14,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\nexport * from \"./slug.ts\";",
+    "seq": 15,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_2",
+    "text": "\n```",
+    "seq": 16,
+    "turn": 1
+  },
+  {
+    "type": "message.completed",
+    "channel": "text",
+    "text": "I'll add a slugify helper and export it.\n\n# Plan\n\n1. Create the helper.\n2. Export it.\n\nsrc/slug.ts\n```\nexport const slugify = (s: string) => s.toLowerCase().replace(/\\W+/g, \"-\");\n```\n\nsrc/index.ts\n```\nexport * from \"./slug.ts\";\n```",
+    "messageId": "msg_2",
+    "seq": 17,
+    "turn": 1
+  },
+  {
+    "type": "tool.started",
+    "callId": "edit_1",
+    "name": "edit",
+    "kind": "file_change",
+    "input": {
+      "file_path": "src/slug.ts"
+    },
+    "seq": 18,
+    "turn": 1
+  },
+  {
+    "type": "tool.completed",
+    "callId": "edit_1",
+    "name": "edit",
+    "status": "ok",
+    "output": "",
+    "seq": 19,
+    "turn": 1
+  },
+  {
+    "type": "file.changed",
+    "callId": "edit_1",
+    "path": "src/slug.ts",
+    "kind": "update",
+    "seq": 20,
+    "turn": 1
+  },
+  {
+    "type": "tool.started",
+    "callId": "edit_2",
+    "name": "edit",
+    "kind": "file_change",
+    "input": {
+      "file_path": "src/index.ts"
+    },
+    "seq": 21,
+    "turn": 1
+  },
+  {
+    "type": "tool.completed",
+    "callId": "edit_2",
+    "name": "edit",
+    "status": "ok",
+    "output": "",
+    "seq": 22,
+    "turn": 1
+  },
+  {
+    "type": "file.changed",
+    "callId": "edit_2",
+    "path": "src/index.ts",
+    "kind": "update",
+    "seq": 23,
+    "turn": 1
+  },
+  {
+    "type": "usage",
+    "usage": {
+      "inputTokens": 1542,
+      "outputTokens": 82,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": 0.0059,
+      "source": "reported"
+    },
+    "seq": 24,
+    "turn": 1
+  },
+  {
+    "type": "turn.completed",
+    "status": "completed",
+    "usage": {
+      "inputTokens": 1542,
+      "outputTokens": 82,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": 0.0059,
+      "source": "reported"
+    },
+    "result": "I'll add a slugify helper and export it.\n\n# Plan\n\n1. Create the helper.\n2. Export it.\n\nsrc/slug.ts\n```\nexport const slugify = (s: string) => s.toLowerCase().replace(/\\W+/g, \"-\");\n```\n\nsrc/index.ts\n```\nexport * from \"./slug.ts\";\n```",
+    "sessionId": "factory-r_conformance-implement",
+    "seq": 25,
+    "turn": 1
+  }
+]

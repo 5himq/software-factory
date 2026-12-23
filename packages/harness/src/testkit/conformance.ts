@@ -56,6 +56,8 @@ export interface ScenarioSetup {
 
 export interface ConformanceSubject {
   readonly name: string;
+  /** False for a harness that never runs commands (aider only edits files): the `tools` scenario then expects no `command.executed`. */
+  readonly emitsCommands?: boolean;
   setup(scenario: ConformanceScenario): Promise<ScenarioSetup>;
   readonly bounds?: {
     /** Interrupt to `turn.completed`. Default 5000 ms. */
@@ -215,7 +217,8 @@ export function runHarnessConformance(subject: ConformanceSubject, api?: TestApi
           expect(startedTools.length).toBeGreaterThan(1);
           expect(ofType(events, "tool.completed")).toHaveLength(startedTools.length);
           expect(ofType(events, "file.changed").length).toBeGreaterThan(0);
-          expect(ofType(events, "command.executed").length).toBeGreaterThan(0);
+          if (subject.emitsCommands !== false)
+            expect(ofType(events, "command.executed").length).toBeGreaterThan(0);
           await session.close();
         }),
       timeout,

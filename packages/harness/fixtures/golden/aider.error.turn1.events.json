@@ -1,0 +1,49 @@
+[
+  {
+    "type": "turn.started",
+    "seq": 1,
+    "turn": 1
+  },
+  {
+    "type": "session.started",
+    "sessionId": "factory-r_conformance-implement",
+    "harnessVersion": "0.86.0",
+    "seq": 2,
+    "turn": 1
+  },
+  {
+    "type": "error",
+    "error": {
+      "code": "auth_failed",
+      "message": "litellm.AuthenticationError: AnthropicException - b'{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}'",
+      "fatal": true,
+      "retryable": false
+    },
+    "seq": 3,
+    "turn": 1
+  },
+  {
+    "type": "turn.completed",
+    "status": "failed",
+    "usage": {
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": null,
+      "source": "unknown"
+    },
+    "sessionId": "factory-r_conformance-implement",
+    "error": {
+      "code": "auth_failed",
+      "message": "litellm.AuthenticationError: AnthropicException - b'{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}'",
+      "fatal": true,
+      "retryable": false
+    },
+    "seq": 4,
+    "turn": 1
+  }
+]

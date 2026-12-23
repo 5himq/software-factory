@@ -1,4 +1,5 @@
 import { createAcpDriver } from "./acp.ts";
+import { aiderProtocol } from "./aider.ts";
 import { createExecDriver, type ExecDriverOptions } from "./exec-driver.ts";
 import { createGeminiDriver } from "./gemini.ts";
 import { gooseProtocol } from "./goose.ts";
@@ -23,5 +24,6 @@ export const harnessDriverFactories = {
   pi: execFactory(piProtocol()),
   gemini: createGeminiDriver,
   goose: execFactory(gooseProtocol()),
+  aider: execFactory(aiderProtocol()),
   acp: createAcpDriver,
 };

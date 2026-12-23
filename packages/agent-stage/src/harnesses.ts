@@ -3,6 +3,7 @@
  * later attempt resumes can move to that attempt's sandbox.
  */
 import {
+  aiderProtocol,
   claudeCodeProtocol,
   codexProtocol,
   createAcpDriver,
@@ -70,11 +71,12 @@ export function defaultHarnessModel(harness: string): string | undefined {
   )
     return "anthropic/claude-sonnet-5-5";
   if (harness === "codex") return "openai/gpt-6.2";
+  if (harness === "aider") return "anthropic/claude-sonnet-5-5";
   return undefined;
 }
 
 /**
- * Goose, OpenCode and Pi choose a provider per selector. Codex defaults to OpenAI and also accepts
+ * Goose, OpenCode, Pi and Aider choose a provider per selector. Codex defaults to OpenAI and also accepts
  * OpenAI-compatible local providers (`ollama`, `openai-compatible`). Claude Code and Gemini CLI
  * have fixed routes. Gemini CLI carries no default model here: the vendor's own default is
  * whatever the installed CLI ships with, and naming one would pin a model this repository cannot
@@ -90,7 +92,8 @@ export function harnessModelProvider(
     if (vendor === "ollama" || vendor === "openai-compatible") return vendor;
     return "openai";
   }
-  const selectable = harness === "goose" || harness === "opencode" || harness === "pi";
+  const selectable =
+    harness === "goose" || harness === "opencode" || harness === "pi" || harness === "aider";
   const model = selectable && selector?.includes("/") ? selector : defaultHarnessModel(harness);
   const vendor = model?.split("/")[0];
   return vendor === "anthropic" ||
@@ -136,6 +139,7 @@ export function defaultHarnesses(acpCommand = "acp"): Record<string, HarnessFact
     opencode: execHarness(opencodeProtocol()),
     pi: execHarness(piProtocol()),
     goose: execHarness(gooseProtocol()),
+    aider: execHarness(aiderProtocol()),
     gemini: resumableHarness(async ({ sandbox, root }) => ({
       ok: true,
       value: createGeminiDriver({ runner: sandboxProcessRunner(sandbox, { root }) }),

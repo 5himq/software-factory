@@ -18,6 +18,7 @@
  * - `FAKE_HARNESS_DELAY_MS`   pause between lines
  * - `FAKE_HARNESS_CHUNK_BYTES` write in pieces of this many bytes, splitting lines
  * - `FAKE_HARNESS_MALFORMED_AT` comma-separated line indexes to put a garbage line before
+ *   (for the text harness aider, whose only malformed output is an over-size line: a 16 MiB + 1 line)
  * - `FAKE_HARNESS_CRASH_AFTER` exit after writing this many lines
  * - `FAKE_HARNESS_CRASH_CODE` exit code for the crash (default 1)
  * - `FAKE_HARNESS_CRASH_PARTIAL` with CRASH_AFTER: write half of the next line first
@@ -48,7 +49,7 @@ interface ManifestTurn {
 }
 interface ManifestScenario {
   readonly name: string;
-  readonly harness: "claude-code" | "codex" | "opencode" | "pi" | "goose";
+  readonly harness: "claude-code" | "codex" | "opencode" | "pi" | "goose" | "aider";
   readonly sessionId: string;
   readonly turns: readonly ManifestTurn[];
 }
@@ -144,11 +145,19 @@ if (scenario.harness === "claude-code") {
   if (flagValue(args, "--mode") !== "json") fail(64, "expected --mode json");
   if (!args.includes("-p") && !args.includes("--print")) fail(64, "expected -p or --print");
   resumeId = flagValue(args, "--session");
+} else if (scenario.harness === "aider") {
+  if (!args.some((a) => a.startsWith("--message="))) fail(64, "expected --message=<prompt>");
+  const history = flagValue(args, "--chat-history-file");
+  if (args.includes("--restore-chat-history") && history)
+    resumeId = history.slice(history.lastIndexOf("/") + 1).replace(/\.md$/, "");
 } else {
   fail(64, `unsupported harness ${String(scenario.harness)}`);
 }
 
-const prompt = await readStdin();
+const prompt =
+  scenario.harness === "aider"
+    ? (args.find((a) => a.startsWith("--message=")) ?? "").slice("--message=".length)
+    : await readStdin();
 const matchMode = env.FAKE_HARNESS_PROMPT_MATCH ?? "exact";
 if (matchMode !== "exact" && matchMode !== "contains") {
   fail(64, "FAKE_HARNESS_PROMPT_MATCH must be exact or contains");
@@ -185,9 +194,11 @@ if (turn.run !== undefined) {
   if (script.stderr?.length) process.stderr.write(script.stderr);
   if (script.status !== 0) fail(67, `the run script of turn ${turnIndex + 1} failed`);
 }
-const lines = readFileSync(resolve(dirname(manifestPath), turn.stdout), "utf8")
-  .split("\n")
-  .filter((line) => line.length > 0 && !line.startsWith("#"));
+const raw = readFileSync(resolve(dirname(manifestPath), turn.stdout), "utf8").split("\n");
+// Plain-text (.txt) stdout keeps blank lines and `#` headings.
+const lines = turn.stdout.endsWith(".txt")
+  ? raw.slice(0, -1)
+  : raw.filter((line) => line.length > 0 && !line.startsWith("#"));
 
 const delayMs = intEnv("FAKE_HARNESS_DELAY_MS") ?? 0;
 const chunkBytes = intEnv("FAKE_HARNESS_CHUNK_BYTES");
@@ -223,7 +234,12 @@ for (let i = 0; i <= lines.length; i++) {
   }
   if (hangAfter === i) await hang();
   if (i === lines.length) break;
-  if (malformedAt.has(i)) await emit("this line is not json {\n");
+  if (malformedAt.has(i))
+    await emit(
+      scenario.harness === "aider"
+        ? `${"x".repeat(16 * 1024 * 1024 + 1)}\n`
+        : "this line is not json {\n",
+    );
   await emit(`${lines[i]}\n`);
   if (delayMs > 0) await sleep(delayMs);
 }

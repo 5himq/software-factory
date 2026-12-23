@@ -54,7 +54,8 @@ export function fixtureScenario(name: string): FixtureScenario {
 }
 
 export function fixtureLines(stdout: string): string[] {
-  return readFileSync(new URL(stdout, `file://${FIXTURES_DIR}`), "utf8")
-    .split("\n")
-    .filter((line) => line.length > 0 && !line.startsWith("#"));
+  const text = readFileSync(new URL(stdout, `file://${FIXTURES_DIR}`), "utf8");
+  // A .txt fixture is plain stdout: blank lines and `#` headings are content.
+  if (stdout.endsWith(".txt")) return text.split("\n").slice(0, -1);
+  return text.split("\n").filter((line) => line.length > 0 && !line.startsWith("#"));
 }

@@ -1,0 +1,65 @@
+[
+  {
+    "type": "turn.started",
+    "seq": 1,
+    "turn": 1
+  },
+  {
+    "type": "session.started",
+    "sessionId": "factory-r_conformance-implement",
+    "harnessVersion": "0.86.0",
+    "seq": 2,
+    "turn": 1
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_1",
+    "text": "first fixture turn complete",
+    "seq": 3,
+    "turn": 1
+  },
+  {
+    "type": "message.completed",
+    "channel": "text",
+    "text": "first fixture turn complete",
+    "messageId": "msg_1",
+    "seq": 4,
+    "turn": 1
+  },
+  {
+    "type": "usage",
+    "usage": {
+      "inputTokens": 774,
+      "outputTokens": 4,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": 0.0024,
+      "source": "reported"
+    },
+    "seq": 5,
+    "turn": 1
+  },
+  {
+    "type": "turn.completed",
+    "status": "completed",
+    "usage": {
+      "inputTokens": 774,
+      "outputTokens": 4,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": 0.0024,
+      "source": "reported"
+    },
+    "result": "first fixture turn complete",
+    "sessionId": "factory-r_conformance-implement",
+    "seq": 6,
+    "turn": 1
+  }
+]

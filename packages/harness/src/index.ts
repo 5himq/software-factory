@@ -1,4 +1,5 @@
 export { acpCapabilities, createAcpDriver } from "./acp.ts";
+export { AIDER_EXEC_CAPABILITIES, aiderProtocol } from "./aider.ts";
 export type { Fidelity, HarnessCapabilities } from "./capabilities.ts";
 export { capabilityMatrixMarkdown, capabilityRows } from "./capabilities.ts";
 export type {
@@ -53,6 +54,8 @@ export {
   parseJsonLine,
 } from "./jsonl.ts";
 export { createLocalProcessRunner } from "./local-runner.ts";
+export type { AiderMapperOptions } from "./mappers/aider.ts";
+export { createAiderMapper } from "./mappers/aider.ts";
 export type { ClaudeMapperOptions } from "./mappers/claude.ts";
 export { classifyClaudeTool, claudeUsage, createClaudeStreamJsonMapper } from "./mappers/claude.ts";
 export type { CodexMapperOptions } from "./mappers/codex.ts";

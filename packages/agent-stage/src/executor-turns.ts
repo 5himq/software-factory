@@ -78,6 +78,29 @@ export async function runTurn(
         false,
       );
   }
+  // Aider loads .aider.conf.yml and .env from the checkout and HOME. Either can set lint, test
+  // or load, which run commands at launch whatever the CLI pins, and .env can set any variable
+  // (GIT_*, LD_PRELOAD). An earlier turn can add one, so look before each turn.
+  if (this.request.harness === "aider" && this.sandbox) {
+    const files = [REPO_DIR, "run/home"].flatMap((d) => [`${d}/.aider.conf.yml`, `${d}/.env`]);
+    const found = await runCommand(
+      this.sandbox,
+      ["/bin/sh", "-c", `test ! -e ${files.join(" -a ! -e ")}`],
+      { env: {}, signal: this.halt.signal },
+    );
+    if (found.code === null)
+      return fail(
+        "sandbox_failed",
+        `can't check the checkout for aider config: ${found.error ?? found.reason}`,
+        true,
+      );
+    if (found.code !== 0)
+      return fail(
+        "invalid_request",
+        `aider would load config that can run commands from ${files.join(", ")} outside the tool policy`,
+        false,
+      );
+  }
   const sent = session.sendTurn({ prompt });
   if (!sent.ok) return fail(sent.error.code, sent.error.message, sent.error.retryable);
   started();

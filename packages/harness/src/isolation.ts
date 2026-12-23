@@ -96,6 +96,17 @@ export function isolatedLayout(harness: HarnessKind, input: IsolatedLayoutInput)
       isolation: { configDir },
     };
   }
+  if (harness === "aider") {
+    const configDir = join(input.runDir, "aider");
+    return {
+      home,
+      configDir,
+      skillsDir: join(configDir, "skills"),
+      files: [],
+      env: { HOME: home },
+      isolation: { configDir },
+    };
+  }
   if (harness === "codex") {
     const configDir = join(input.runDir, "codex");
     const lines = [

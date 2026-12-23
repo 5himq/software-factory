@@ -3,11 +3,13 @@ import type { EgressPolicy, Sandbox, SandboxSpec } from "@agentrail/sandbox";
 import type { AgentStageOutcome, BlobStore } from "@agentrail/workflow";
 import { type CommandResult, runCommand } from "./commands.ts";
 import { fail, messageOf, ok, type Step } from "./errors.ts";
+import { harnessModel } from "./executor.ts";
 import type { Attempt } from "./executor-attempt.ts";
 import { branchName } from "./executor-git.ts";
 import { redactPromptStrings } from "./executor-harness.ts";
 import type { HarnessFactory } from "./executor-types.ts";
 import { REPO_DIR } from "./git.ts";
+import { defaultHarnessModel } from "./harnesses.ts";
 import { planOutputs } from "./outputs.ts";
 import { permissionPolicy } from "./permissions.ts";
 import {
@@ -255,6 +257,23 @@ export function plan(this: Attempt): Step<{ factory: HarnessFactory; provider: C
       "goose can't limit writes to the output directory: a stage with file outputs needs the Write or Bash tool without a pattern",
       false,
     );
+  }
+  if (request.harness === "aider" && outputs.value.some((o) => o.kind !== "change")) {
+    return fail(
+      "invalid_request",
+      "aider won't edit files git ignores, so it can't write the output directory: use it only for stages whose output is a git/change",
+      false,
+    );
+  }
+  if (request.harness === "aider") {
+    const selector = request.model ?? defaultHarnessModel(request.harness);
+    if (!harnessModel(selector)) {
+      return fail(
+        "invalid_request",
+        `aider needs an exact model, not the pattern ${selector}`,
+        false,
+      );
+    }
   }
   if (wantsChange && !request.pushRef) {
     return fail("invalid_request", "a stage that outputs a git/change needs a pushRef", false);

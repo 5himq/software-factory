@@ -1,0 +1,66 @@
+[
+  {
+    "type": "turn.started",
+    "resumeSessionId": "factory-r_conformance-implement",
+    "seq": 1,
+    "turn": 2
+  },
+  {
+    "type": "session.started",
+    "sessionId": "factory-r_conformance-implement",
+    "harnessVersion": "0.86.0",
+    "seq": 2,
+    "turn": 2
+  },
+  {
+    "type": "message.delta",
+    "channel": "text",
+    "messageId": "msg_1",
+    "text": "second fixture turn complete",
+    "seq": 3,
+    "turn": 2
+  },
+  {
+    "type": "message.completed",
+    "channel": "text",
+    "text": "second fixture turn complete",
+    "messageId": "msg_1",
+    "seq": 4,
+    "turn": 2
+  },
+  {
+    "type": "usage",
+    "usage": {
+      "inputTokens": 797,
+      "outputTokens": 4,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": 0.0025,
+      "source": "reported"
+    },
+    "seq": 5,
+    "turn": 2
+  },
+  {
+    "type": "turn.completed",
+    "status": "completed",
+    "usage": {
+      "inputTokens": 797,
+      "outputTokens": 4,
+      "cacheReadTokens": 0,
+      "cacheWriteTokens": 0,
+      "reasoningTokens": 0
+    },
+    "cost": {
+      "usd": 0.0025,
+      "source": "reported"
+    },
+    "result": "second fixture turn complete",
+    "sessionId": "factory-r_conformance-implement",
+    "seq": 6,
+    "turn": 2
+  }
+]

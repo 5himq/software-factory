@@ -152,6 +152,17 @@ describe("sandboxProcessRunner with a workspace root", () => {
 });
 
 describe("isolatedLayout", () => {
+  it("Aider: throwaway HOME, a config dir for its chat history, no files", () => {
+    expect(isolatedLayout("aider", { runDir: "/w/run", cwd: "/w/repo" })).toEqual({
+      home: "/w/run/home",
+      configDir: "/w/run/aider",
+      skillsDir: "/w/run/aider/skills",
+      files: [],
+      env: { HOME: "/w/run/home" },
+      isolation: { configDir: "/w/run/aider" },
+    });
+  });
+
   it("Claude Code: run-owned config dir, settings, strict empty MCP config, no developer home", () => {
     const layout = isolatedLayout("claude-code", { runDir: "/w/run", cwd: "/w/repo" });
     expect(layout).toMatchObject({

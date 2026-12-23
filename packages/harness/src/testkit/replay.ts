@@ -6,6 +6,7 @@
 import type { PriceTable } from "../driver.ts";
 import type { HarnessError, HarnessEvent, HarnessKind } from "../events.ts";
 import { createGeminiMapper } from "../gemini.ts";
+import { createAiderMapper } from "../mappers/aider.ts";
 import { createClaudeStreamJsonMapper } from "../mappers/claude.ts";
 import { createCodexExecJsonMapper } from "../mappers/codex.ts";
 import { createGooseMapper, type GooseMapperOptions } from "../mappers/goose.ts";
@@ -23,6 +24,7 @@ export function mapperFor(
   harness: HarnessKind,
   askTool?: string,
   goose?: GooseMapperOptions,
+  sessionId?: string,
 ): ProtocolMapper {
   const options = askTool ? { askTool } : {};
   switch (harness) {
@@ -32,6 +34,8 @@ export function mapperFor(
       return createCodexExecJsonMapper(options);
     case "opencode":
       return createOpenCodeJsonMapper(options);
+    case "aider":
+      return createAiderMapper(sessionId ? { sessionId } : {});
     case "gemini":
       return createGeminiMapper();
     case "goose":
@@ -49,6 +53,8 @@ export interface ReplayOptions {
   readonly turn?: number;
   readonly firstSeq?: number;
   readonly resumeSessionId?: string;
+  /** The session id a text harness reports, which the mapper cannot read from its output. */
+  readonly sessionId?: string;
   readonly permissions?: PermissionPolicy;
   /** How the process ended. Default: exited with code 0. */
   readonly outcome?: TurnOutcome;
@@ -71,10 +77,15 @@ export function replayTurn(options: ReplayOptions): ReplayResult {
   const tracker = createTurnTracker({
     turn: options.turn ?? 1,
     firstSeq: options.firstSeq ?? 1,
-    mapper: mapperFor(options.harness, undefined, {
-      ...(options.resumeSessionId !== undefined ? { sessionId: options.resumeSessionId } : {}),
-      ...options.goose,
-    }),
+    mapper: mapperFor(
+      options.harness,
+      undefined,
+      {
+        ...(options.resumeSessionId !== undefined ? { sessionId: options.resumeSessionId } : {}),
+        ...options.goose,
+      },
+      options.sessionId ?? options.resumeSessionId,
+    ),
     permissions: options.permissions ?? DEFAULT_PERMISSION_POLICY,
     ...(options.resumeSessionId !== undefined ? { resumeSessionId: options.resumeSessionId } : {}),
     ...(options.model ? { model: options.model } : {}),

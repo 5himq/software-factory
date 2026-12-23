@@ -22,6 +22,7 @@ export type HarnessKind =
   | "pi"
   | "gemini"
   | "goose"
+  | "aider"
   | "acp"
   | "fake";
 

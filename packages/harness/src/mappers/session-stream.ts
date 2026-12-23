@@ -17,6 +17,7 @@ export function sessionStream() {
   return {
     flush,
     result: () => lastText,
+    pending: () => current !== undefined,
     append(channel: MessageChannel, text: string, delta = true): HarnessEventBody[] {
       const events: HarnessEventBody[] = [];
       if (current && current.channel !== channel) events.push(...flush());

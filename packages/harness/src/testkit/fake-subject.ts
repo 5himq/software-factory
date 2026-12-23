@@ -7,6 +7,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { aiderProtocol } from "../aider.ts";
 import type { PriceTable, SessionSpec } from "../driver.ts";
 import { createExecDriver } from "../exec-driver.ts";
 import { gooseProtocol } from "../goose.ts";
@@ -77,6 +78,30 @@ const CODEX_PLANS: Record<ConformanceScenario, ScenarioPlan> = {
   },
   stall: { fixture: "codex/simple", knobs: { FAKE_HARNESS_HANG_AFTER: "1" }, idleTimeoutMs: 300 },
   error_result: { fixture: "codex/turn_failed" },
+};
+
+// Line 3 is the `Aider v` banner line, which is session.started.
+const AIDER_PLANS: Record<ConformanceScenario, ScenarioPlan> = {
+  simple: { fixture: "aider/simple" },
+  tools: { fixture: "aider/tools" },
+  multi_turn: { fixture: "aider/multi_turn" },
+  hang: { fixture: "aider/simple", knobs: { FAKE_HARNESS_HANG_AFTER: "4" } },
+  hang_ignoring_signals: {
+    fixture: "aider/simple",
+    knobs: { FAKE_HARNESS_HANG_AFTER: "4", FAKE_HARNESS_IGNORE_SIGNALS: "1" },
+  },
+  crash: {
+    fixture: "aider/tools",
+    knobs: {
+      FAKE_HARNESS_CRASH_AFTER: "8",
+      FAKE_HARNESS_CRASH_PARTIAL: "1",
+      FAKE_HARNESS_CRASH_CODE: "1",
+    },
+  },
+  // Aider's only malformed output is an over-size line.
+  malformed: { fixture: "aider/simple", knobs: { FAKE_HARNESS_MALFORMED_AT: "8" } },
+  stall: { fixture: "aider/simple", knobs: { FAKE_HARNESS_HANG_AFTER: "4" }, idleTimeoutMs: 300 },
+  error_result: { fixture: "aider/error" },
 };
 
 const OPENCODE_PLANS: Record<ConformanceScenario, ScenarioPlan> = {
@@ -188,7 +213,7 @@ function localWorkspace(runner = createLocalProcessRunner()): FakeExecWorkspace 
 }
 
 export function fakeExecSubject(
-  harness: "claude-code" | "codex" | "opencode" | "pi" | "goose",
+  harness: "claude-code" | "codex" | "opencode" | "pi" | "goose" | "aider",
   options: FakeExecSubjectOptions = {},
 ): ConformanceSubject {
   const plans =
@@ -200,7 +225,9 @@ export function fakeExecSubject(
           ? OPENCODE_PLANS
           : harness === "goose"
             ? GOOSE_PLANS
-            : PI_PLANS;
+            : harness === "aider"
+              ? AIDER_PLANS
+              : PI_PLANS;
   const protocolFor = () => {
     switch (harness) {
       case "claude-code":
@@ -211,6 +238,8 @@ export function fakeExecSubject(
         return opencodeProtocol();
       case "goose":
         return gooseProtocol();
+      case "aider":
+        return aiderProtocol();
       case "pi":
         return piProtocol();
     }
@@ -227,9 +256,12 @@ export function fakeExecSubject(
         return "anthropic/claude-sonnet-4-6";
       case "pi":
         return "claude-sonnet-4-6";
+      case "aider":
+        return "anthropic/claude-sonnet-4-6";
     }
   };
   return {
+    ...(harness === "aider" ? { emitsCommands: false } : {}),
     name: `${harness}-exec over the fake harness`,
     bounds: { interruptMs: 5000 },
     async setup(scenario): Promise<ScenarioSetup> {

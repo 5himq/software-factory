@@ -12,6 +12,7 @@ import { type CommandResult, LINE_TOO_LONG, OUTPUT_LIMIT, runCommand } from "../
 import {
   addedUnderSetup,
   changedPaths,
+  checkout,
   commitAll,
   type Git,
   LISTING_LIMIT,
@@ -593,6 +594,10 @@ describe("policy, models and messages", () => {
     expect(modelBaseUrl("goose", "http://p", "anthropic/c")).toBe("http://p/anthropic");
     expect(modelBaseUrl("goose", "http://p")).toBe("http://p/anthropic");
     expect(modelBaseUrl("goose", "http://p", "ollama/qwen")).toBe("http://p/ollama/v1");
+    expect(modelBaseUrl("aider", "http://p", "openai/gpt-x")).toBe("http://p/openai/v1");
+    expect(modelBaseUrl("aider", "http://p", "anthropic/c")).toBe("http://p/anthropic");
+    expect(modelBaseUrl("aider", "http://p")).toBe("http://p/anthropic");
+    expect(modelBaseUrl("aider", "http://p", "ollama/qwen")).toBe("http://p/ollama/v1");
   });
 
   it("refuses output types it can't produce", () => {
@@ -1695,5 +1700,31 @@ describe("DCO sign-off at the push", () => {
     } finally {
       await r.dispose();
     }
+  });
+});
+
+describe("checkout", () => {
+  it("excludes the output directory and aider's repo-root cache from git", async () => {
+    const sha = "a".repeat(40);
+    const written = new Map<string, string>();
+    const git: Git = async (args) => ({
+      code: 0,
+      stdout: args[0] === "rev-parse" ? `${sha}\n` : "",
+      stderr: "",
+    });
+    const sandbox = {
+      files: {
+        write: async (path: string, data: Uint8Array) =>
+          void written.set(path, new TextDecoder().decode(data)),
+      },
+    } as unknown as Sandbox;
+    const result = await checkout(sandbox, git, {
+      remoteUrl: "https://example.test/r.git",
+      baseRef: "main",
+      baseSha: sha,
+      branch: "work",
+    });
+    expect(result.ok).toBe(true);
+    expect([...written.values()]).toEqual(["/.factory-out/\n/.aider.tags.cache*\n"]);
   });
 });

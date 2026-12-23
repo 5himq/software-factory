@@ -139,7 +139,8 @@ export async function checkout(
   try {
     await sandbox.files.write(
       `${REPO_DIR}/.git/info/exclude`,
-      new TextEncoder().encode(`/${OUTPUT_DIR}/\n`),
+      // aider keeps a cache directory at the repo root.
+      new TextEncoder().encode(`/${OUTPUT_DIR}/\n/.aider.tags.cache*\n`),
     );
   } catch {
     return fail("sandbox_failed", "can't exclude the output directory from git", true);

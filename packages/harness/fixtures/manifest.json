@@ -675,6 +675,89 @@
           }
         }
       ]
+    },
+    {
+      "name": "aider/simple",
+      "harness": "aider",
+      "provenance": "recorded",
+      "source": "stdout of aider 0.86.0, run by this package's driver against a local server with scripted Anthropic Messages replies (2026-12-16).",
+      "harnessVersion": "0.86.0",
+      "sessionId": "factory-r_conformance-implement",
+      "notes": "Git advice before the banner, one answer line, a Tokens line with cost.",
+      "turns": [
+        {
+          "prompt": "Respond with the following text: fixture simple ok",
+          "stdout": "aider/simple.txt",
+          "expect": {
+            "status": "completed",
+            "result": "fixture simple ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "aider/tools",
+      "harness": "aider",
+      "provenance": "recorded",
+      "source": "stdout of aider 0.86.0, run by this package's driver against a local server with scripted Anthropic Messages replies (2026-12-16).",
+      "harnessVersion": "0.86.0",
+      "sessionId": "factory-r_conformance-implement",
+      "notes": "A file mention makes aider add the file and call the model again; the second answer makes two edits.",
+      "turns": [
+        {
+          "prompt": "Add a slugify helper.",
+          "stdout": "aider/tools.txt",
+          "expect": {
+            "status": "completed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "aider/multi_turn",
+      "harness": "aider",
+      "provenance": "recorded",
+      "source": "stdout of aider 0.86.0, run by this package's driver against a local server with scripted Anthropic Messages replies (2026-12-16).",
+      "harnessVersion": "0.86.0",
+      "sessionId": "factory-r_conformance-implement",
+      "notes": "Turn 2 resumes with --restore-chat-history, which adds a banner line.",
+      "turns": [
+        {
+          "prompt": "Respond with exactly: first fixture turn complete",
+          "stdout": "aider/multi_turn.turn1.txt",
+          "expect": {
+            "status": "completed",
+            "result": "first fixture turn complete"
+          }
+        },
+        {
+          "prompt": "Respond with exactly: second fixture turn complete",
+          "stdout": "aider/multi_turn.turn2.txt",
+          "expect": {
+            "status": "completed",
+            "result": "second fixture turn complete"
+          }
+        }
+      ]
+    },
+    {
+      "name": "aider/error",
+      "harness": "aider",
+      "provenance": "recorded",
+      "source": "stdout of aider 0.86.0, run by this package's driver against a local server with scripted Anthropic Messages replies (2026-12-16).",
+      "harnessVersion": "0.86.0",
+      "sessionId": "factory-r_conformance-implement",
+      "notes": "A 401 from the model: error lines, no Tokens line, exit 0.",
+      "turns": [
+        {
+          "prompt": "Respond with the following text: fixture simple ok",
+          "stdout": "aider/error.txt",
+          "expect": {
+            "status": "failed",
+            "error": "auth_failed"
+          }
+        }
+      ]
     }
   ]
 }
