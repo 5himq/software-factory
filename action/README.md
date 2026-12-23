@@ -66,6 +66,8 @@ Digest-pinned Dockerfiles to start your runner image from:
 - Python: [`runner/Dockerfile.python`](runner/Dockerfile.python)
 - Go: [`runner/Dockerfile.go`](runner/Dockerfile.go)
 - Rust: [`runner/Dockerfile.rust`](runner/Dockerfile.rust)
+- Java: [`runner/Dockerfile.java`](runner/Dockerfile.java)
+- Ruby: [`runner/Dockerfile.ruby`](runner/Dockerfile.ruby)
 - This repository's own image (Bun 1.4.5 and Node 24): [`runner/Dockerfile`](runner/Dockerfile)
 
 ## Inputs

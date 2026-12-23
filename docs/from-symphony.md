@@ -73,5 +73,7 @@ All examples under [`examples/workflows/`](../examples/workflows/) are validated
    - Python: [`action/runner/Dockerfile.python`](../action/runner/Dockerfile.python)
    - Go: [`action/runner/Dockerfile.go`](../action/runner/Dockerfile.go)
    - Rust: [`action/runner/Dockerfile.rust`](../action/runner/Dockerfile.rust)
+   - Java: [`action/runner/Dockerfile.java`](../action/runner/Dockerfile.java)
+   - Ruby: [`action/runner/Dockerfile.ruby`](../action/runner/Dockerfile.ruby)
    - Live agent runs (needs `claude` CLI too): [`action/runner/Dockerfile.agent`](../action/runner/Dockerfile.agent)
 3. **Move to team mode** when ready: follow [Team Quickstart](team-quickstart.md) for peer workers over Tailscale/Headscale, Slack/Linear/Sentry/PagerDuty intake, team directory, and policies.

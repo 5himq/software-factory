@@ -174,7 +174,7 @@ factory gate run --base main --head HEAD --isolation local
 `factory gate run` reads `.factory/` from the trusted **base commit**, not the working tree or the head, so a change cannot weaken its own gates. Commit the policy on the base branch first (as above). Only committed changes are checked. The pinned scanner installer supports Linux x64 and Apple Silicon macOS. Keep `FACTORY_GITLEAKS_PATH` set for local runs.
 
 For offline Docker verification (`--isolation docker`), start from one of the verifier (gates-only) Dockerfiles and layer your project's dependencies:
-- [Node/TypeScript](action/runner/Dockerfile.node) · [Python](action/runner/Dockerfile.python) · [Go](action/runner/Dockerfile.go) · [Rust](action/runner/Dockerfile.rust)
+- [Node/TypeScript](action/runner/Dockerfile.node) · [Python](action/runner/Dockerfile.python) · [Go](action/runner/Dockerfile.go) · [Rust](action/runner/Dockerfile.rust) · [Java](action/runner/Dockerfile.java) · [Ruby](action/runner/Dockerfile.ruby)
 - For live agent runs (requires the agent CLI too), see [action/runner/Dockerfile.agent](action/runner/Dockerfile.agent) and [Solo Quickstart](docs/quickstart.md).
 
 ---
