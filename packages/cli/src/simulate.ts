@@ -17,6 +17,7 @@ import {
   parseScenario,
   type Scenario,
   type SimulationResult,
+  scenarioNameErrors,
   simulate,
 } from "@agentrail/workflow";
 import { builtinEntries } from "./checks/extends.ts";
@@ -116,6 +117,11 @@ export async function simulateCommand(args: SimulateArgs, rt: SimulateRuntime): 
     args.repo ??
     defaultSimulationRepo(entriesOf(ws, "Factory")[0]?.data, workflow.pin) ??
     "acme/app";
+  const nameErrors = scenarioNameErrors(workflow, scenario);
+  if (nameErrors.length > 0) {
+    for (const e of nameErrors) rt.err(`factory: ${args.scenario ?? "scenario"}: ${e}\n`);
+    return 2;
+  }
   const result = await simulate(
     workflow,
     {
