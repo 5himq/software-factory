@@ -293,6 +293,16 @@ describe("scopeFromText", () => {
     expect(scopeFromText("**Scope**: src/**, test/**")).toEqual({ paths: ["src/**", "test/**"] });
     expect(scopeFromText("**Scope:** `README.md`")).toEqual({ paths: ["README.md"] });
     expect(scopeFromText("scope:\n- src/**\n")).toEqual({ paths: ["src/**"] });
+    // Blank lines between items don't end the list; a heading or text after them does.
+    expect(scopeFromText("## Scope\n\n- src/billing/**\n\n- docs/billing.md\n")).toEqual({
+      paths: ["src/billing/**", "docs/billing.md"],
+    });
+    expect(scopeFromText("## Scope\n\n- src/**\n\n## Notes\n\n- not/a/scope/entry.ts\n")).toEqual({
+      paths: ["src/**"],
+    });
+    expect(scopeFromText("## Scope\n\n- src/**\n\nSome prose.\n\n- docs/**\n")).toEqual({
+      paths: ["src/**"],
+    });
   });
 
   it("does not mistake prose for paths", () => {
