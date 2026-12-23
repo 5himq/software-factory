@@ -4,6 +4,7 @@ import {
   type GateScript,
   type ScriptedDecision,
   type SimulationResult,
+  scenarioNameErrors,
   simulate,
 } from "../src/index.ts";
 import { compileWith } from "./fixture.ts";
@@ -165,4 +166,28 @@ describe("simulate", () => {
       { numRuns: 25 },
     );
   }, 60_000);
+
+  it("rejects scenario names that match no stage, effector or gate", async () => {
+    const w = await workflow();
+    const scenario = {
+      approvals: { reveiw: ["reject" as const] },
+      agents: { implment: ["submit" as const] },
+      effects: { "github.merge": ["fail" as const] },
+      gates: [{ outcome: "failed" as const, gate: "no_such_gate" }],
+    };
+    expect(scenarioNameErrors(w, scenario)).toEqual([
+      "approvals.reveiw: no approval stage in this workflow",
+      "agents.implment: no agent stage in this workflow",
+      "effects.github.merge: no effect stage uses this effector",
+      "gates[0].gate: no gate named no_such_gate in this workflow",
+    ]);
+    await expect(simulate(w, { title: "Typo" }, scenario)).rejects.toThrow(/invalid scenario/);
+    expect(
+      scenarioNameErrors(w, {
+        approvals: { review: ["approve"] },
+        agents: { implement: ["submit"] },
+        effects: { "github.merge_pull_request": ["ok"] },
+      }),
+    ).toEqual([]);
+  });
 });

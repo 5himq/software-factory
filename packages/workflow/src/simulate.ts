@@ -36,6 +36,7 @@ import type {
 import { createCoordinator } from "./coordinator.ts";
 import type { EngineApprovalPolicies } from "./decide.ts";
 import { workflowEngine } from "./engine.ts";
+import { executionStages } from "./loop.ts";
 import { memoryStore } from "./memory-store.ts";
 import { type ObserverScript, scriptedObserver } from "./observe.ts";
 import { replayStore } from "./replay.ts";
@@ -123,6 +124,51 @@ export type SimulationResult = {
 
 const START = Date.parse("2026-01-05T09:00:00.000Z");
 
+/**
+ * The scenario names that match nothing in the workflow: an approval, agent, summary or
+ * branch-gate key that is no stage (a fanout branch is `<stage id>.b<n>`), an effect key that
+ * is no effector an effect stage names, and a gate entry naming a gate the workflow does not
+ * resolve. A name that matches nothing is never read, so the default (approve, submit, succeed,
+ * pass) would silently stand in for the scripted failure.
+ */
+export function scenarioNameErrors(workflow: CompiledWorkflow, scenario: Scenario): string[] {
+  const stages = executionStages(workflow.definition.spec.stages);
+  const ids = (kind: string) => new Set(stages.filter((s) => s.kind === kind).map((s) => s.id));
+  const agentIds = new Set([...ids("agent"), ...ids("fanout")]);
+  const stageKey = (key: string, known: Set<string>) =>
+    known.has(key) ||
+    [...ids("fanout")].some((id) => new RegExp(`^${id}\\.b\\d+$`).test(key) && known.has(id));
+  const errors: string[] = [];
+  const check = (field: string, keys: string[] | undefined, known: Set<string>, what: string) => {
+    for (const key of keys ?? [])
+      if (!stageKey(key, known)) errors.push(`${field}.${key}: no ${what} in this workflow`);
+  };
+  check("approvals", Object.keys(scenario.approvals ?? {}), ids("approval"), "approval stage");
+  check("agents", Object.keys(scenario.agents ?? {}), agentIds, "agent stage");
+  check(
+    "summaries",
+    Object.keys(scenario.summaries ?? {}),
+    new Set(stages.map((s) => s.id)),
+    "stage",
+  );
+  check(
+    "branchGates",
+    Object.keys(scenario.branchGates ?? {}),
+    new Set(stages.map((s) => s.id)),
+    "stage",
+  );
+  const effectors = new Set(
+    stages.flatMap((s) => (s.kind === "effect" ? [s.effector as string] : [])),
+  );
+  for (const key of Object.keys(scenario.effects ?? {}))
+    if (!effectors.has(key)) errors.push(`effects.${key}: no effect stage uses this effector`);
+  (scenario.gates ?? []).forEach((g, i) => {
+    if (typeof g !== "string" && g.gate !== undefined && !(g.gate in workflow.gates))
+      errors.push(`gates[${i}].gate: no gate named ${g.gate} in this workflow`);
+  });
+  return errors;
+}
+
 export async function simulate(
   workflow: CompiledWorkflow,
   input: {
@@ -137,6 +183,9 @@ export async function simulate(
   },
   scenario: Scenario = {},
 ): Promise<SimulationResult> {
+  const nameErrors = scenarioNameErrors(workflow, scenario);
+  if (nameErrors.length > 0)
+    throw new Error(`simulate: invalid scenario: ${nameErrors.join("; ")}`);
   let now = START;
   const clock = () => now;
   const blobs = memoryBlobStore();
