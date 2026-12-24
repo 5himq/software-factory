@@ -24,9 +24,10 @@ export interface UpArgs {
   githubToken?: boolean;
   /**
    * The forge agents work on (`--forge`, #94). Default GitHub. GitLab reads GITLAB_TOKEN and
-   * works on the one `--repo`; `--forge-url` names a self-hosted instance.
+   * Forgejo FORGEJO_TOKEN; each works on the one `--repo`. `--forge-url` names the instance
+   * (GitLab defaults to gitlab.com; Forgejo needs it).
    */
-  forge?: "gitlab";
+  forge?: "gitlab" | "forgejo";
   forgeUrl?: string;
   port: number;
   stateDir: string | undefined;
@@ -183,7 +184,8 @@ export function parseUpArgs(argv: readonly string[]): UpParsed {
         break;
       case "--forge": {
         const v = value();
-        if (v !== "gitlab") return { ok: false, message: "--forge expects gitlab" };
+        if (v !== "gitlab" && v !== "forgejo")
+          return { ok: false, message: "--forge expects gitlab or forgejo" };
         args.forge = v;
         break;
       }
@@ -432,7 +434,7 @@ export function parseUpArgs(argv: readonly string[]): UpParsed {
 }
 
 export const UP_USAGE_LINE =
-  "factory up [--port <n>] [--state-dir <dir>] [--web-dir <dir>] [--ready-json] [--parent-pid <pid>] [--demo | [--verify] [--agents [--local] [--max-agents <n>] [--owner <login>] [--owner-github-id <id>] [--prices <file>] [--hooks-port <n>] [--preview-ports <from-to>] [--dev-unsafe-local-sandbox] [--serve-workers [--node <id>] [--sync-socket <path>] [--tailnet-socket <path> [--sync-port <n>] [--data-plane-port <n>] [--web-port <n>]] [--https-port <n> --tls-cert <file> --tls-key <file> [--https-host <addr>] [--https-origin <url>]]]] [--repo owner/name]... [--app slug | --github-token | --forge gitlab [--forge-url <url>]]]";
+  "factory up [--port <n>] [--state-dir <dir>] [--web-dir <dir>] [--ready-json] [--parent-pid <pid>] [--demo | [--verify] [--agents [--local] [--max-agents <n>] [--owner <login>] [--owner-github-id <id>] [--prices <file>] [--hooks-port <n>] [--preview-ports <from-to>] [--dev-unsafe-local-sandbox] [--serve-workers [--node <id>] [--sync-socket <path>] [--tailnet-socket <path> [--sync-port <n>] [--data-plane-port <n>] [--web-port <n>]] [--https-port <n> --tls-cert <file> --tls-key <file> [--https-host <addr>] [--https-origin <url>]]]] [--repo owner/name]... [--app slug | --github-token | --forge gitlab|forgejo [--forge-url <url>]]]";
 
 export function forgeModeError(args: UpArgs): string | undefined {
   if (args.forgeUrl && !args.forge) return "--forge-url requires --forge";
@@ -441,9 +443,10 @@ export function forgeModeError(args: UpArgs): string | undefined {
   if (args.local) return "--forge works on a remote repository and cannot be combined with --local";
   if (args.verify) return "--verify polls GitHub and cannot be combined with --forge";
   if (args.app || args.githubToken)
-    return "--app and --github-token are GitHub's; --forge gitlab reads GITLAB_TOKEN";
+    return `--app and --github-token are GitHub's; --forge ${args.forge} reads ${args.forge === "gitlab" ? "GITLAB_TOKEN" : "FORGEJO_TOKEN"}`;
   if (args.serveWorkers) return "--forge cannot serve remote workers yet";
-  if (args.repos?.length !== 1) return "--forge gitlab needs exactly one --repo group/project";
+  if (args.repos?.length !== 1) return `--forge ${args.forge} needs exactly one --repo owner/name`;
+  if (args.forge === "forgejo" && !args.forgeUrl) return "--forge forgejo needs --forge-url";
 }
 
 export function localModeError(args: UpArgs): string | undefined {
@@ -518,7 +521,8 @@ up options:
   --github-token     Use GITHUB_TOKEN even when an App is stored. Requires checks:write.
   --forge gitlab     With --agents and one --repo group/project, work on GitLab instead of GitHub,
                      as the user of GITLAB_TOKEN. Merges and reverts are refused for now.
-  --forge-url <url>  The GitLab instance (default https://gitlab.com).
+  --forge forgejo    The same for Forgejo, as the user of FORGEJO_TOKEN (needs --forge-url).
+  --forge-url <url>  The GitLab or Forgejo instance (GitLab's default https://gitlab.com).
   --demo             Serve demo verification runs from an in-memory store. Nothing is
                      written to the state directory.
   --ready-json       Once listening, also print one JSON line on stdout for programs that

@@ -1,4 +1,5 @@
 import type { ForgeChange, ForgeClient } from "@agentrail/forges";
+import { digest, effectMarker } from "@agentrail/forges";
 import type { EffectRequest } from "@agentrail/workflow";
 import { expect, it, vi } from "vitest";
 import { createForgejoEffectors, type ForgejoMergeIntent } from "../../src/forgejo/effectors.ts";
@@ -248,4 +249,50 @@ it("prepares an inverse against the approved base and recovers the marked revert
     signal,
   );
   expect(revert).toHaveBeenCalledTimes(1);
+});
+
+it("refuses observed merges and reverts when no merge policy or revert backend is supplied", async () => {
+  const merged: ForgeChange = { ...change, state: "merged", landed: head };
+  // The revert branch the effector derives, and a bot-marked prior revert sitting on it.
+  const revertKey = "revert-1";
+  const revertBranch = `factory/revert/${digest("run", revertKey)}`;
+  const prior: ForgeChange = {
+    ...change,
+    number: 5,
+    headRef: revertBranch,
+    body: effectMarker("run", revertKey),
+    author: bot,
+  };
+  const client = {
+    kind: "forgejo",
+    binding,
+    statusGuarantee: "lookup",
+    guarantees: { openChange: "lookup", comment: "lookup", merge: "idempotent", revert: "lookup" },
+    readChange: vi.fn(async () => merged),
+    readBranch: vi.fn(async () => base),
+    findByHead: vi.fn(async () => [prior]),
+  } as unknown as ForgeClient;
+  const effectors = createForgejoEffectors(client, { bot });
+  const merge = effectors.find((e) => e.name === "forgejo.merge_pull_request");
+  if (!merge) throw Error("Missing merge effector");
+  // The approved head already landed, but without a durable journal and a provider-fenced
+  // permit an observed landing is not accepted as this factory's merge.
+  await expect(merge.apply(request, signal)).resolves.toMatchObject({
+    error: { code: "merge_policy" },
+  });
+  const revert = effectors.find((e) => e.name === "forgejo.revert");
+  if (!revert) throw Error("Missing revert effector");
+  // A bot-marked revert already exists, but without the trusted inverse backend the factory
+  // refuses the revert, observed or not.
+  await expect(
+    revert.apply(
+      {
+        ...request,
+        effect: "forgejo.revert",
+        idempotencyKey: revertKey,
+        params: { number: 3, mergedCommit: head, baseSha: head },
+      },
+      signal,
+    ),
+  ).resolves.toMatchObject({ error: { code: "revert_unavailable" } });
 });

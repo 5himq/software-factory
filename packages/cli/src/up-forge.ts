@@ -1,6 +1,6 @@
 /**
- * `factory up --agents --forge gitlab` (#94): the repository, bot, Git credential and effectors
- * of a GitLab project. GitHub stays the default and keeps its own path; with `--forge` there is no
+ * `factory up --agents --forge gitlab|forgejo` (#94): the repository, bot, Git credential and
+ * effectors of a GitLab project (here) or a Forgejo repository (up-forgejo.ts). GitHub stays the default and keeps its own path; with `--forge` there is no
  * GitHub connection at all, so nothing here falls back to GitHub's API.
  *
  * The token comes from GITLAB_TOKEN, never from the command line. Merges and reverts refuse until
@@ -17,12 +17,23 @@ import {
 } from "@agentrail/forges";
 import type { GitAuth } from "@agentrail/verify";
 import type { Effector, RepoInfo } from "@agentrail/workflow";
+import {
+  connectForgejo,
+  FORGEJO_EFFECTOR_SHAPES,
+  FORGEJO_TOKEN_ENV,
+  type ForgejoForge,
+  forgejoEffectors,
+  forgejoGitAuth,
+  forgejoRepoResolver,
+} from "./up-forgejo.ts";
 import type { BotIdentity } from "./up-github.ts";
 
 export const DEFAULT_GITLAB_URL = "https://gitlab.com";
 export const GITLAB_TOKEN_ENV = "GITLAB_TOKEN";
 
-export type ForgeFetch = (url: URL, init: RequestInit) => Promise<Response>;
+export type { ForgeFetch } from "./up-forgejo.ts";
+
+type ForgeFetch = (url: URL, init: RequestInit) => Promise<Response>;
 
 /**
  * What a header value may carry: printable latin-1, space and tab. The transport quotes the
@@ -339,3 +350,28 @@ export const fileIo = {
     await rename(temp, file);
   },
 };
+
+/** The forge `--forge` names (#94): GitLab's or Forgejo's project, bot and credential. */
+export type Forge = GitLabForge | ForgejoForge;
+
+/** Where each forge's token is read from: never the command line. */
+export const FORGE_TOKEN_ENV = { gitlab: GITLAB_TOKEN_ENV, forgejo: FORGEJO_TOKEN_ENV } as const;
+
+export function connectForge(
+  kind: Forge["kind"],
+  input: Parameters<typeof connectGitLab>[0],
+): Promise<Forge> {
+  return kind === "gitlab" ? connectGitLab(input) : connectForgejo(input);
+}
+
+export const forgeEffectorShapes = (kind: Forge["kind"]) =>
+  kind === "gitlab" ? GITLAB_EFFECTOR_SHAPES : FORGEJO_EFFECTOR_SHAPES;
+
+export const forgeEffectors = (forge: Forge): Effector[] =>
+  forge.kind === "gitlab" ? gitLabEffectors(forge) : forgejoEffectors(forge);
+
+export const forgeGitAuth = (forge: Forge): GitAuth =>
+  forge.kind === "gitlab" ? gitLabGitAuth(forge) : forgejoGitAuth(forge);
+
+export const forgeRepoResolver = (forge: Forge) =>
+  forge.kind === "gitlab" ? gitLabRepoResolver(forge) : forgejoRepoResolver(forge);

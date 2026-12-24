@@ -10,8 +10,9 @@ import type { RoutedCoordinator } from "./up-agents-types.ts";
  * checkout, or the forge's project (#94). An omitted `repo` binds to it (the API documents "the
  * factory's only repository, when it has exactly one"), and with `canonicalize` a case variant
  * of it is canonicalized — the resolver, the git proxy and the effectors all compare exactly,
- * so the recorded work names the one identity they will accept. `local` marks `--local`'s
- * checkout, which has no forge to open a revert pull request (#377).
+ * so the recorded work names the one identity they will accept. With `local`, the bound
+ * repository is the `--local` checkout, where no forge opens the revert pull request the
+ * Revert action promises (#377).
  */
 export function routed(
   coordinator: Coordinator,
