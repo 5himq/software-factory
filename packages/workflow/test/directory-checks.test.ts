@@ -386,6 +386,36 @@ describe("team mode: overriding a gate", () => {
     expect((await t.events(runId)).some((e) => e.type === "gate.waived")).toBe(true);
     expect((await t.checkLog()).matches).toBe(true);
   });
+
+  it("keeps separation of duties for resolve_gate on inconclusive soft_mandatory gates in team mode", async () => {
+    const { t, preview, act, submit } = await team({
+      gates: [{ outcome: "inconclusive", gate: "fail_to_pass" }, "satisfied"],
+    });
+    // Requested by Max's GitHub login (bound to MAX, who holds the maintainer role).
+    const runId = await submit(person("max"), "team-resolve-inconclusive");
+    const v = await t.view(runId);
+    expect(v.status).toBe("awaiting_input");
+    expect(v.current.kind).toBe("inconclusive");
+    const resolve: RunActionRequest = {
+      kind: "resolve_gate",
+      gate: "fail_to_pass",
+      artifactHash: v.artifacts.change?.hash as string,
+      pass: true,
+      reason: "Docs-only update; no test change is expected.",
+    };
+    // Roles without gates.operate are refused.
+    expect(await preview(runId, resolve, PRIYA, PROOF.priya)).toBe("not_eligible");
+    expect(await preview(runId, resolve, RHEA, PROOF.rhea)).toBe("not_eligible");
+    // Even though fail_to_pass is soft_mandatory, team mode never relaxes separation of duties.
+    expect(await preview(runId, resolve, MAX, PROOF.max)).toBe("separation_of_duties");
+    // An independent maintainer settles the gate and advances the run.
+    expect(await act(runId, resolve, OLIVIA, PROOF.olivia)).toBeGreaterThan(0);
+    await t.drain();
+    const after = await t.view(runId);
+    expect(after.current).toMatchObject({ kind: "approval", stage: { id: "review" } });
+    expect((await t.events(runId)).some((e) => e.type === "gate.inconclusive_resolved")).toBe(true);
+    expect((await t.checkLog()).matches).toBe(true);
+  });
 });
 
 describe("solo mode is Phase 1's", () => {

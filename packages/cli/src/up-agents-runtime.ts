@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { ISSUE_OPENED, type RejectionNotice, type reader } from "@agentrail/intake";
+import { CRON_TYPE, ISSUE_OPENED, type RejectionNotice, type reader } from "@agentrail/intake";
 import { blobPolicies, type TeamOptions } from "@agentrail/server";
 import type { WebSocketLike } from "@agentrail/slack";
 import {
@@ -35,7 +35,7 @@ import type { CoordinatorTools } from "./up-factory-mcp-tools.ts";
 import { wireFindings } from "./up-findings.ts";
 import { githubCommentCoordinator } from "./up-intake-github.ts";
 import { intakeWithReplies } from "./up-intake-replies.ts";
-import type { wireLocalEffectors } from "./up-local-agents.ts";
+import { localIntake, type wireLocalEffectors } from "./up-local-agents.ts";
 import { LOCAL_REPO } from "./up-local-git.ts";
 import type { wireMcp } from "./up-mcp.ts";
 import type { ModelProxy } from "./up-model-proxy.ts";
@@ -185,7 +185,7 @@ export async function startAgentsRuntime(
 
   // 9. Intake: issues and schedules into the coordinator; rejections as a comment.
   const comment = effectors.find((e) => e.name === "github.comment") as Effector;
-  let intake: ReturnType<typeof intakeWithReplies> | undefined;
+  let intake: { poll(): Promise<void>; close(): Promise<void> } | undefined;
   try {
     if (connection)
       intake = intakeWithReplies({
@@ -233,6 +233,21 @@ export async function startAgentsRuntime(
           );
           if (!result.ok) throw new Error(result.error.message);
         },
+      });
+    else if (args.local && intakeSources.some((s) => s.type === CRON_TYPE))
+      intake = localIntake({
+        cursorPath: join(input.stateDir, `work-intake-${encodeURIComponent(host)}.json`),
+        now,
+        onError: warn,
+        // As the web app's work items: this checkout's repository, and no other (#377).
+        coordinator: routed(coordinator, engine, gate, { repo: LOCAL_REPO, local: true }),
+        sources: intakeSources,
+        ...(factoryDoc?.spec?.intake?.admission
+          ? { admission: factoryDoc.spec.intake.admission }
+          : {}),
+        repos,
+        botLogin: bot.login,
+        cel: intakeCel,
       });
   } catch (error) {
     // An intake source the poller can't use: stop what already started, then report it.
@@ -489,7 +504,16 @@ export async function startAgentsRuntime(
   const link = people?.link;
 
   return {
-    coordinator: routed(coordinator, engine, gate, args.local ? LOCAL_REPO : undefined),
+    coordinator: routed(
+      coordinator,
+      engine,
+      gate,
+      args.local
+        ? { repo: LOCAL_REPO, local: true }
+        : config.forge
+          ? { repo: config.forge.binding.repo, canonicalize: true }
+          : undefined,
+    ),
     blobs,
     workflows: () => workflowsResponse(factory),
     factory,

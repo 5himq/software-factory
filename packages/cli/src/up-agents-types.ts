@@ -102,6 +102,8 @@ export interface AgentsRuntime {
   mcpGateway?: McpGatewayRuntime;
   /** The relay's HTTP client (tests). Default `fetch`. */
   relayFetch?: RelayConnection["fetch"];
+  /** GitLab's API with --forge gitlab (#94). Default: the outbound transport. */
+  forgeFetch?: (url: URL, init: RequestInit) => Promise<Response>;
   /** Linear's GraphQL endpoint (tests: a loopback fake). */
   linearEndpoint?: string;
   /**

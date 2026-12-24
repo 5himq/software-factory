@@ -79,7 +79,16 @@ function sourceNumber(context: Context, kind: "issue" | "pull_request") {
   return positiveInt(value) ? value : undefined;
 }
 
-function hasMarker(
+/** The issue or pull request a comment or label goes on: `params.number`, else the work item. */
+export function conversationNumber(context: Context): number | undefined {
+  const target =
+    context.request.params.number ??
+    sourceNumber(context, "issue") ??
+    sourceNumber(context, "pull_request");
+  return positiveInt(target) ? target : undefined;
+}
+
+export function hasMarker(
   item: Record<string, unknown>,
   { options, marker }: Context,
   position: "start" | "end",
@@ -93,7 +102,7 @@ function hasMarker(
   );
 }
 
-function escapeMarkers(text: string) {
+export function escapeMarkers(text: string) {
   return text.replaceAll("<!-- factory:effect ", "&lt;!-- factory:effect ");
 }
 
@@ -163,12 +172,9 @@ export async function comment(context: Context) {
   if (update && (!positiveInt(revision) || !/^r_[A-Za-z0-9]+$/.test(request.runId)))
     return fail("invalid_params", "Updating a status comment requires a run and positive revision");
   const marker = update ? `<!-- factory:status ${request.runId} -->` : context.marker;
-  const target =
-    request.params.number ??
-    sourceNumber(context, "issue") ??
-    sourceNumber(context, "pull_request");
+  const target = conversationNumber(context);
   const text = request.params.body;
-  if (!positiveInt(target) || typeof text !== "string" || !text.trim())
+  if (target === undefined || typeof text !== "string" || !text.trim())
     return fail("invalid_params", "A comment requires an issue or PR number and a body");
   const endpoint = `${path}/issues/${target}/comments`;
   const prior = await client.pages(
@@ -212,7 +218,7 @@ export async function comment(context: Context) {
   );
 }
 
-async function resolvePullNumber(context: Context): Promise<number | EffectFailure> {
+export async function resolvePullNumber(context: Context): Promise<number | EffectFailure> {
   const { change, params } = context.request;
   if (params.number !== undefined)
     return positiveInt(params.number)

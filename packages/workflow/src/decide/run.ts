@@ -54,6 +54,7 @@ import type { Actor, AgentStage, FactoryEvent } from "@agentrail/contracts";
 import type { Json } from "@agentrail/core";
 import type { CompiledWorkflow } from "../compile.ts";
 import type { BudgetBook, DirectoryView, TeamPolicyView } from "../contract.ts";
+import type { GateEvidenceOfRun } from "../gate-evidence.ts";
 import { issueStatus } from "../issue-status.ts";
 import { type RunView, TERMINAL } from "../state.ts";
 import { ownerOf } from "./access.ts";
@@ -145,6 +146,7 @@ export function decideRun(
     teamPolicy?: TeamPolicyView;
     book?: BudgetBook;
     resolutions?: Record<string, Record<string, "pass" | "fail">>;
+    gateEvidence?: GateEvidenceOfRun;
     /** The key of the command being decided (P2-40b): a live guidance's id is made from it. */
     key?: string;
     correlationId?: string;
@@ -200,6 +202,7 @@ export function decideRun(
     ...(extra.teamPolicy ? { teamPolicy: extra.teamPolicy } : {}),
     ...(extra.book ? { book: extra.book } : {}),
     ...(extra.resolutions ? { resolutions: extra.resolutions } : {}),
+    ...(extra.gateEvidence ? { gateEvidence: extra.gateEvidence } : {}),
     ...(extra.key === undefined ? {} : { key: extra.key }),
     ...(extra.correlationId === undefined ? {} : { correlationId: extra.correlationId }),
     ...(extra.leases === undefined ? {} : { leases: extra.leases }),
@@ -358,11 +361,18 @@ export function decideRun(
         break;
       case "gate_events": {
         const pass = m.s?.passes[body.passId];
+        // Once its `gate.pass_completed` is recorded, a pass's results are final: the decider
+        // settles it from them, the approval checks (`passCleared`, `advisoryClean`) read them,
+        // and a gate stage publishes its outputs from its gates' reports. Every runner records
+        // all of a pass's results before its completion, so whatever arrives after it is stale,
+        // and is ignored. So is anything for a run that ended (a cancel): it must not bring back
+        // the run's dropped gate evidence. A loop pass counts only in its own iteration.
         if (
           !pass ||
+          TERMINAL.has(m.s.status) ||
+          pass.outcome !== undefined ||
           (pass.stage.iteration !== undefined &&
-            (pass.outcome ||
-              pass.stage.iteration !== m.s.loop?.iteration ||
+            (pass.stage.iteration !== m.s.loop?.iteration ||
               !pass.stage.id.startsWith(m.s.loop.stage.id + ".")))
         )
           break;

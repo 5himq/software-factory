@@ -235,9 +235,16 @@ export function createForgeEffectors(
               "The destination has not confirmed the landed commit",
               true,
             );
-          return change.landed === head
-            ? applied(change)
-            : failed("merge_conflict", "The forge recorded a different landed commit");
+          if (change.landed !== head)
+            return failed("merge_conflict", "The forge recorded a different landed commit");
+          // An observed landing is accepted only under a merge policy: without one the factory
+          // never acts on the forge's state, so an already-merged change is not its merge.
+          if (!options.authorizeMerge)
+            return failed(
+              "merge_policy",
+              "No merge policy is supplied; an observed landing is not accepted as this factory's merge",
+            );
+          return applied(change);
         }
         if (change.state !== "open" || change.draft || change.autoMerge)
           return failed("not_mergeable", "The change is closed, draft or queued");
@@ -300,10 +307,12 @@ export function createForgeEffectors(
     const base = sha(request.params.baseSha);
     const tag = marker(request);
     const headRef = `factory/revert/${digest(request.runId, request.idempotencyKey)}`;
-    const prior = await lookup(headRef, original.baseRef, tag, signal);
-    if (prior) return applied(prior);
+    // No trusted inverse backend, no revert: not even an observed one, so the refusal the CLI
+    // advertises holds for reconcile paths too.
     if (!options.prepareRevert)
       return failed("revert_unavailable", "The trusted inverse Git backend is unavailable");
+    const prior = await lookup(headRef, original.baseRef, tag, signal);
+    if (prior) return applied(prior);
     if ((await client.readBranch(original.baseRef, signal)) !== base)
       return failed("base_moved", "The revert base moved");
     const { headSha } = await options.prepareRevert(

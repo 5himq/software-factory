@@ -298,11 +298,14 @@ export function checkCel(expression: string, scope: CelScope, expect: "bool" | "
   return "error" in p ? ({ ok: false, error: p.error } as const) : ({ ok: true } as const);
 }
 
+/** How CEL returns a record whose fields the schema declares: its JSON, under this type. */
+const RECORD = "type.googleapis.com/google.protobuf.Struct";
+
 function toJson(value: unknown): unknown {
   if (typeof value === "bigint") return Number(value);
   if (Array.isArray(value)) return value.map(toJson);
   if (value instanceof Map) return Object.fromEntries([...value].map(([k, v]) => [k, toJson(v)]));
-  return value;
+  return isRec(value) && value.type === RECORD ? value.value : value;
 }
 
 export function evalCel(

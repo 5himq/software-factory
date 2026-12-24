@@ -1,17 +1,19 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TeamCommand } from "@agentrail/directory";
 import { createEffectors } from "@agentrail/effectors";
 import { createGitHubClient } from "@agentrail/github";
 import { gitChangeOf, latestPull, type ReviewDelivery } from "@agentrail/workflow";
 import { expect, it } from "vitest";
-import { reviewer, second, setup } from "../../../workflow/test/fixture.ts";
+import { agent, owner, reviewer, second, setup } from "../../../workflow/test/fixture.ts";
 import {
   createReviewBridge,
   createSoloOwnerResolver,
   currentPositions,
   mergeReviewCheck,
 } from "../../src/up-reviews.ts";
+import { directoryNow, teamDirectory } from "../../src/up-serve-workers.ts";
 
 async function waitingReview() {
   const t = await setup();
@@ -101,6 +103,222 @@ it("keeps a position through a later comment, and forwards changes requests firs
   });
   await bridge.poll();
   expect(decisions).toEqual(["request_changes", "approve"]);
+});
+
+// `github.submit_review` can approve. As an App the factory's review is a bot's; with a person's
+// token it looks like that person's, who may also be the owner and an approver.
+it("never counts the factory's own review as a person's", async () => {
+  const self = { kind: "user" as const, id: agent.id };
+  for (const { type, identities } of [
+    { type: "Bot", identities: {} },
+    { type: "User", identities: { "github:900": self } },
+    { type: "User", identities: { "github:900": reviewer } },
+  ])
+    for (const state of ["APPROVED", "CHANGES_REQUESTED", "COMMENTED"]) {
+      const t = await setup({ approvers: [reviewer, self] });
+      const id = await t.submit();
+      await t.drain();
+      const head = (await t.view(id)).artifacts.change?.git?.commit;
+      const user = { login: agent.id, id: 900, type };
+      const bridge = createReviewBridge({
+        runs: t.engine,
+        coordinator: t.coordinator,
+        identities,
+        onWarning: () => {},
+        get: async (path) =>
+          Response.json(
+            path.includes("/comments?") ? [] : [{ id: 1, user, state, commit_id: head, body: "x" }],
+          ),
+      });
+      expect(await bridge.poll()).toBe(0);
+      await t.drain();
+      const view = await t.view(id);
+      expect(view.status, `${type} ${state}`).toBe("awaiting_approval");
+      expect(Object.values(view.approvals)[0]?.decisions).toEqual([]);
+    }
+});
+
+const ADMIN = { kind: "user", id: "olivia.owner" } as const;
+const RHEA = { kind: "user", id: "rhea.reviewer" } as const;
+const MAX = { kind: "user", id: "max.maintainer" } as const;
+const GITHUB = {
+  rhea: { kind: "github", login: "rhea", id: 3 },
+  max: { kind: "github", login: "max", id: 4 },
+} as const;
+
+/** What GitHub records for each event a review is submitted with. */
+const REVIEW_STATE: Record<string, string> = {
+  APPROVE: "APPROVED",
+  REQUEST_CHANGES: "CHANGES_REQUESTED",
+  COMMENT: "COMMENTED",
+};
+
+/**
+ * A team whose factory acts as `token`, waiting for review of a pull request that `dev` opened.
+ * `github.submit_review` has approved it on the exact bound head as Rhea, an eligible approver.
+ */
+async function reviewedWithToken(token: string, rhea: string = GITHUB.rhea.login) {
+  const t = await setup({
+    docs: [
+      {
+        file: ".factory/workflows/team.yaml",
+        data: {
+          apiVersion: "factory/v1beta1",
+          kind: "WorkflowTemplate",
+          metadata: { name: "team", version: 1 },
+          extends: "dev.issue-to-pr@1",
+          spec: {
+            approvals: {
+              review: { approvers: { resolver: "codeowners", fallback: "role:approver" } },
+            },
+          },
+        },
+      },
+    ],
+    engine: {
+      directory: teamDirectory,
+      identity: { owner, agent: { kind: "bot", id: token }, overrideActors: [owner] },
+    },
+  });
+  const people: TeamCommand[] = [
+    { kind: "initialize", id: ADMIN.id, github: { kind: "github", login: "owner", id: 1 } },
+    { kind: "add_user", user: { id: RHEA.id, roles: ["approver"], identities: [GITHUB.rhea] } },
+    { kind: "add_user", user: { id: MAX.id, roles: ["approver"], identities: [GITHUB.max] } },
+  ];
+  for (const [n, body] of people.entries())
+    expect(
+      await t.engine.core.handle({
+        key: `directory${n}`,
+        stream: "directory",
+        actor: ADMIN,
+        body: { ...body, authenticatedBy: { kind: "owner_socket" } },
+      }),
+    ).toMatchObject({ ok: true });
+  const id = await t.submit({ workflow: "team" });
+  await t.drain();
+  const view = await t.view(id);
+  const change = gitChangeOf(view);
+  const pull = latestPull(view);
+  if (!change || !pull) throw Error("missing change or PR");
+  const path = `/repos/${change.git.repo}/pulls/${pull.number}`;
+  const reviews: Record<string, unknown>[] = [];
+  const client = createGitHubClient({
+    baseUrl: "https://forge.example",
+    tokenProvider: { getToken: async () => ({ ok: true, value: "test-token-review" }) },
+    async fetch(url, init) {
+      if (url.pathname === path)
+        return Response.json({ user: { login: "dev" }, head: { sha: change.git.headSha } });
+      if (url.pathname !== `${path}/reviews`) return new Response(null, { status: 404 });
+      if (init.method !== "POST") return Response.json(reviews);
+      const { event, body, commit_id } = JSON.parse(String(init.body));
+      const state = REVIEW_STATE[event];
+      const user = { login: rhea, id: GITHUB.rhea.id, type: "User" };
+      const html_url = "https://forge.example/review/1";
+      reviews.push({ id: 1, state, user, body, commit_id, html_url });
+      return Response.json(reviews[0]);
+    },
+  });
+  const request = {
+    runId: id,
+    stage: { id: "review", attempt: 1 },
+    idempotencyKey: "review",
+    workItem: view.workItem,
+    change,
+  };
+  const submitReview = createEffectors({
+    client,
+    owner: "acme",
+    botLogin: token,
+    runBaseUrl: "https://factory.example",
+  }).find((e) => e.name === "github.submit_review");
+  const params = { number: pull.number, event: "APPROVE", commit_id: change.git.headSha };
+  expect(
+    await submitReview?.apply(
+      { ...request, effect: "github.submit_review", params },
+      new AbortController().signal,
+    ),
+  ).toMatchObject({ ok: true, result: { state: "APPROVED" } });
+  expect(reviews).toMatchObject([{ commit_id: change.git.headSha }]);
+
+  const directory = directoryNow(t.store, ADMIN);
+  const warnings: string[] = [];
+  const bridge = createReviewBridge({
+    runs: t.engine,
+    coordinator: t.coordinator,
+    directory,
+    onWarning: (message) => warnings.push(message),
+    get: async (path) => Response.json(path.includes("/comments?") ? [] : reviews),
+  });
+  const recorded = async () => {
+    const approval = Object.values((await t.view(id)).approvals)[0];
+    if (!approval) throw Error("missing approval");
+    return approval;
+  };
+  /** The recheck before a merge, on the run as recorded or with its approval changed. */
+  const recheck = async (changed: Partial<Awaited<ReturnType<typeof recorded>>> = {}) => {
+    const approval = { ...(await recorded()), ...changed };
+    const now = await t.view(id);
+    return mergeReviewCheck({
+      github: client,
+      directory,
+      view: async () => ({ ...now, approvals: { [approval.approvalId]: approval } }),
+    })(
+      { ...request, effect: "github.merge_pull_request", params: {}, approval },
+      pull.number,
+      new AbortController().signal,
+    );
+  };
+  return { bridge, reviews, warnings, recorded, recheck, head: change.git.headSha };
+}
+
+it("counts that approver's review when the factory acts as another account", async () => {
+  const { bridge, recorded, recheck } = await reviewedWithToken("factory-token");
+  expect(await bridge.poll()).toBe(1);
+  expect(await recorded()).toMatchObject({ status: "satisfied", decisions: [{ actor: RHEA }] });
+  expect(await recheck()).toBeUndefined();
+});
+
+it.each([
+  ["the same login", "rhea", "rhea"],
+  ["another case", "Rhea", "rhea"],
+  ["a login renamed since the directory recorded it", "rhea-new", "rhea-new"],
+  ["a login renamed since the factory started", "rhea", "rhea-new"],
+])(
+  "refuses a team's factory review written with an eligible approver's token: %s",
+  async (_name, token, login) => {
+    const { bridge, reviews, warnings, recorded, recheck, head } = await reviewedWithToken(
+      token,
+      login,
+    );
+    expect(await bridge.poll()).toBe(0);
+    expect(warnings.join()).toMatch(/was not counted: Separation of duties/);
+    expect(await recorded()).toMatchObject({ status: "open", decisions: [] });
+
+    // Someone else's review fills the quorum. Without it, the factory's own can't carry the merge.
+    const { login: name, id } = GITHUB.max;
+    const other = { id: 2, state: "APPROVED", user: { login: name, id, type: "User" } };
+    reviews.push({ ...other, commit_id: head });
+    expect(await bridge.poll()).toBe(1);
+    const { status, decisions } = await recorded();
+    expect({ status, decisions }).toMatchObject({
+      status: "satisfied",
+      decisions: [{ actor: MAX, githubReviewId: 2 }],
+    });
+    expect(await recheck()).toBeUndefined();
+    reviews.pop();
+    expect(await recheck()).toMatchObject({ ok: false, error: { code: "review_quorum_lost" } });
+  },
+);
+
+it("refuses the merge even if the journal held the factory's review as that approver's vote", async () => {
+  const { recheck } = await reviewedWithToken(GITHUB.rhea.login);
+  const at = "2026-11-25T10:00:00.000Z";
+  const review = { channel: "github_review", githubLogin: "rhea", githubReviewId: 1 } as const;
+  const vote = { ...review, actor: RHEA, decision: "approve", at } as const;
+  expect(await recheck({ status: "satisfied", decisions: [vote] })).toMatchObject({
+    ok: false,
+    error: { code: "review_quorum_lost" },
+  });
 });
 
 async function waitingForQuorum(count = 2) {

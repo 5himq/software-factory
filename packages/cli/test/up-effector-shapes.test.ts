@@ -13,6 +13,14 @@ it("carries every effector's guarantee, the merge's idempotent declaration inclu
     requiresApproval: true,
     guarantee: "idempotent",
   });
+  expect(EFFECTOR_SHAPES).toEqual(
+    expect.arrayContaining([
+      { name: "github.submit_review", requiresApproval: false, guarantee: "lookup" },
+      { name: "github.add_labels", requiresApproval: false, guarantee: "idempotent" },
+      { name: "github.remove_labels", requiresApproval: false, guarantee: "idempotent" },
+      { name: "github.approve_workflow_run", requiresApproval: true, guarantee: "idempotent" },
+    ]),
+  );
   for (const shape of EFFECTOR_SHAPES) expect(shape.guarantee, shape.name).toBeDefined();
   const effectors: Effector[] = EFFECTOR_SHAPES.map((shape) => ({
     ...shape,

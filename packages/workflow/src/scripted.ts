@@ -19,7 +19,7 @@ import type {
   Usage,
 } from "@agentrail/contracts";
 import type { ResumeBundle } from "@agentrail/harness";
-import { digestOf, gitChangeHash, sha256Hex } from "./canonical.ts";
+import { canonical, digestOf, gitChangeHash, sha256Hex } from "./canonical.ts";
 import type {
   AgentStageExecutor,
   AgentStageHooks,
@@ -282,6 +282,11 @@ export type GateScript =
       metrics?: Record<string, Record<string, number>>;
       /** An `llm_judge` gate's verdict and confidence, by gate. */
       judge?: Record<string, { result: "pass" | "fail" | "inconclusive"; confidence?: number }>;
+      /**
+       * The gates that report the stage's `outputs`, whatever their result (issue #384). Default:
+       * the pass's first passing mandatory gate.
+       */
+      reportedBy?: string[];
     }
   /** The runner itself fails (no result). */
   | "broken";
@@ -304,6 +309,13 @@ export type ScriptedGatesOptions = {
     gate: string,
     definitionDigest: string,
   ) => Pick<GateResultRecordedPayload, "result" | "fingerprint" | "metrics" | "judge"> | undefined;
+  /**
+   * What a gate stage that declares outputs publishes (issue #384): its outputs' JSON content, by
+   * name. The pass's first passing mandatory gate (its first passing gate when none is mandatory)
+   * reports each as labelled evidence, as a domain evaluator would. Undefined, or no entry: no
+   * outputs reported.
+   */
+  outputs?: (stage: StageInstance) => Record<string, unknown> | undefined;
   /** Where the runner records its gate.* events (the engine's `recordGateEvents`). */
   record?: (
     runId: string,
@@ -360,6 +372,15 @@ export function scriptedGates(
     let stoppedAt: string | undefined;
     let inconclusive: string | undefined;
     let outcome = step.outcome;
+    const reports: { hash: string; kind: "report"; label: string; mediaType: string }[] = [];
+    for (const [label, content] of Object.entries(options.outputs?.(req.stage) ?? {}))
+      reports.push({
+        hash: await options.blobs.put(canonical(content), "application/json"),
+        kind: "report",
+        label,
+        mediaType: "application/json",
+      });
+    let reported = false;
     for (const gate of req.gates) {
       if (stoppedAt !== undefined || (options.replayGate && inconclusive !== undefined)) break;
       const definitionDigest = digestOf(spec(gate) ?? { gate });
@@ -376,6 +397,13 @@ export function scriptedGates(
           : gate === advisory
             ? "fail"
             : (judged?.result ?? "pass"));
+      const named = "reportedBy" in step ? step.reportedBy : undefined;
+      const reporting = named
+        ? named.includes(gate)
+        : !reported &&
+          result === "pass" &&
+          (mandatoryGates.length === 0 || mandatoryGates.includes(gate));
+      if (reporting) reported = true;
       fact("gate.result_recorded", {
         gate,
         kind: spec(gate)?.kind ?? "command",
@@ -386,7 +414,7 @@ export function scriptedGates(
         definitionDigest,
         cached: false,
         execution: 1,
-        evidence: [],
+        evidence: reporting ? reports : [],
         ...(measured ? { metrics: measured } : {}),
         ...(recorded?.judge
           ? { judge: recorded.judge }
@@ -448,11 +476,24 @@ const APPROVAL: Record<string, boolean> = {
   "github.mark_ready": false,
   "github.merge_pull_request": true,
   "github.revert": false,
+  "github.submit_review": false,
+  "github.add_labels": false,
+  "github.remove_labels": false,
+  "github.approve_workflow_run": true,
 };
 
+/** Effectors that open no pull request of their own. */
+const OPENS_NONE = new Set([
+  "github.comment",
+  "github.submit_review",
+  "github.add_labels",
+  "github.remove_labels",
+  "github.approve_workflow_run",
+]);
+
 /**
- * The built-in 1b effectors, idempotent by key: a second call returns the first call's result. So
- * they declare `idempotent` (ADR-0018), and their redeliveries don't wait.
+ * The built-in GitHub effectors, idempotent by key: a second call returns the first call's result.
+ * So they declare `idempotent` (ADR-0018), and their redeliveries don't wait.
  */
 export function scriptedEffectors(script: Record<string, EffectScript[]> = {}): ScriptedEffectors {
   const calls: EffectRequest[] = [];
@@ -491,7 +532,7 @@ export function scriptedEffectors(script: Record<string, EffectScript[]> = {}): 
           name === "github.merge_pull_request" || name === "github.mark_ready"
             ? (opened.get(req.runId) ?? nextPullNumber)
             : nextPullNumber;
-        if (name !== "github.comment") nextPullNumber++;
+        if (!OPENS_NONE.has(name)) nextPullNumber++;
         if (name === "github.open_pull_request") opened.set(req.runId, number);
         const url = `https://github.example/${req.workItem.repo ?? "acme/app"}/pull/${number}`;
         const pull = { number, url, headSha: req.change?.git.headSha ?? "" };
