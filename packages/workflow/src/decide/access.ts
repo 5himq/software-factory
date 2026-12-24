@@ -93,14 +93,25 @@ export function requireSteerer(m: DecisionContext, actor: Principal) {
  * Waivers and resolutions: an override actor independent of the work. In team mode the override
  * actor is whoever may operate gates now (a maintainer or an admin), and independence compares
  * people by every alias they have had.
+ *
+ * When `allowSoloOwner` is true (settling an inconclusive `soft_mandatory` gate in solo mode,
+ * where there is no directory), the configured owner — and only the owner, not other override
+ * actors — may settle their own run, though never as the agent or last pusher, so a solo owner
+ * isn't deadlocked on issues they labelled themselves.
  */
-export function requireOverride(m: DecisionContext, actor: Principal) {
+export function requireOverride(
+  m: DecisionContext,
+  actor: Principal,
+  options?: { allowSoloOwner?: boolean },
+) {
   const p = parties(m);
-  if (
-    [p.requester, p.initiator, p.agent, p.lastPusher, ...p.contributors].some((x) =>
-      sameParty(m, x, actor),
-    )
-  )
+  const overriders = m.deps.identity.overrideActors ?? [m.deps.identity.owner];
+  const isSoloOwner =
+    options?.allowSoloOwner === true && !m.directory && samePrincipal(m.deps.identity.owner, actor);
+  const excluded = isSoloOwner
+    ? [p.agent, p.lastPusher]
+    : [p.requester, p.initiator, p.agent, p.lastPusher, ...p.contributors];
+  if (excluded.some((x) => sameParty(m, x, actor)))
     refuse(
       "separation_of_duties",
       "Separation of duties: a contributor, requester, initiator, agent or last pusher can't override a gate.",
@@ -110,7 +121,6 @@ export function requireOverride(m: DecisionContext, actor: Principal) {
       refuse("not_eligible", "You don't have override rights.");
     return;
   }
-  const overriders = m.deps.identity.overrideActors ?? [m.deps.identity.owner];
   if (!overriders.some((x) => samePrincipal(x, actor)))
     refuse("not_eligible", "You don't have override rights.");
 }

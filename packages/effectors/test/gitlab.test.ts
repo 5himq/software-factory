@@ -1,4 +1,4 @@
-import { createGitLabClient, gitLabIdentity } from "@agentrail/forges";
+import { createGitLabClient, digest, effectMarker, gitLabIdentity } from "@agentrail/forges";
 import {
   base,
   fakeForge,
@@ -220,6 +220,61 @@ it("recovers GitLab open, comment and revert writes after lost replies and sets 
     expect(await apply("revert", revert)).toMatchObject({ ok: false, retryable: true });
     expect(await apply("revert", revert)).toMatchObject({ ok: true, result: { status: "merged" } });
     expect([changes.length, notes.length, readyWrites, prepared]).toEqual([2, 1, 1, 1]);
+  } finally {
+    await fake.close();
+  }
+});
+
+it("refuses observed merges and reverts when no merge policy or revert backend is supplied", async () => {
+  const tag = effectMarker("run", "revert");
+  // The branch the revert effector actually derives: factory/revert/<digest(run, key)>.
+  const revertBranch = `factory/revert/${digest("run", "revert")}`;
+  const merged = gitlabMr({ state: "merged", merge_commit_sha: head });
+  const priorRevert = gitlabMr({
+    iid: 5,
+    source_branch: revertBranch,
+    state: "opened",
+    description: tag,
+  });
+  const fake = await fakeForge(async (req, res) => {
+    const path = req.url?.replace("/api/v4/projects/42", "");
+    if (path === "/merge_requests/2") return reply(res, merged);
+    if (path === "/merge_requests/2/approvals") return reply(res, { iid: 2, approved_by: [] });
+    if (path === "")
+      return reply(res, {
+        id: 42,
+        merge_method: "ff",
+        squash_option: "never",
+        only_allow_merge_if_pipeline_succeeds: true,
+      });
+    if (path === "/repository/branches/main")
+      return reply(res, { name: "main", commit: { id: head } });
+    if (path?.startsWith("/merge_requests?")) {
+      const url = new URL(req.url ?? "", gitlabBinding.origin);
+      return reply(
+        res,
+        url.searchParams.get("source_branch") === priorRevert.source_branch ? [priorRevert] : [],
+      );
+    }
+    return reply(res, {}, 404);
+  });
+  try {
+    const client = createGitLabClient({ ...fake, binding: gitlabBinding });
+    const effectors = createGitLabEffectors(client, { bot });
+    const merge = effectors.find((e) => e.name === "gitlab.merge_merge_request");
+    if (!merge) throw Error("Missing effector");
+    // The approved head already landed, but without a merge policy an observed landing is not
+    // accepted as this factory's merge.
+    expect(await merge.apply(request("merge_merge_request"), signal)).toMatchObject({
+      error: { code: "merge_policy" },
+    });
+    const revert = effectors.find((e) => e.name === "gitlab.revert");
+    if (!revert) throw Error("Missing effector");
+    // A bot-marked revert already exists, but without the trusted inverse backend the factory
+    // refuses the revert, observed or not.
+    expect(
+      await revert.apply(request("revert", { mergedCommit: head, baseSha: head }), signal),
+    ).toMatchObject({ error: { code: "revert_unavailable" } });
   } finally {
     await fake.close();
   }

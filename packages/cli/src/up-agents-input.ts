@@ -5,12 +5,20 @@ import type { RoutedCoordinator } from "./up-agents-types.ts";
 /**
  * The coordinator the server calls. Actions on a run the engine doesn't know (a verify-only run
  * of `--verify`) go to `fallback`, which today handles `rerun_gate`.
+ *
+ * `bound` is the one repository this factory serves, when it serves exactly one: `--local`'s
+ * checkout, or the forge's project (#94). An omitted `repo` binds to it (the API documents "the
+ * factory's only repository, when it has exactly one"), and with `canonicalize` a case variant
+ * of it is canonicalized — the resolver, the git proxy and the effectors all compare exactly,
+ * so the recorded work names the one identity they will accept. With `local`, the bound
+ * repository is the `--local` checkout, where no forge opens the revert pull request the
+ * Revert action promises (#377).
  */
 export function routed(
   coordinator: Coordinator,
   engine: ReturnType<typeof workflowEngine>,
   gate: InputGate,
-  localRepo?: string,
+  bound?: { repo: string; canonicalize?: boolean; local?: boolean },
 ): RoutedCoordinator {
   const refused = () =>
     Promise.resolve({
@@ -19,13 +27,18 @@ export function routed(
     });
   function forRepo<T>(request: WorkItemRequest, work: (r: WorkItemRequest) => Promise<Result<T>>) {
     return gate.run(async (): Promise<Result<T>> => {
-      if (!localRepo) return work(request);
-      if (request.repo !== undefined && request.repo !== localRepo)
+      if (!bound) return work(request);
+      const { repo, canonicalize } = bound;
+      const other =
+        request.repo !== undefined &&
+        request.repo !== repo &&
+        !(canonicalize && request.repo.toLowerCase() === repo.toLowerCase());
+      if (other)
         return {
           ok: false,
-          error: { code: "invalid_repo", message: `this factory serves only ${localRepo}` },
+          error: { code: "invalid_repo", message: `this factory serves only ${repo}` },
         };
-      return work({ ...request, repo: localRepo });
+      return work({ ...request, repo });
     }, refused);
   }
   const out: RoutedCoordinator = {
@@ -34,6 +47,15 @@ export function routed(
     estimate: (r) => forRepo(r, (request) => coordinator.estimate(request)),
     act: (runId, action, actor, key, ...rest: unknown[]) =>
       gate.run(async () => {
+        // Revert promises a revert pull request, which no forge opens for a local factory (#377).
+        if (bound?.local && action.kind === "revert")
+          return {
+            ok: false as const,
+            error: {
+              code: "not_applicable",
+              message: `--local can't open a revert pull request. To withdraw an approved change you haven't merged, delete factory/approved/${runId}; to undo one you merged, use git revert.`,
+            },
+          };
         if (out.fallback && (await engine.view(runId)) === null) return out.fallback(runId, action);
         return (coordinator.act as (...a: unknown[]) => Promise<Result<void>>)(
           runId,

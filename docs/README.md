@@ -17,6 +17,7 @@ Software Factory is an open-source, local-first orchestration and verification p
 | [GitHub Action & Verify-Only Mode](../action/README.md) | Run offline deterministic gates and `.factory/` config diffs on pull requests from any agent or developer |
 | [Moving from Symphony, Attractor, or Custom Loops](from-symphony.md) | Concept mapping (`WORKFLOW.md` → `.factory/`), example workflows, and local gate setup |
 | [Verify-Only Mode](verify-only.md) | Offline PR gates with `factory gate run --pr` or local `--base/--head`, the GitHub Action, exit codes, and verifier images |
+| [Local Models: Ollama Recipes](local-models.md) | Live-verified pi/opencode recipes against a local Ollama server through the model proxy, plus streaming-usage and cached-token accounting notes |
 | [Team Pilot Guide](design-partners.md) | A four-week plan for a team of 3–15 engineers to try the factory on their own machines |
 
 ### Features

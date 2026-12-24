@@ -429,8 +429,13 @@ factory run "Fix bug" --follow
 The coordinator uses the committed `HEAD` as the base and agents push their work to run refs in
 a private bare repository under the state directory (default `.factory-local/local/`). The
 configured offline gates still run on the pushed commit. Local mode skips GitHub intake, check
-gates backed by the forge, and post-merge verification. The standard review policies ask the
-local factory owner to approve the exact change, including on a checkout with GitHub CODEOWNERS.
+gates backed by the forge, and post-merge verification. `schedule.cron` sources still fire, and
+their work items are for this checkout. In every workflow, a review policy whose approvers come
+from CODEOWNERS asks the local factory owner to approve the exact change instead (a `quorum`
+policy is left as it is). A workflow's `github.comment` and `github.revert` stages are recorded in
+the run without reaching a forge. The **Revert** action on a merged run is refused, because no
+forge can open a revert pull request. To withdraw an approved change you haven't merged, delete
+its `factory/approved/<run-id>` branch; to undo one you merged, use `git revert`.
 
 When `--follow` prints an approval URL, open its **Decision** tab to review and approve. If the
 workflow asks for plan approval first, run the same command again after that decision to follow
@@ -442,9 +447,37 @@ repository at the approved SHA. The checkout stays on its current branch and kee
 unstaged edits. Inspect the result with `git show factory/approved/<run-id>` and apply it with
 `git merge factory/approved/<run-id>` when ready.
 
+### `factory up --agents --forge gitlab|forgejo`
+
+Run real agents against one GitLab or Forgejo project, without any GitHub connection. Pass the
+project with `--repo` (`group/project` on GitLab, `owner/name` on Forgejo) and the token in the
+`GITLAB_TOKEN` or `FORGEJO_TOKEN` environment variable (never on the command line). GitLab
+defaults to https://gitlab.com; Forgejo needs its instance with `--forge-url`. An explicitly
+configured instance may sit on a private network: only that origin is reachable.
+
+```sh
+export GITLAB_TOKEN=glpat-...
+factory up --agents --forge gitlab --repo acme/tools
+
+export FORGEJO_TOKEN=...
+factory up --agents --forge forgejo --forge-url https://forgejo.example --repo acme/tools
+```
+
+The token's user is the factory's bot and commit author. Workflows run against the project's
+default branch and use the forge's effectors (`gitlab.open_merge_request`,
+`forgejo.open_pull_request`, ...); workflows that name GitHub or Linear effectors are refused
+at startup. Git over HTTPS to the instance authenticates with the token, and the scheduler
+keeps the repository identity startup verified. A state directory keeps the forge and project
+it was started with: reusing it with another forge, project, or GitHub mode is refused.
+
+Not yet covered in this mode: forge issue intake and status publishing, reviews, `--verify`,
+serving workers, and subgroups in `--repo` (GitLab). Merges and reverts refuse (`merge_policy`,
+`revert_unavailable`) until a merge policy and a revert backend are supplied, and push intake
+sources (Sentry, PagerDuty, Linear) are refused at startup.
+
 ## `factory github-app`
 
-- `factory github-app create [--org <org>] [--preset 1a|1b] [--webhook-url <url>] [--ghes <host>] [--name <name>] [--no-wait]` opens GitHub's App registration page, saves the credentials locally (`@agentrail/github-app`), and prints the install link. By default it then waits for the installation and saves its id; `--no-wait` returns after printing the link.
+- `factory github-app create [--org <org>] [--preset 1a|1b] [--actions-write] [--webhook-url <url>] [--ghes <host>] [--name <name>] [--no-wait]` opens GitHub's App registration page, saves the credentials locally (`@agentrail/github-app`), and prints the install link. By default it then waits for the installation and saves its id; `--no-wait` returns after printing the link. `--actions-write` also requests `actions: write`, which `github.approve_workflow_run` needs; it also lets the App cancel, re-run and dispatch workflows.
 - `factory github-app list` shows the stored apps and their installation ids.
 - `factory github-app delete <slug>` removes the local credentials and prints the GitHub settings page where you delete the App itself.
 

@@ -301,7 +301,17 @@ export function createForgejoEffectors(
         if (reserved) return unknown();
         throw error;
       }
-      if (provesLanding(initial)) return applied(initial, head);
+      if (provesLanding(initial)) {
+        // An observed landing is accepted only under a full merge policy (a durable journal
+        // and a provider-fenced permit): without one the factory never acts on the forge's
+        // state, so an already-merged pull request is not its merge.
+        if (!journal || !options.authorizeMerge)
+          return fail(
+            "merge_policy",
+            "No merge policy is supplied; an observed landing is not accepted as this factory's merge",
+          );
+        return applied(initial, head);
+      }
       if (reserved || initial.state === "merged") return unknown();
       if (initial.number !== key.number || !sameRefs(initial, headRef, baseRef))
         return fail(
@@ -366,10 +376,12 @@ export function createForgejoEffectors(
     const base = sha(request.params.baseSha);
     const marker = markerFor(request);
     const headRef = `factory/revert/${digest(request.runId, request.idempotencyKey)}`;
-    const prior = await lookup(headRef, original.baseRef, marker, signal);
-    if (prior) return applied(prior);
+    // No trusted inverse backend, no revert: not even an observed one, so the refusal the
+    // CLI advertises holds for reconcile paths too.
     if (!options.prepareRevert)
       return fail("revert_unavailable", "The trusted inverse Git backend is unavailable");
+    const prior = await lookup(headRef, original.baseRef, marker, signal);
+    if (prior) return applied(prior);
     if ((await client.readBranch(original.baseRef, signal)) !== base)
       return fail("base_moved", "The revert base moved");
     const { headSha } = await options.prepareRevert(

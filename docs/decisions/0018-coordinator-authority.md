@@ -126,6 +126,9 @@ A store that never ran Phase 1 writes only the `start` commit, with a zero basel
 | `github.mark_ready` | idempotent | It sets a state |
 | `github.revert` | lookup | It looks, newest first back to the original merge, for a pull request carrying its hidden marker before opening one |
 | `github.comment` | lookup | It looks for its hidden marker before posting; GitHub has no conditional create |
+| `github.submit_review` | lookup | It looks for its hidden marker before submitting; GitHub takes the same review twice |
+| `github.add_labels`, `github.remove_labels` | idempotent | They set a state |
+| `github.approve_workflow_run` | idempotent | It approves only a run that is waiting for approval, at the expected head SHA |
 | Linear comments, Slack posts (P2-27, P2-26) | lookup | A marker, or message metadata |
 | Outbound webhooks, web push (P2-25) | at least once | The receiver may ignore `Idempotency-Key` |
 

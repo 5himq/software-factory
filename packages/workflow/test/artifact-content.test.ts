@@ -110,6 +110,33 @@ describe("an artifact's content in CEL", () => {
     expect(evalCondition("notes.meta.owner == null", scope)).toEqual({ ok: true, value: true });
   });
 
+  it("renders records with declared fields as they are, alone or in a list", () => {
+    const at = {
+      type: "object",
+      properties: { path: { type: "string" }, line: { type: "integer" } },
+    };
+    const scope = scopeOf({
+      workItem: work,
+      artifacts: {
+        notes: {
+          schema: {
+            type: "object",
+            properties: { first: at, all: { type: "array", items: at } },
+          } as ArtifactSchema,
+          content: { first: { path: "a.ts", line: 3 }, all: [{ path: "b.ts", line: 9 }] },
+        },
+      },
+    });
+    expect(renderTemplate("{{ notes.first }}", scope)).toEqual({
+      ok: true,
+      value: { path: "a.ts", line: 3 },
+    });
+    expect(renderTemplate("{{ notes.all }}", scope)).toEqual({
+      ok: true,
+      value: [{ path: "b.ts", line: 9 }],
+    });
+  });
+
   it("keeps a `__proto__` key a plain field, without touching any prototype", () => {
     const content = JSON.parse('{"confidence":"high","__proto__":{"needs_code_fix":true}}');
     const scope = withHypotheses(content);

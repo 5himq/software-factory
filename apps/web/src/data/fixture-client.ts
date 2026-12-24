@@ -167,13 +167,14 @@ export function createFixtureClient(opts: FixtureClientOptions = {}): FixtureCli
     ? createDemoBackend({
         now: () => scheduler.now(),
         log,
+        solo: false,
         runs: [
           ...demoRuns(scheduler.now(), log),
           ...phase2Runs(scheduler.now(), log),
           ...wave4Runs(scheduler.now(), log),
         ],
       })
-    : createDemoBackend({ now: () => scheduler.now() });
+    : createDemoBackend({ now: () => scheduler.now(), solo: true });
   const nodeView = (): NodeView | undefined =>
     team ? demoNodeView(opts.node ?? "coordinator", scheduler.now()) : undefined;
   /** The acting person as the factory sees them: solo, or their directory roles (ADR-0015). */
@@ -669,7 +670,33 @@ export function createFixtureClient(opts: FixtureClientOptions = {}): FixtureCli
       case "retry":
         emit({ type: "run.state_changed", runId, at: at(), state: "queued" });
         return { ok: true, value: undefined };
-      case "resolve_gate":
+      case "resolve_gate": {
+        const hash = run.artifact?.hash;
+        if (!hash || action.artifactHash !== hash)
+          return { ok: false, error: "That version is no longer the current one" };
+        const gate = run.evidence.find((e) => e.gate === action.gate && e.artifactHash === hash);
+        if (!gate) return { ok: false, error: "No such gate on this version" };
+        if (gate.result !== "inconclusive")
+          return { ok: false, error: "Only an inconclusive gate can be resolved" };
+        // Only the solo owner may settle their own inconclusive soft_mandatory gate.
+        const soloOwnerSelf =
+          !team && user.id === DEMO_OWNER.id && gate.enforcement === "soft_mandatory";
+        if (user.kind === "agent" || (user.id === run.requesterId && !soloOwnerSelf))
+          return { ok: false, error: "The requester and the agent can't resolve this gate" };
+        if (action.reason.trim().length < 10)
+          return { ok: false, error: "Write a reason (at least 10 characters)" };
+        emit({
+          type: "gate.result",
+          runId,
+          at: at(),
+          card: {
+            ...gate,
+            result: action.pass ? "pass" : "fail",
+            summary: `Resolved as ${action.pass ? "pass" : "fail"} by ${user.name}: ${action.reason.trim()}`,
+          },
+        });
+        return { ok: true, value: undefined };
+      }
       case "revert":
         return { ok: false, error: "This demo run has no such action; try one of the agent runs" };
     }
