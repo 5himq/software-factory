@@ -26,12 +26,36 @@ describe("extractUsage", () => {
       outputTokens: 2,
       cacheTokens: 0,
     });
+    // Ollama / vLLM shape: cached input is inside prompt_tokens, so it moves to cache.
+    expect(
+      extractUsage("openai", {
+        usage: {
+          prompt_tokens: 435,
+          prompt_tokens_details: { cached_tokens: 434 },
+          completion_tokens: 2,
+          total_tokens: 437,
+        },
+      }),
+    ).toEqual({ inputTokens: 1, outputTokens: 2, cacheTokens: 434, cacheReadTokens: 434 });
     expect(
       extractUsage("openai", {
         type: "response.completed",
         response: { usage: { input_tokens: 5, output_tokens: 6 } },
       }),
     ).toEqual({ inputTokens: 5, outputTokens: 6, cacheTokens: 0 });
+    // Responses shape: cached input is inside input_tokens, so it moves to cache.
+    expect(
+      extractUsage("openai", {
+        type: "response.completed",
+        response: {
+          usage: {
+            input_tokens: 105,
+            input_tokens_details: { cached_tokens: 100 },
+            output_tokens: 6,
+          },
+        },
+      }),
+    ).toEqual({ inputTokens: 5, outputTokens: 6, cacheTokens: 100, cacheReadTokens: 100 });
     expect(
       extractUsage("anthropic", { message: { usage: { input_tokens: 9, output_tokens: 1 } } }),
     ).toEqual({
@@ -60,6 +84,64 @@ describe("SseUsageTracker", () => {
     const all = enc.encode(a + b);
     for (let i = 0; i < all.length; i += 7) t.push(all.slice(i, i + 7));
     expect(t.usage).toEqual({ inputTokens: 12, outputTokens: 30, cacheTokens: 0 });
+  });
+
+  it("takes the latest OpenAI usage snapshot instead of merging fields", () => {
+    // Continuous-usage servers may only split cached tokens out in a later chunk; merging
+    // per-field maxima would keep the un-subtracted input and double-count the cache.
+    const t = new SseUsageTracker("openai");
+    t.push(
+      enc.encode(
+        `data: ${JSON.stringify({ usage: { prompt_tokens: 435, completion_tokens: 1 } })}\n\n`,
+      ),
+    );
+    t.push(
+      enc.encode(
+        `data: ${JSON.stringify({
+          usage: {
+            prompt_tokens: 435,
+            prompt_tokens_details: { cached_tokens: 434 },
+            completion_tokens: 2,
+          },
+        })}\n\n`,
+      ),
+    );
+    expect(t.usage).toEqual({
+      inputTokens: 1,
+      outputTokens: 2,
+      cacheTokens: 434,
+      cacheReadTokens: 434,
+    });
+  });
+
+  it("takes the latest usage snapshot for ollama and openai-compatible streams too", () => {
+    // extractUsage subtracts cached tokens for these providers as well, so merging
+    // per-field maxima would double-count the cache exactly as on OpenAI streams.
+    for (const provider of ["ollama", "openai-compatible"] as const) {
+      const t = new SseUsageTracker(provider);
+      t.push(
+        enc.encode(
+          `data: ${JSON.stringify({ usage: { prompt_tokens: 435, completion_tokens: 1 } })}\n\n`,
+        ),
+      );
+      t.push(
+        enc.encode(
+          `data: ${JSON.stringify({
+            usage: {
+              prompt_tokens: 435,
+              prompt_tokens_details: { cached_tokens: 434 },
+              completion_tokens: 2,
+            },
+          })}\n\n`,
+        ),
+      );
+      expect(t.usage).toEqual({
+        inputTokens: 1,
+        outputTokens: 2,
+        cacheTokens: 434,
+        cacheReadTokens: 434,
+      });
+    }
   });
 
   it("ignores non-JSON data lines and [DONE]", () => {
