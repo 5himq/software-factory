@@ -142,14 +142,20 @@ export function wireLocalEffectors(local: Awaited<ReturnType<typeof openLocalGit
     },
   );
   // A comment or a revert has no forge to reach: each is recorded in the run, and a revert says
-  // nothing was reverted (the approved branch stays; the owner deletes it if they want to).
-  for (const [name, result] of [
-    ["comment", { local: true }],
-    ["revert", { local: true, reverted: false }],
+  // nothing was reverted (the approved branch stays; the owner deletes it if they want to). The
+  // triage effectors likewise have no forge to reach locally, so each is recorded in the run;
+  // `approve_workflow_run` keeps the approval its shape requires.
+  for (const [name, result, requiresApproval] of [
+    ["comment", { local: true }, false],
+    ["revert", { local: true, reverted: false }, false],
+    ["submit_review", { local: true }, false],
+    ["add_labels", { local: true }, false],
+    ["remove_labels", { local: true }, false],
+    ["approve_workflow_run", { local: true }, true],
   ] as const)
     effectors.push({
       name: `github.${name}`,
-      requiresApproval: false,
+      requiresApproval,
       guarantee: "idempotent",
       async apply() {
         return { ok: true, result: { ...result } };
