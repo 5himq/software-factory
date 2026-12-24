@@ -448,11 +448,24 @@ const APPROVAL: Record<string, boolean> = {
   "github.mark_ready": false,
   "github.merge_pull_request": true,
   "github.revert": false,
+  "github.submit_review": false,
+  "github.add_labels": false,
+  "github.remove_labels": false,
+  "github.approve_workflow_run": true,
 };
 
+/** Effectors that open no pull request of their own. */
+const OPENS_NONE = new Set([
+  "github.comment",
+  "github.submit_review",
+  "github.add_labels",
+  "github.remove_labels",
+  "github.approve_workflow_run",
+]);
+
 /**
- * The built-in 1b effectors, idempotent by key: a second call returns the first call's result. So
- * they declare `idempotent` (ADR-0018), and their redeliveries don't wait.
+ * The built-in GitHub effectors, idempotent by key: a second call returns the first call's result.
+ * So they declare `idempotent` (ADR-0018), and their redeliveries don't wait.
  */
 export function scriptedEffectors(script: Record<string, EffectScript[]> = {}): ScriptedEffectors {
   const calls: EffectRequest[] = [];
@@ -491,7 +504,7 @@ export function scriptedEffectors(script: Record<string, EffectScript[]> = {}): 
           name === "github.merge_pull_request" || name === "github.mark_ready"
             ? (opened.get(req.runId) ?? nextPullNumber)
             : nextPullNumber;
-        if (name !== "github.comment") nextPullNumber++;
+        if (!OPENS_NONE.has(name)) nextPullNumber++;
         if (name === "github.open_pull_request") opened.set(req.runId, number);
         const url = `https://github.example/${req.workItem.repo ?? "acme/app"}/pull/${number}`;
         const pull = { number, url, headSha: req.change?.git.headSha ?? "" };

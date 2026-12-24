@@ -184,6 +184,10 @@ describe("GitHub effectors", () => {
       ["github.mark_ready", false],
       ["github.merge_pull_request", true],
       ["github.revert", false],
+      ["github.submit_review", false],
+      ["github.add_labels", false],
+      ["github.remove_labels", false],
+      ["github.approve_workflow_run", true],
     ]);
   });
 
@@ -195,6 +199,10 @@ describe("GitHub effectors", () => {
       ["github.mark_ready", "idempotent"],
       ["github.merge_pull_request", "idempotent"],
       ["github.revert", "lookup"],
+      ["github.submit_review", "lookup"],
+      ["github.add_labels", "idempotent"],
+      ["github.remove_labels", "idempotent"],
+      ["github.approve_workflow_run", "idempotent"],
     ]);
     for (const effector of registry)
       if (effector.requiresApproval) expect(effector.guarantee).toBe("idempotent");

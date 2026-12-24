@@ -69,6 +69,27 @@ describe("buildManifest", () => {
     expect(custom.default_events).toEqual(["issues"]);
   });
 
+  it("adds actions: write and workflow_run only when asked, and leaves the presets alone", () => {
+    const url = "https://factory.example.com/hooks/github";
+    for (const preset of ["1a", "1b"] as const) {
+      expect(PRESET_PERMISSIONS[preset]).not.toHaveProperty("actions");
+      expect(PRESET_EVENTS[preset]).not.toContain("workflow_run");
+      const polling = build({ preset, actionsWrite: true });
+      expect(polling.default_permissions).toEqual({
+        ...PRESET_PERMISSIONS[preset],
+        actions: "write",
+      });
+      expect(polling.default_events).toEqual([]);
+      const hooked = build({ preset, actionsWrite: true, webhook: { url } });
+      expect(hooked.default_events).toEqual([...PRESET_EVENTS[preset], "workflow_run"]);
+      const chosen = build({ preset, actionsWrite: true, webhook: { url, events: ["status"] } });
+      expect(chosen.default_events).toEqual(["status"]);
+      expect(build({ preset, webhook: { url } }).default_permissions).toEqual(
+        PRESET_PERMISSIONS[preset],
+      );
+    }
+  });
+
   it("takes a custom permission set and always adds metadata read", () => {
     const manifest = build({ permissions: { checks: "write" } });
     expect(manifest.default_permissions).toEqual({ checks: "write", metadata: "read" });

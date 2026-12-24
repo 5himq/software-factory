@@ -55,12 +55,15 @@ The defaults are the least the milestone needs. `preset: "1a"` is the default. `
 | `issues` | read | **write** | 1a reads the work item an issue-linked PR names. 1b intake reads labeled or assigned issues, and the factory comments on the issue itself: one status comment per run, updated in place, and a reply when an issue isn't admitted. Comments on PRs go through `pull_requests: write`. |
 | `statuses` | read | read | `required_checks` must see commit statuses as well as check runs, because some CI still reports statuses. |
 
-Not requested: `workflows` (contents write can't change `.github/workflows/`, and `protected_paths` blocks those paths anyway), `administration`, `actions`, `members`, and any organization permission.
+**Opt-in: `actions: write`.** `actionsWrite: true` (`factory github-app create --actions-write`) adds it to either preset. `github.approve_workflow_run` needs it to approve CI runs from forks. It also lets the App cancel, re-run and dispatch workflows, so leave it out unless a workflow uses that effector.
+
+Not requested: `workflows` (contents write can't change `.github/workflows/`, and `protected_paths` blocks those paths anyway), `administration`, `actions` (unless opted in, above), `members`, and any organization permission.
 
 **Events.** The factory polls by default, so the webhook is created **inactive** and subscribes to nothing. GitHub requires a hook URL whenever `hook_attributes` is sent, so the inactive hook points at the homepage and receives nothing. Pass `webhook: { url }` to turn it on. It then subscribes to the preset's events, which you can override with `webhook.events`:
 
 - 1a: `pull_request` (new pushes and label changes), `check_run` (the **Re-run** button on the evidence card), `status`.
 - 1b adds: `issues` (intake), `issue_comment` and `pull_request_review` (approvals through GitHub review).
+- `actionsWrite` adds: `workflow_run`. Nothing in the factory acts on it yet.
 
 The App is always **private** (`public: false`): only the owning account can install it. It does not ask for user OAuth (`request_oauth_on_install: false`).
 

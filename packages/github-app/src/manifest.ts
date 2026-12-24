@@ -65,6 +65,12 @@ export interface ManifestOptions {
   /** Replaces the preset's permissions entirely. `metadata: read` is always added. */
   readonly permissions?: PermissionSet;
   /**
+   * Adds `actions: write`, which `github.approve_workflow_run` needs, and `workflow_run` to the
+   * preset's webhook events. Off by default: it also lets the App cancel, re-run and dispatch
+   * workflows.
+   */
+  readonly actionsWrite?: boolean;
+  /**
    * Off by default: the factory polls. With a URL the webhook is active and
    * subscribes to `events` (default: the preset's events).
    */
@@ -118,6 +124,7 @@ export function buildManifest(options: ManifestOptions): Result<AppManifest, Git
   const preset = options.preset ?? DEFAULT_PRESET;
   const permissions: Record<string, PermissionLevel> = {
     ...(options.permissions ?? PRESET_PERMISSIONS[preset]),
+    ...(options.actionsWrite ? { actions: "write" } : {}),
   };
   for (const [key, level] of Object.entries(permissions)) {
     if (!PERMISSION_NAME.test(key) || (level !== "read" && level !== "write")) {
@@ -141,7 +148,12 @@ export function buildManifest(options: ManifestOptions): Result<AppManifest, Git
         appError("invalid_options", "the webhook URL must use https (http only on loopback)"),
       );
     }
-    events = [...(options.webhook.events ?? PRESET_EVENTS[preset])];
+    events = [
+      ...(options.webhook.events ?? [
+        ...PRESET_EVENTS[preset],
+        ...(options.actionsWrite ? ["workflow_run"] : []),
+      ]),
+    ];
     for (const event of events) {
       if (!EVENT_NAME.test(event)) {
         return fail(appError("invalid_options", `bad event name "${event.slice(0, 64)}"`));

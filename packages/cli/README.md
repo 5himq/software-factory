@@ -473,7 +473,7 @@ sources (Sentry, PagerDuty, Linear) are refused at startup.
 
 ## `factory github-app`
 
-- `factory github-app create [--org <org>] [--preset 1a|1b] [--webhook-url <url>] [--ghes <host>] [--name <name>] [--no-wait]` opens GitHub's App registration page, saves the credentials locally (`@agentrail/github-app`), and prints the install link. By default it then waits for the installation and saves its id; `--no-wait` returns after printing the link.
+- `factory github-app create [--org <org>] [--preset 1a|1b] [--actions-write] [--webhook-url <url>] [--ghes <host>] [--name <name>] [--no-wait]` opens GitHub's App registration page, saves the credentials locally (`@agentrail/github-app`), and prints the install link. By default it then waits for the installation and saves its id; `--no-wait` returns after printing the link. `--actions-write` also requests `actions: write`, which `github.approve_workflow_run` needs; it also lets the App cancel, re-run and dispatch workflows.
 - `factory github-app list` shows the stored apps and their installation ids.
 - `factory github-app delete <slug>` removes the local credentials and prints the GitHub settings page where you delete the App itself.
 

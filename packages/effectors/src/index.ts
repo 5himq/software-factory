@@ -1,7 +1,10 @@
 import type { EffectGuarantee, Effector, EffectResult } from "@agentrail/workflow";
 import { type Context, type EffectorsOptions, fail } from "./github.ts";
+import { addLabels, removeLabels } from "./labels.ts";
 import { merge } from "./merge.ts";
 import { comment, markReady, openPull, revert } from "./pulls.ts";
+import { submitReview } from "./reviews.ts";
+import { approveWorkflowRun } from "./workflow-runs.ts";
 
 export type { EffectorsOptions } from "./github.ts";
 
@@ -83,13 +86,18 @@ export function createEffectors(options: EffectorsOptions): Effector[] {
   // What a repeated delivery may do (ADR-0018). GitHub refuses a second open pull request per
   // head and base, but not one after the first was closed, so opening one is a lookup: its
   // lookup finds this effect's pull request in any state. A merge is guarded by the head SHA, and
-  // marking a pull request ready sets a state.
+  // marking a pull request ready sets a state. GitHub takes the same review twice, so submitting
+  // one is a lookup. Labels are a state, and a workflow run is approved only while it waits.
   return [
     register("github.open_pull_request", false, "lookup", openPull),
     register("github.comment", false, "lookup", comment),
     register("github.mark_ready", false, "idempotent", markReady),
     register("github.merge_pull_request", true, "idempotent", merge),
     register("github.revert", false, "lookup", revert),
+    register("github.submit_review", false, "lookup", submitReview),
+    register("github.add_labels", false, "idempotent", addLabels),
+    register("github.remove_labels", false, "idempotent", removeLabels),
+    register("github.approve_workflow_run", true, "idempotent", approveWorkflowRun),
   ];
 }
 
