@@ -30,6 +30,7 @@
     "@agentrail/effectors": "workspace:*",
     "@agentrail/evals": "workspace:*",
     "@agentrail/factory-mcp": "workspace:*",
+    "@agentrail/forges": "workspace:*",
     "@agentrail/gates": "workspace:*",
     "@agentrail/github": "workspace:*",
     "@agentrail/github-app": "workspace:*",

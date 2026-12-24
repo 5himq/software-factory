@@ -489,7 +489,16 @@ export async function startAgentsRuntime(
   const link = people?.link;
 
   return {
-    coordinator: routed(coordinator, engine, gate, args.local ? LOCAL_REPO : undefined),
+    coordinator: routed(
+      coordinator,
+      engine,
+      gate,
+      args.local
+        ? { repo: LOCAL_REPO }
+        : config.forge
+          ? { repo: config.forge.binding.repo, canonicalize: true }
+          : undefined,
+    ),
     blobs,
     workflows: () => workflowsResponse(factory),
     factory,

@@ -189,6 +189,58 @@ describe("factory up: in process", () => {
     }
   });
 
+  it("refuses a state directory bound to a forge, and --demo binds nothing", async () => {
+    // A state directory that ran a forge keeps its binding: no later startup resumes it
+    // against GitHub. The binding file sits next to the store.
+    mkdirSync(join(dir, "state"));
+    writeFileSync(
+      join(dir, "state", "forge.json"),
+      `${JSON.stringify(
+        {
+          kind: "gitlab",
+          origin: "https://gitlab.example",
+          repo: "acme/tools",
+          repoId: "42",
+        },
+        null,
+        2,
+      )}\n`,
+    );
+    const refused = await startUp(
+      { port: 0, stateDir: "state", webDir: undefined, demo: false },
+      runtime(),
+    );
+    expect(refused).toEqual({
+      ok: false,
+      message: expect.stringContaining(
+        "this state directory is bound to gitlab acme/tools on https://gitlab.example",
+      ),
+    });
+    // Demo mode's store is in memory: a forge.json in the working directory binds nothing,
+    // and the demo starts anyway. (The binding check reads dirname of the store path: without
+    // the in-memory exemption this would resolve against the working directory.)
+    writeFileSync(
+      join(dir, "forge.json"),
+      `${JSON.stringify(
+        { kind: "gitlab", origin: "https://gitlab.example", repo: "acme/tools", repoId: "42" },
+        null,
+        2,
+      )}\n`,
+    );
+    const before = process.cwd();
+    process.chdir(dir);
+    try {
+      const demo = await startUp(
+        { port: 0, stateDir: undefined, webDir: undefined, demo: true },
+        runtime(),
+      );
+      expect(demo.ok).toBe(true);
+      if (demo.ok) await demo.started.close();
+    } finally {
+      process.chdir(before);
+    }
+  });
+
   it("refuses a second instance on the same store, and a port in use", async () => {
     const args = { port: 0, stateDir: "state", webDir: undefined, demo: false };
     const first = await startUp(args, runtime());

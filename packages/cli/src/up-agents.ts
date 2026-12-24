@@ -102,6 +102,7 @@ import { wireContextPrompt, wireCoordinatorCredentials } from "./up-context-prom
 import { laneExecutor } from "./up-executor.ts";
 import { factoryMcpGitAccess } from "./up-factory-mcp.ts";
 import { coordinatorFilteredDomain } from "./up-filtered.ts";
+import { gitLabEffectors, gitLabGitAuth, gitLabRepoResolver } from "./up-forge.ts";
 import { FACTORY_NET_MISSING, findFactoryNet, superviseGitProxy } from "./up-git-proxy.ts";
 import { repoResolver, resolverInputs } from "./up-github.ts";
 import { wireLocalEffectors } from "./up-local-agents.ts";
@@ -193,6 +194,7 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     bot,
     repoOwner,
     pushWiring,
+    forge,
   } = config;
 
   // The team's current directory for MCP, requesters, reviews and Slack.
@@ -203,7 +205,9 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
   const blobs = directoryBlobStore(
     join(input.stateDir, existsSync(join(input.stateDir, "replica.sqlite")) ? "blobs" : "evidence"),
   );
-  const gitAuth = connection && (rt.gitAuth ?? gitAuthFor(connection.tokenProvider, web));
+  const gitAuth =
+    (connection && (rt.gitAuth ?? gitAuthFor(connection.tokenProvider, web))) ||
+    (forge && (rt.gitAuth ?? gitLabGitAuth(forge)));
 
   // 5. The proxies. factory-net first: without it no agent can clone.
   let gitProxy = rt.gitProxy;
@@ -314,6 +318,10 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
         pushWiring,
       });
   const { effectors, checks } = wiredEffectors;
+  // With a forge there is no GitHub connection, so only the forge's effectors are wired: no
+  // workflow can name GitHub's (compile refuses them in forge mode), and the engine's effector
+  // set stays the catalog it promised (#94).
+  if (forge) effectors.splice(0, effectors.length, ...gitLabEffectors(forge));
 
   // 7. The engine, with the context domain (solo mode too) and, with MCP, the connection check.
   const context = wireContext({
@@ -581,6 +589,8 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     local?.credential ??
     rt.gitCredential ??
     (async (_repo, signal) => {
+      // GitLab's personal or project token has no expiry here: re-read it periodically.
+      if (forge) return { ok: true, value: { token: forge.token, expiresAt: now() + 30 * 60_000 } };
       const provider = connection?.tokenProvider;
       if (provider?.getTokenWithExpiry) {
         const result = await provider.getTokenWithExpiry(signal);
@@ -671,7 +681,10 @@ export async function prepareAgents(input: AgentsInput): Promise<AgentsStarted> 
     effectors,
     ...(observer && { observer }),
     ...(rt.observeMs === undefined ? {} : { observeMs: rt.observeMs }),
-    resolveRepo: local?.resolveRepo ?? rt.resolveRepo ?? repoResolver(github, host),
+    resolveRepo:
+      local?.resolveRepo ??
+      rt.resolveRepo ??
+      (forge ? gitLabRepoResolver(forge) : repoResolver(github, host)),
     ...(contextPrompt || profiles ? { requestOptions } : {}),
     ...(previews ? { previews: previews.publish } : {}),
     // The one live-session ring (ADR-0020 §5): the dispatcher's `sessionEvents` writes it, and

@@ -45,6 +45,7 @@ import {
 } from "./up-agents.ts";
 import { localModeError, type UpArgs } from "./up-args.ts";
 import { gatewayBuild } from "./up-docker-gateway.ts";
+import { readForgeDirectoryBinding } from "./up-forge.ts";
 import { findFactoryNet } from "./up-git-proxy.ts";
 import { planServeWorkers, type ServeWorkersPlan, showAddress } from "./up-serve-workers.ts";
 import { prepareVerify, type VerifyRuntime } from "./up-verify.ts";
@@ -240,6 +241,32 @@ export async function startUp(
   if (refusal) {
     await store.close().catch(() => undefined);
     return { ok: false, message: refusal };
+  }
+
+  // A state directory that ran a forge keeps its runs, work items and approvals bound to that
+  // forge: no later startup — agents, verify-only, or a team's coordinator — resumes it
+  // against GitHub (#94). Read before anything writes to the directory (a read-model
+  // checkpoint, coordinator.json): an unreadable binding is refused, not ignored. With
+  // --forge the agents path records the binding itself (bindForgeDirectory). Demo mode's
+  // in-memory store has no directory to bind.
+  if (!args.forge && storePath !== ":memory:") {
+    const bound = await readForgeDirectoryBinding(dirname(storePath)).catch(
+      (error: unknown) =>
+        new Error(
+          `cannot read the state directory's forge binding: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    );
+    if (bound instanceof Error) {
+      await store.close().catch(() => undefined);
+      return { ok: false, message: bound.message };
+    }
+    if (bound) {
+      await store.close().catch(() => undefined);
+      return {
+        ok: false,
+        message: `this state directory is bound to ${bound.kind} ${bound.repo} on ${bound.origin}: use a fresh --state-dir`,
+      };
+    }
   }
 
   let source: CoreSource | undefined;
