@@ -195,14 +195,24 @@ describe("routed, in local mode", () => {
 
   it("refuses the Revert action before the coordinator accepts it", async () => {
     const { act, coordinator: c } = coordinator();
-    const result = await routed(c, engine, open(), LOCAL_REPO).act("r_1", revert, OWNER, "k");
+    const result = await routed(c, engine, open(), { repo: LOCAL_REPO, local: true }).act(
+      "r_1",
+      revert,
+      OWNER,
+      "k",
+    );
     expect(result).toMatchObject({ ok: false, error: { code: "not_applicable" } });
     expect(act).not.toHaveBeenCalled();
   });
 
   it("passes the Revert action on when the factory has a forge", async () => {
     const { act, coordinator: c } = coordinator();
-    const result = await routed(c, engine, open()).act("r_1", revert, OWNER, "k");
+    const result = await routed(c, engine, open(), { repo: "acme/tools", canonicalize: true }).act(
+      "r_1",
+      revert,
+      OWNER,
+      "k",
+    );
     expect(result).toEqual({ ok: true, value: undefined });
     expect(act).toHaveBeenCalledTimes(1);
   });

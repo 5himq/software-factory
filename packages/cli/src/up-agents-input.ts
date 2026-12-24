@@ -10,13 +10,14 @@ import type { RoutedCoordinator } from "./up-agents-types.ts";
  * checkout, or the forge's project (#94). An omitted `repo` binds to it (the API documents "the
  * factory's only repository, when it has exactly one"), and with `canonicalize` a case variant
  * of it is canonicalized — the resolver, the git proxy and the effectors all compare exactly,
- * so the recorded work names the one identity they will accept.
+ * so the recorded work names the one identity they will accept. `local` marks `--local`'s
+ * checkout, which has no forge to open a revert pull request (#377).
  */
 export function routed(
   coordinator: Coordinator,
   engine: ReturnType<typeof workflowEngine>,
   gate: InputGate,
-  bound?: { repo: string; canonicalize?: boolean },
+  bound?: { repo: string; canonicalize?: boolean; local?: boolean },
 ): RoutedCoordinator {
   const refused = () =>
     Promise.resolve({
@@ -46,7 +47,7 @@ export function routed(
     act: (runId, action, actor, key, ...rest: unknown[]) =>
       gate.run(async () => {
         // Revert promises a revert pull request, which no forge opens for a local factory (#377).
-        if (localRepo && action.kind === "revert")
+        if (bound?.local && action.kind === "revert")
           return {
             ok: false as const,
             error: {

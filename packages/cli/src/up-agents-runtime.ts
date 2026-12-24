@@ -240,7 +240,7 @@ export async function startAgentsRuntime(
         now,
         onError: warn,
         // As the web app's work items: this checkout's repository, and no other (#377).
-        coordinator: routed(coordinator, engine, gate, LOCAL_REPO),
+        coordinator: routed(coordinator, engine, gate, { repo: LOCAL_REPO, local: true }),
         sources: intakeSources,
         ...(factoryDoc?.spec?.intake?.admission
           ? { admission: factoryDoc.spec.intake.admission }
@@ -509,7 +509,7 @@ export async function startAgentsRuntime(
       engine,
       gate,
       args.local
-        ? { repo: LOCAL_REPO }
+        ? { repo: LOCAL_REPO, local: true }
         : config.forge
           ? { repo: config.forge.binding.repo, canonicalize: true }
           : undefined,
