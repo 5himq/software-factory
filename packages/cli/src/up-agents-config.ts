@@ -20,11 +20,11 @@ import type { UpArgs } from "./up-args.ts";
 import type { wireCoordinatorCredentials } from "./up-context-prompt.ts";
 import {
   bindForgeDirectory,
-  connectGitLab,
+  connectForge,
   DEFAULT_GITLAB_URL,
-  GITLAB_EFFECTOR_SHAPES,
-  GITLAB_TOKEN_ENV,
-  type GitLabForge,
+  FORGE_TOKEN_ENV,
+  type Forge,
+  forgeEffectorShapes,
   trustedInstanceFetch,
 } from "./up-forge.ts";
 import { type BotIdentity, botIdentity, repositoryOwner } from "./up-github.ts";
@@ -168,8 +168,8 @@ export async function loadAgentsConfig(
   const configured = factoryDoc?.spec?.integrations;
   // Linear's effectors exist only where Linear is configured (P2-34).
   const extraShapes = configured?.linear ? LINEAR_EFFECTOR_SHAPES : [];
-  // GitLab's effectors exist only with --forge gitlab (#94), beside GitHub's.
-  const forgeShapes = args.forge === "gitlab" ? GITLAB_EFFECTOR_SHAPES : [];
+  // GitLab's or Forgejo's effectors exist only with --forge (#94).
+  const forgeShapes = args.forge ? forgeEffectorShapes(args.forge) : [];
   // With a forge there is no GitHub connection, so GitHub's and Linear's effectors are not
   // registered either: workflows are compiled against what can actually run, and one that
   // names an unavailable effector is refused before any agent starts (#94).
@@ -275,14 +275,15 @@ export async function loadAgentsConfig(
       "--dev-unsafe-local-sandbox: agents run on this machine without isolation, as you, with your files and network. Use it only for development.",
     );
 
-  // 3. The forge: GitLab with --forge gitlab (no GitHub connection then), else GitHub's
+  // 3. The forge: GitLab or Forgejo with --forge (no GitHub connection then), else GitHub's
   //    connection, the bot and the repositories. A non-forge startup has already refused a
   //    forge-bound state directory (startUp, up.ts), for agents and verify-only alike.
-  let forge: GitLabForge | undefined;
-  if (args.forge === "gitlab") {
-    const token = env[GITLAB_TOKEN_ENV];
-    if (!token) fail(`--forge gitlab needs ${GITLAB_TOKEN_ENV} in the environment`);
-    forge = await connectGitLab({
+  let forge: Forge | undefined;
+  if (args.forge) {
+    const tokenEnv = FORGE_TOKEN_ENV[args.forge];
+    const token = env[tokenEnv];
+    if (!token) fail(`--forge ${args.forge} needs ${tokenEnv} in the environment`);
+    forge = await connectForge(args.forge, {
       origin: args.forgeUrl ?? DEFAULT_GITLAB_URL,
       repo: args.repos?.[0] ?? "",
       token: token as string,
@@ -291,7 +292,7 @@ export async function loadAgentsConfig(
       fetch: rt.forgeFetch ?? (args.forgeUrl ? trustedInstanceFetch(args.forgeUrl) : transport),
       signal: AbortSignal.timeout(30_000),
     }).catch((error: unknown) =>
-      fail(`cannot reach GitLab: ${error instanceof Error ? error.message : String(error)}`),
+      fail(`cannot reach ${args.forge}: ${error instanceof Error ? error.message : String(error)}`),
     );
     await bindForgeDirectory({
       stateDir: input.stateDir,

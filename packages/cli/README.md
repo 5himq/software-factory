@@ -447,27 +447,31 @@ repository at the approved SHA. The checkout stays on its current branch and kee
 unstaged edits. Inspect the result with `git show factory/approved/<run-id>` and apply it with
 `git merge factory/approved/<run-id>` when ready.
 
-### `factory up --agents --forge gitlab`
+### `factory up --agents --forge gitlab|forgejo`
 
-Run real agents against one GitLab project, without any GitHub connection. Pass the project as
-`owner/name`-style `group/project` with `--repo`, and the token in the `GITLAB_TOKEN`
-environment variable (a personal or project access token; it is never read from the command
-line). On gitlab.com no instance URL is needed; for another instance pass `--forge-url
-https://gitlab.example` (an explicitly configured instance may sit on a private network).
+Run real agents against one GitLab or Forgejo project, without any GitHub connection. Pass the
+project with `--repo` (`group/project` on GitLab, `owner/name` on Forgejo) and the token in the
+`GITLAB_TOKEN` or `FORGEJO_TOKEN` environment variable (never on the command line). GitLab
+defaults to https://gitlab.com; Forgejo needs its instance with `--forge-url`. An explicitly
+configured instance may sit on a private network: only that origin is reachable.
 
 ```sh
 export GITLAB_TOKEN=glpat-...
 factory up --agents --forge gitlab --repo acme/tools
+
+export FORGEJO_TOKEN=...
+factory up --agents --forge forgejo --forge-url https://forgejo.example --repo acme/tools
 ```
 
 The token's user is the factory's bot and commit author. Workflows run against the project's
-default branch and use GitLab's effectors (`gitlab.open_merge_request`, `gitlab.comment`, ...);
-workflows that name GitHub effectors are refused at startup. Git over HTTPS to the instance
-authenticates with the token. A state directory keeps the forge and project it was started
-with: reusing it with another forge, project, or GitHub mode is refused.
+default branch and use the forge's effectors (`gitlab.open_merge_request`,
+`forgejo.open_pull_request`, ...); workflows that name GitHub or Linear effectors are refused
+at startup. Git over HTTPS to the instance authenticates with the token, and the scheduler
+keeps the repository identity startup verified. A state directory keeps the forge and project
+it was started with: reusing it with another forge, project, or GitHub mode is refused.
 
-Not yet covered in this mode: GitLab issue intake and status publishing, reviews, `--verify`,
-serving workers, and subgroups in `--repo`. Merges and reverts refuse (`merge_policy`,
+Not yet covered in this mode: forge issue intake and status publishing, reviews, `--verify`,
+serving workers, and subgroups in `--repo` (GitLab). Merges and reverts refuse (`merge_policy`,
 `revert_unavailable`) until a merge policy and a revert backend are supplied, and push intake
 sources (Sentry, PagerDuty, Linear) are refused at startup.
 
