@@ -133,6 +133,9 @@ export function scopeFromText(text: string): DeclaredScope | null {
     let j = i + 1;
     while (j < lines.length && (lines[j] as string).trim() === "") j++;
     for (; j < lines.length; j++) {
+      // Blank lines between items are part of the list (GitHub renders it as one list);
+      // the list still ends at the next heading or line of text.
+      if ((lines[j] as string).trim() === "") continue;
       const item = LIST_ITEM.exec(lines[j] as string);
       if (!item) break;
       const entry = entryOf(item[1] ?? "", false);
