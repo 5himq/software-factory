@@ -207,7 +207,12 @@ describe("routed, in local mode", () => {
 
   it("passes the Revert action on when the factory has a forge", async () => {
     const { act, coordinator: c } = coordinator();
-    const result = await routed(c, engine, open()).act("r_1", revert, OWNER, "k");
+    const result = await routed(c, engine, open(), { repo: "acme/tools", canonicalize: true }).act(
+      "r_1",
+      revert,
+      OWNER,
+      "k",
+    );
     expect(result).toEqual({ ok: true, value: undefined });
     expect(act).toHaveBeenCalledTimes(1);
   });
