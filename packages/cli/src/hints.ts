@@ -107,6 +107,14 @@ const BY_CODE: Record<string, string> = {
   "overlay-add-duplicate": "Delete the entry from `add`; the base already has it.",
   "missing-rubric":
     "Create the rubric file, or correct the path (it is relative to .factory/, such as rubrics/code.md).",
+  "missing-paths-file":
+    "Create the paths file, or correct `paths_file:` (it is relative to .factory/, such as policy/protected-paths.txt).",
+  "invalid-paths-file":
+    "Point `paths_file:` at a regular file inside .factory/ (not a symlink, not a path that leaves .factory/).",
+  "invalid-paths-glob":
+    "Fix the glob on the named line of the paths file: one glob per line, relative to the repository root, with no spaces.",
+  "empty-paths-file":
+    "Add at least one glob to the paths file (one per line), or set inline `paths:` on the gate.",
   "cel-error":
     'Fix the expression. Only the variables in scope at this position can be read, and CEL doesn\'t mix int and double (see the note in the message, and "CEL scopes" in packages/cli/README.md).',
   "cel-not-type-checked": "Nothing to change: the CEL checker in use is a stub.",
