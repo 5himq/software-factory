@@ -4,7 +4,7 @@ import { parseGlobs, parsePathsFile } from "@agentrail/gates";
 import { nameHint } from "../hints.ts";
 import type { Reporter } from "../report.ts";
 import type { Kind } from "../seams.ts";
-import { hasTemplate, isRec, matchPath, suggest, type Rec, walkStrings } from "../util.ts";
+import { hasTemplate, isRec, matchPath, type Rec, suggest, walkStrings } from "../util.ts";
 import { type DocEntry, entriesOf, type Workspace } from "../workspace.ts";
 import type { Effective } from "./extends.ts";
 
@@ -102,12 +102,7 @@ const CROSS_FILE: ReadonlySet<Target> = new Set([
  * `factory gate run` then errors on the hard-mandatory gate. The working tree is read here;
  * the gate reads the base revision, so this catches the mistake before it is committed.
  */
-function checkProtectedPathsFiles(
-  ws: Workspace,
-  entry: DocEntry,
-  kind: Kind,
-  r: Reporter,
-): void {
+function checkProtectedPathsFiles(ws: Workspace, entry: DocEntry, kind: Kind, r: Reporter): void {
   if (ws.single || !isRec(entry.data)) return;
   const specs: Array<{ spec: Rec; path: string[] }> = [];
   if (kind === "Gate" && isRec(entry.data.spec))
