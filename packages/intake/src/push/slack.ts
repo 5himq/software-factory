@@ -24,6 +24,13 @@ function decode(bytes: Uint8Array): Payload | undefined {
   return payload;
 }
 
+// Slack escapes &, < and > in message text; restore them so titles read as typed and
+// aren't escaped a second time on the way back out. &amp; goes last so a literal "&lt;"
+// the user typed (sent as "&amp;lt;") stays "&lt;".
+function unescapeSlackText(text: string): string {
+  return text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+}
+
 function slackActor(team: string, user: unknown, bot: boolean): ExternalActor | undefined {
   if (typeof user !== "string" || !user.length) return undefined;
   if (!bot && /^[TE][A-Z0-9]{2,}$/.test(team) && /^[UW][A-Z0-9]{2,}$/.test(user))
@@ -79,7 +86,8 @@ export const slackAdapter = signedAdapter({
       mention ? event?.user : body.user_id,
       mention && (event?.bot_id !== undefined || event?.subtype === "bot_message"),
     );
-    const message = string(mention ? event?.text : body.text)?.trim();
+    const rawMessage = string(mention ? event?.text : body.text);
+    const message = (mention && rawMessage ? unescapeSlackText(rawMessage) : rawMessage)?.trim();
     return {
       ok: true,
       observations: [

@@ -318,6 +318,30 @@ describe("authenticated vendor payloads", () => {
         },
       ],
     });
+    // Slack escapes &, < and > in mention text; the title reads as typed, and a
+    // literal "&lt;" the user typed (sent as "&amp;lt;") is not decoded twice.
+    const escaped = {
+      ...slackMention,
+      event: {
+        ...slackMention.event,
+        text: "<@UTEST02> fix List&lt;String&gt; when a &amp;&amp; b, keep &amp;lt; literal",
+      },
+    };
+    expect(
+      slackAdapter.parse({
+        sourceId,
+        provider: "slack",
+        auth: "connection",
+        transport: "socket_mode",
+        eventKey: slackMention.event_id,
+        receivedAt: now,
+        headers: {},
+        body: encoder.encode(JSON.stringify(escaped)),
+      }),
+    ).toMatchObject({
+      ok: true,
+      observations: [{ title: "<@UTEST02> fix List<String> when a && b, keep &lt; literal" }],
+    });
     const verified = slackAdapter.verify(
       signed(fixtures[3], { type: "url_verification", challenge: "test-challenge" }),
       secrets,
