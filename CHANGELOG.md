@@ -2,6 +2,44 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.5.0 — 2026-12-24
+
+This release adds Aider and Goose agent harnesses, Forgejo and GitLab support in `factory up --agents`, first-class Ollama, OpenAI-compatible, and Gemini model-proxy upstreams, `factory completion` and `factory import-symphony`, gate stages without inputs, a `resolve_gate` UI, forge-neutral workflow effects, and a wide set of security, Windows, and workflow state-machine fixes.
+
+### Added
+
+- Add Aider (#188) and Goose (#187) agent harness drivers and mappers.
+- Wire Forgejo effectors (#171) and initial GitLab forge support (#169) into `factory up --agents`.
+- Recognise open and merge effects from any forge in the workflow engine (#166), and add GitHub review, label, and workflow-run approval effectors (#401).
+- Add first-class `ollama` and `openai-compatible` (#354) and `gemini` (#196) upstreams in `@agentrail/model-proxy`.
+- Add `factory completion <bash|zsh|fish>` shell completions (#163), `factory import-symphony` (#145), and dependency setup / devcontainer warnings in `factory init` (#224).
+- Add the `resolve_gate` web UI and fix solo-mode deadlocks on inconclusive `soft_mandatory` gates (#423).
+- Run gate stages without an input and publish their outputs (#407), evaluate `when` CEL expressions on `github.pull_request` intake sources (#393), and start runs for newly opened issues with role `none` (#395).
+- Surface hosted sign-in in the macOS sidebar, menu-bar popover, and app menu (#314).
+- Add digest-pinned starter verifier Dockerfiles for Java and Ruby (#209), plus offline Trivy (#144), Semgrep (#141), dependency license (#320), and GitLab CI (#189) gate examples.
+
+### Changed
+
+- Batch `.factory/` tree reads (#262) and change file reads (#357) through a single `git cat-file --batch` invocation, read a single projection row for run views and active lists (#289), skip finished runs before copying inbox summaries (#287), and keep `Scope:` splitting linear (#308).
+- Show validation suggestions in `factory validate` human output (#138), and gate the mobile App Group entitlement and widget bridge behind `APP_IOS_WIDGETS` (#311).
+
+### Fixed
+
+- Preserve terminal workflow states across duplicate or late deliveries: completed merges (#232, #243), effects (#280), approvals (#274, #279), answers (#275), failed previews (#277), canceled timers (#240), and recorded stage plans (#286), and re-arm approval reminders after the last listed one fires (#300).
+- Close `factory up --local` gaps for cron, CODEOWNERS, and comment/revert (#392), keep one timer handle per coordinator loop in `factory up --agents` (#288), reject nonexistent findings dates (#359) and unmatched simulate scenario names (#397), skip names from other files when validating a single file (#302), and name remote-less repos from any subdirectory in `factory gate run --base` (#248).
+- Read fork PR diffs and head files from the base repository (#391), account streaming and cached usage from local OpenAI-compatible servers (#242), and settle non-SSE read errors, post-body client drops, and keep-alive listeners in `@agentrail/model-proxy` (#291).
+- Explicitly reject local isolation on Windows with a recommendation to use Docker or WSL (#256), and fix Windows compatibility across directory `fsync` in CLI/sync (#273) and intake stores (#297), GitHub App credential store paths (#290), workspace import checks (#244), and `.gitattributes` LF line endings (#255).
+- Fix CEL integer parameter typing (#260), isolate invalid agent JSON artifact fields from failing unrelated CEL expressions (#272), handle escaped range endpoints (#281) and inline `{a,b}` brace globs (#293) in gate scopes, stop retention sweeper loops on cycling cursors (#284), preserve hyphenated prerelease identifiers in semver comparison (#282), turn throwing harness spawns into failed turns (#285), and split long USTAR tar paths at valid prefix boundaries in `runner-native` (#250).
+- Fix macOS daemon supervisor stop/restart races (#246), GitHub App loopback `afterSend` on mid-handler disconnects (#269), Linear client mid-body abort propagation (#296), Teams lowercase `serviceurl` claim parsing (#252), and web duration rounding (#265).
+
+### Security
+
+- Re-derive gate clearance from recorded pass results instead of trusting the pass outcome (#192).
+- Harden Kubernetes workload pod templates (#323), run the Desktop preview gateway as non-root (#322), and add default-deny egress network policies to the runner deployment examples (#321).
+- Enforce the `__Host-` cookie prefix and add web session listing and revocation in hosted mode (#222), and harden macOS hosted browser cookie login/logout and palette switching (#317).
+- Keep the enrollment token off the child process `argv` (#258), pin published installers to a staged release rather than mutable `latest` (#294), and redact credentials before truncating scanned Session Vault titles (#245).
+- Bound judge proxy (#298) and MCP gateway probe (#249) response reads, count directories and failed `lstat`s toward `dirSizeBytes` bounds (#283), and prevent prototype collisions and malformed `$ref` errors in CEL declarations (#295).
+
 ## 0.4.0 — 2026-12-17
 
 This release introduces the local `factory daemon` (`@agentrail/daemon`), desktop `/workspace` IDE and macOS Electron shell, mobile v2 parity with iOS widgets and Live Activities, end-to-end encrypted QR desktop pairing, Rust stack detection in `factory init`, and a batch of security and reliability fixes across verification, installers, forges, hosted mode, and the workflow engine.
