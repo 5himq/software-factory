@@ -43,6 +43,24 @@ function writePaths(factory: string, text: string): void {
   writeFileSync(join(factory, "policy/protected-paths.txt"), text);
 }
 
+/** Replaces the standalone gate with one whose `paths_file` is the given YAML scalar. */
+function rewriteGate(factory: string, pathsFile: string, extra: string[] = []): void {
+  writeFileSync(
+    join(factory, "gates/protected_paths.yaml"),
+    [
+      "apiVersion: factory/v1beta1",
+      "kind: Gate",
+      "metadata: { name: protected_paths }",
+      "spec:",
+      "  kind: builtin.protected_paths",
+      `  paths_file: ${pathsFile}`,
+      ...extra,
+      "  enforcement: hard_mandatory",
+      "",
+    ].join("\n"),
+  );
+}
+
 const codes = (report: ValidationReport) => report.problems.map((p) => p.code);
 
 describe("factory validate protected_paths paths_file", () => {
@@ -113,5 +131,87 @@ describe("factory validate protected_paths paths_file", () => {
       );
     });
     expect(codes(report)).toContain("missing-paths-file");
+  });
+
+  it("checks a paths_file patched by a workflow overlay that inherits the gate kind", () => {
+    const report = validateWith((factory) => {
+      writePaths(factory, "secrets/**\n");
+      writeFileSync(
+        join(factory, "workflows/base.flow.yaml"),
+        [
+          "apiVersion: factory/v1beta1",
+          "kind: WorkflowTemplate",
+          "metadata: { name: base.flow, domain: software, version: 1 }",
+          "spec:",
+          "  defaults: { permissions: read_only, runner: default }",
+          "  artifacts:",
+          "    change: { type: git/pull_request }",
+          "  stages:",
+          "    - id: implement",
+          "      kind: agent",
+          "      profile: bugfix-small",
+          "      outputs: [change]",
+          "      gates: [guard]",
+          "  gates:",
+          "    guard:",
+          "      kind: builtin.protected_paths",
+          "      paths_file: policy/protected-paths.txt",
+          "      enforcement: hard_mandatory",
+          "",
+        ].join("\n"),
+      );
+      // The overlay only patches `paths_file`; `kind` is inherited from the base template.
+      writeFileSync(
+        join(factory, "workflows/app.flow.yaml"),
+        [
+          "apiVersion: factory/v1beta1",
+          "kind: WorkflowTemplate",
+          "metadata: { name: app.flow, version: 1 }",
+          "extends: base.flow@1",
+          "spec:",
+          "  gates:",
+          "    guard:",
+          "      paths_file: policy/missing.txt",
+          "",
+        ].join("\n"),
+      );
+    });
+    expect(codes(report)).toContain("missing-paths-file");
+  });
+
+  it("rejects a paths_file that traverses out of .factory/", () => {
+    for (const pathsFile of ['"../outside.txt"', '"..\\\\outside.txt"', '"/tmp/outside.txt"']) {
+      const report = validateWith((factory) => rewriteGate(factory, pathsFile));
+      expect(codes(report)).toContain("invalid-paths-file");
+    }
+  });
+
+  it("accepts an empty paths_file when the gate sets inline paths", () => {
+    const report = validateWith((factory) => {
+      writePaths(factory, "# nothing yet\n\n");
+      rewriteGate(factory, "policy/protected-paths.txt", ["  paths: [secrets/**]"]);
+    });
+    expect(codes(report)).not.toContain("empty-paths-file");
+  });
+
+  it("reports a paths_file under a symlinked parent directory", () => {
+    const report = validateWith((factory) => {
+      mkdirSync(join(factory, "real-policy"), { recursive: true });
+      writeFileSync(join(factory, "real-policy/protected-paths.txt"), "secrets/**\n");
+      symlinkSync(join(factory, "real-policy"), join(factory, "policy"));
+    });
+    expect(codes(report)).toContain("invalid-paths-file");
+  });
+
+  it("reports each occurrence of a repeated invalid glob with its own line", () => {
+    const report = validateWith((factory) =>
+      writePaths(factory, "secret dir/**\nsecrets/**\nsecret dir/**\n"),
+    );
+    const messages = report.problems
+      .filter((p) => p.code === "invalid-paths-glob")
+      .map((p) => p.message);
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toContain("protected-paths.txt:1");
+    expect(messages[1]).toContain("protected-paths.txt:3");
   });
 });
